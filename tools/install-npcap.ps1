@@ -19,6 +19,9 @@ param(
     [switch]$Silent,
     # Не скачивать установщик, только скопировать DLL, если Npcap уже стоит.
     [switch]$NoDownload,
+    # Только скопировать библиотеки из уже установленного Npcap.
+    # Ничего не скачивать и не устанавливать.
+    [switch]$CopyOnly,
     # Версия установщика Npcap.
     [string]$Version = "1.90"
 )
@@ -55,6 +58,9 @@ Write-Host ''
 $src = Find-Wpcap
 if ($src) {
     Ok "Npcap найден: $src"
+} elseif ($CopyOnly) {
+    Err 'Npcap не установлен — копировать нечего. Поставьте Npcap с https://npcap.com/'
+    exit 1
 } else {
     Warn 'Npcap не найден — будем ставить.'
     if ($NoDownload) {
@@ -164,4 +170,6 @@ public static class PcapCheck {
 Write-Host ''
 Ok 'Готово. Теперь PWtool найдёт wpcap.dll рядом с программой.'
 Write-Host '  Если адаптеры не видны — запустите pwtool.exe от имени администратора.'
+Write-Host '  DLL лежат только на вашем компьютере и в git не попадают:'
+Write-Host '  лицензия Npcap запрещает их распространять.'
 Write-Host ''
