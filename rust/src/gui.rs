@@ -182,6 +182,8 @@ impl App {
             Ok(Job::Capture(s, path)) => {
                 self.stop = None;
                 self.busy = false;
+                // Следующая запись не должна перезаписать предыдущий .pcap.
+                self.capture_file = actions::default_capture_name();
                 let verdict = if s.syn > 0 {
                     "SYN есть — рукопожатие поймано"
                 } else {
@@ -585,17 +587,16 @@ impl App {
                 ui.label("Сохранённых таблиц пока нет — расшифруйте запись на шаге 2.");
             } else {
                 let mut sel = self.selected.unwrap_or(0).min(labels.len() - 1);
-                let changed = egui::ComboBox::from_id_salt("saved_table")
+                let before = sel;
+                egui::ComboBox::from_id_salt("saved_table")
                     .width(370.0)
                     .selected_text(&labels[sel])
                     .show_ui(ui, |ui| {
                         for (i, l) in labels.iter().enumerate() {
                             ui.selectable_value(&mut sel, i, l);
                         }
-                    })
-                    .response
-                    .changed();
-                if changed {
+                    });
+                if sel != before {
                     self.selected = Some(sel);
                     if let Some(s) = self.saved.get(sel) {
                         let dir = s.dir.clone();
@@ -673,19 +674,17 @@ impl App {
                 if names.is_empty() {
                     ui.label("нет CSV — расшифруйте запись на шаге 2");
                 } else {
-                    let mut idx = self.table_idx.min(names.len() - 1);
-                    let changed = egui::ComboBox::from_id_salt("table_file")
+                    let mut picked = self.table_idx.min(names.len() - 1);
+                    egui::ComboBox::from_id_salt("table_file")
                         .width(200.0)
-                        .selected_text(&names[idx])
+                        .selected_text(&names[picked])
                         .show_ui(ui, |ui| {
                             for (i, n) in names.iter().enumerate() {
-                                ui.selectable_value(&mut idx, i, n);
+                                ui.selectable_value(&mut picked, i, n);
                             }
-                        })
-                        .response
-                        .changed();
-                    if changed {
-                        self.show_table(idx);
+                        });
+                    if picked != self.table_idx {
+                        self.show_table(picked);
                     }
                 }
                 if ui.button("Открыть файл").clicked() {
