@@ -8,7 +8,7 @@ pub const DEFAULT_CONFIG: &str = r#"# Описание таблиц. Форма�
 # Типы: u8 u16le u16be u32le u32be utf16
 # Смещение: число, t+N (после строк), p+N (текущая позиция)
 # utf16: lenN (длина байтами лежит в байте N), lennext (длина в текущем байте)
-# map(...) — подставить текст вместо числа; _end — размер записи
+# map(...) — подставить текст вместо числа; magic=HEX@смещение — признак записи; _end — размер записи
 
 [clan]
 source = s2c
@@ -22,6 +22,16 @@ id = u32be@0
 Должность = u8@6 map(2=Мастер,3=Маршал,4=Майор,5=Капитан,6=Рядовой)
 Доблесть = u32le@t+18
 _end = t+23
+
+[guilds]
+source = s2c
+min_rows = 20
+sort = Участников desc
+magic = 7b60e130@0
+ID = u16be@14
+Название = utf16@len16
+Участников = u8@t+2
+Поле2 = u16le@t+5
 "#;
 
 #[derive(Clone, Copy)]
@@ -88,6 +98,7 @@ pub struct Table {
     pub min_rows: usize,
     pub sort: Option<(String, bool)>,
     pub fields: Vec<Field>,
+    magic: Option<(Expr, Vec<u8>)>,
     end: Expr,
 }
 
@@ -99,6 +110,7 @@ impl Table {
             min_rows: 20,
             sort: None,
             fields: Vec::new(),
+            magic: None,
             end: Expr::P(0),
         }
     }
@@ -157,6 +169,16 @@ impl Table {
     }
 }
 
+fn hex_bytes(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+        .collect()
+}
+
 pub fn load(path: &Path) -> Result<Vec<Table>, String> {
     if !path.exists() {
         if let Some(dir) = path.parent() {
@@ -190,6 +212,12 @@ pub fn load(path: &Path) -> Result<Vec<Table>, String> {
                 let name = it.next().ok_or_else(|| "пустой sort".to_string())?.to_string();
                 let desc = it.next().unwrap_or("desc") != "asc";
                 t.sort = Some((name, desc));
+            }
+            "magic" => {
+                let (hex, at) = v.split_once('@').ok_or_else(|| format!("плохой magic: {}", v))?;
+                let bytes = hex_bytes(hex.trim()).ok_or_else(|| format!("плохой magic: {}", v))?;
+                let at = Expr::parse(at).ok_or_else(|| format!("плохой magic: {}", v))?;
+                t.magic = Some((at, bytes));
             }
             "_end" => t.end = Expr::parse(v).ok_or_else(|| format!("плохой _end: {}", v))?,
             _ => t.field(k, v)?,
@@ -264,6 +292,13 @@ fn push_num(cells: &mut Vec<Cell>, v: u64, map: Option<&Vec<(u64, String)>>) {
 }
 
 fn parse_record(d: &[u8], i: usize, t: &Table) -> Option<(Vec<Cell>, usize)> {
+    if let Some((at, bytes)) = &t.magic {
+        let p = i.checked_add(at.eval(0, 0))?;
+        let e = p.checked_add(bytes.len())?;
+        if d.get(p..e) != Some(bytes.as_slice()) {
+            return None;
+        }
+    }
     let mut p = 0usize;
     let mut tpos = 0usize;
     let mut cells = Vec::with_capacity(t.fields.len());
@@ -325,7 +360,40 @@ fn parse_record(d: &[u8], i: usize, t: &Table) -> Option<(Vec<Cell>, usize)> {
     Some((cells, end))
 }
 
+fn find_bytes(d: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    if needle.is_empty() || from >= d.len() {
+        return None;
+    }
+    d[from..]
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .map(|p| from + p)
+}
+
 pub fn extract(d: &[u8], t: &Table) -> Vec<Vec<Cell>> {
+    // Записи с маркером могут идти с пропусками — ищем каждую по маркеру.
+    if let Some((at, bytes)) = &t.magic {
+        let off = at.eval(0, 0);
+        let mut rows = Vec::new();
+        let mut p = 0;
+        while let Some(k) = find_bytes(d, bytes, p) {
+            let i = k.checked_sub(off);
+            if let Some(i) = i {
+                if let Some((cells, _)) = parse_record(d, i, t) {
+                    if !cells.iter().any(|c| matches!(c, Cell::Text(s) if s.is_empty())) {
+                        rows.push(cells);
+                    }
+                }
+            }
+            p = k + 1;
+        }
+        if rows.len() >= t.min_rows {
+            sort_rows(&mut rows, t);
+        } else {
+            rows.clear();
+        }
+        return rows;
+    }
     let mut best: Vec<Vec<Cell>> = Vec::new();
     for start in 0..d.len() {
         let mut rows: Vec<Vec<Cell>> = Vec::new();
@@ -343,15 +411,19 @@ pub fn extract(d: &[u8], t: &Table) -> Vec<Vec<Cell>> {
             best = rows;
         }
     }
+    sort_rows(&mut best, t);
+    best
+}
+
+fn sort_rows(rows: &mut [Vec<Cell>], t: &Table) {
     if let Some((name, desc)) = &t.sort {
         if let Some(idx) = t.fields.iter().position(|f| &f.name == name) {
-            best.sort_by(|a, b| {
+            rows.sort_by(|a, b| {
                 let ord = a[idx].cmp_cell(&b[idx]);
                 if *desc { ord.reverse() } else { ord }
             });
         }
     }
-    best
 }
 
 fn csv_cell(c: &Cell) -> String {

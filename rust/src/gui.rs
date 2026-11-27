@@ -1,7 +1,7 @@
 // Графический интерфейс: три шага — перехват, расшифровка, таблица.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
@@ -23,8 +23,6 @@ enum Job {
     Analyze {
         lines: Vec<String>,
         info: String,
-        header: Vec<String>,
-        rows: Vec<Vec<String>>,
         dir: PathBuf,
         saved: Option<history::Saved>,
     },
@@ -89,9 +87,11 @@ struct App {
     filter: String,
     sort_col: Option<usize>,
     sort_desc: bool,
-    last_dir: Option<PathBuf>,
     saved: Vec<history::Saved>,
     selected: Option<usize>,
+    table_files: Vec<PathBuf>,
+    table_idx: usize,
+    table_path: Option<PathBuf>,
 }
 
 impl App {
@@ -116,6 +116,7 @@ impl App {
             .first()
             .map(|s| (s.header.clone(), s.data.clone()))
             .unwrap_or_default();
+        let first_dir = saved.first().map(|s| s.dir.clone());
         let mut app = Self {
             tab: Tab::Capture,
             devices,
@@ -135,10 +136,15 @@ impl App {
             filter: String::new(),
             sort_col: None,
             sort_desc: true,
-            last_dir: None,
             saved,
             selected,
+            table_files: Vec::new(),
+            table_idx: 0,
+            table_path: None,
         };
+        if let Some(dir) = first_dir {
+            app.load_table_files(&dir, "clan.csv");
+        }
         app.start_monitor();
         app
     }
@@ -186,7 +192,7 @@ impl App {
                     s.packets, s.gnet, s.syn, s.bytes / 1024, path, verdict
                 ));
             }
-            Ok(Job::Analyze { lines, info, header, rows, dir, saved }) => {
+            Ok(Job::Analyze { lines, info, dir, saved }) => {
                 self.busy = false;
                 for l in lines {
                     self.say(l);
@@ -200,9 +206,7 @@ impl App {
                     self.saved.insert(0, s);
                     self.selected = Some(0);
                 }
-                self.header = header;
-                self.rows = rows;
-                self.last_dir = Some(dir);
+                self.load_table_files(&dir, "clan.csv");
                 if !self.rows.is_empty() {
                     self.tab = Tab::Table;
                 }
@@ -258,14 +262,8 @@ impl App {
                 let (dec, seen, count) = actions::decode_file(&pcap, &dir)?;
                 let mut lines = vec![format!("пакетов GNET: {} в {} соединениях", seen, count)];
                 lines.extend(actions::make_tables(&dir, &cfg, &dec)?);
-                let csv = dir.join("clan.csv");
-                let (header, rows) = if csv.exists() {
-                    actions::read_csv(&csv)?
-                } else {
-                    (Vec::new(), Vec::new())
-                };
                 let saved = history::save_dir(&pcap, &dir).ok().flatten();
-                Ok(Job::Analyze { lines, info: dec.info, header, rows, dir, saved })
+                Ok(Job::Analyze { lines, info: dec.info, dir, saved })
             })();
             let _ = tx.send(job.unwrap_or_else(Job::Error));
         });
@@ -294,6 +292,59 @@ impl App {
             });
         }
         out
+    }
+
+    fn load_table_files(&mut self, dir: &Path, prefer: &str) {
+        let mut files: Vec<PathBuf> = fs::read_dir(dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("csv"))
+            .collect();
+        files.sort();
+        if let Some(i) = files.iter().position(|p| {
+            p.file_name().and_then(|x| x.to_str()) == Some(prefer)
+        }) {
+            let p = files.remove(i);
+            files.insert(0, p);
+        }
+        self.table_files = files;
+        self.show_table(0);
+    }
+
+    fn show_table(&mut self, idx: usize) {
+        self.table_idx = idx;
+        self.table_path = None;
+        self.header.clear();
+        self.rows.clear();
+        if let Some(p) = self.table_files.get(idx).cloned() {
+            match actions::read_csv(&p) {
+                Ok((header, rows)) => {
+                    self.header = header;
+                    self.rows = rows;
+                    self.table_path = Some(p);
+                }
+                Err(e) => self.say(format!("ошибка чтения {}: {}", p.display(), e)),
+            }
+        }
+        self.filter.clear();
+        self.sort_col = None;
+    }
+
+    fn open_table_file(&mut self) {
+        let Some(path) = self.table_path.clone() else {
+            self.say("нет файла таблицы");
+            return;
+        };
+        #[cfg(windows)]
+        let result = std::process::Command::new("explorer").arg(&path).spawn();
+        #[cfg(not(windows))]
+        let result = std::process::Command::new("xdg-open").arg(&path).spawn();
+        match result {
+            Ok(_) => self.say(format!("открыт файл: {}", path.display())),
+            Err(e) => self.say(format!("не удалось открыть: {}", e)),
+        }
     }
 }
 
@@ -547,10 +598,14 @@ impl App {
                 if changed {
                     self.selected = Some(sel);
                     if let Some(s) = self.saved.get(sel) {
-                        self.header = s.header.clone();
-                        self.rows = s.data.clone();
-                        self.filter.clear();
-                        self.sort_col = None;
+                        let dir = s.dir.clone();
+                        let header = s.header.clone();
+                        let data = s.data.clone();
+                        self.load_table_files(&dir, "clan.csv");
+                        if self.table_files.is_empty() {
+                            self.header = header;
+                            self.rows = data;
+                        }
                     }
                 }
                 if let Some(s) = self.saved.get(sel) {
@@ -577,9 +632,16 @@ impl App {
                         .and_then(|i| self.saved.get(i))
                         .map(|s| PathBuf::from(&s.source))
                         .unwrap_or_else(|| PathBuf::from(&self.pcap_file));
+                    let name = self
+                        .table_path
+                        .as_ref()
+                        .and_then(|p| p.file_stem())
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("clan")
+                        .to_string();
                     let header = self.header.clone();
                     let rows = self.rows.clone();
-                    match history::save_rows(&src, &header, &rows, None) {
+                    match history::save_rows(&src, &name, &header, &rows, None) {
                         Ok(s) => {
                             self.say(format!("сохранено: {} ({})", s.dir.display(), s.saved));
                             self.saved.insert(0, s);
@@ -595,20 +657,58 @@ impl App {
                 }
             });
         });
-        Self::card(ui, "3. Таблица клана", |ui| {
+        Self::card(ui, "3. Таблица", |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Таблица:");
+                let names: Vec<String> = self
+                    .table_files
+                    .iter()
+                    .map(|p| {
+                        p.file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("?")
+                            .to_string()
+                    })
+                    .collect();
+                if names.is_empty() {
+                    ui.label("нет CSV — расшифруйте запись на шаге 2");
+                } else {
+                    let mut idx = self.table_idx.min(names.len() - 1);
+                    let changed = egui::ComboBox::from_id_salt("table_file")
+                        .width(200.0)
+                        .selected_text(&names[idx])
+                        .show_ui(ui, |ui| {
+                            for (i, n) in names.iter().enumerate() {
+                                ui.selectable_value(&mut idx, i, n);
+                            }
+                        })
+                        .response
+                        .changed();
+                    if changed {
+                        self.show_table(idx);
+                    }
+                }
+                if ui.button("Открыть файл").clicked() {
+                    self.open_table_file();
+                }
+            });
             ui.horizontal(|ui| {
                 ui.label("Поиск:");
                 ui.add_sized([260.0, 24.0], egui::TextEdit::singleline(&mut self.filter).hint_text("ник, титул ..."));
                 ui.label(RichText::new(format!("строк: {}", self.rows.len())).color(Color32::GRAY));
                 if ui.button("сохранить CSV копию").clicked() {
+                    let name = self
+                        .table_path
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("clan.csv")
+                        .to_string();
                     if let Some(path) = rfd::FileDialog::new()
-                        .set_file_name("clan.csv")
+                        .set_file_name(&name)
                         .save_file()
                     {
-                        let src = self
-                            .last_dir
-                            .as_ref()
-                            .map(|d| d.join("clan.csv"));
+                        let src = self.table_path.clone();
                         match src {
                             Some(s) => match fs::copy(&s, &path) {
                                 Ok(_) => self.say(format!("сохранено: {}", path.display())),

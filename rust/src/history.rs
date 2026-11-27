@@ -74,7 +74,7 @@ fn csv_text(header: &[String], data: &[Vec<String>]) -> Vec<u8> {
     out
 }
 
-pub fn save_rows(source: &Path, header: &[String], data: &[Vec<String>], session: Option<&Path>) -> Result<Saved, String> {
+pub fn save_rows(source: &Path, table: &str, header: &[String], data: &[Vec<String>], session: Option<&Path>) -> Result<Saved, String> {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -82,7 +82,7 @@ pub fn save_rows(source: &Path, header: &[String], data: &[Vec<String>], session
     let id = stamp.to_string();
     let dir = folder().join(&id);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    fs::write(dir.join("clan.csv"), csv_text(header, data)).map_err(|e| e.to_string())?;
+    fs::write(dir.join(format!("{}.csv", table)), csv_text(header, data)).map_err(|e| e.to_string())?;
     if let Some(s) = session {
         if s.exists() {
             let _ = fs::copy(s, dir.join("session.txt"));
@@ -90,10 +90,11 @@ pub fn save_rows(source: &Path, header: &[String], data: &[Vec<String>], session
     }
     let saved = now_text();
     let meta = format!(
-        "saved = {}\nsource = {}\nrows = {}\ntable = clan\n",
+        "saved = {}\nsource = {}\nrows = {}\ntable = {}\n",
         saved,
         source.display(),
-        data.len()
+        data.len(),
+        table
     );
     fs::write(dir.join("meta.txt"), meta).map_err(|e| e.to_string())?;
     Ok(Saved {
@@ -104,7 +105,7 @@ pub fn save_rows(source: &Path, header: &[String], data: &[Vec<String>], session
         rows_count: data.len(),
         header: header.to_vec(),
         data: data.to_vec(),
-        label: format!("{} — {} строк", saved, data.len()),
+        label: format!("{} — {} · {} строк", saved, table, data.len()),
     })
 }
 
@@ -115,7 +116,7 @@ pub fn save_dir(source: &Path, result_dir: &Path) -> Result<Option<Saved>, Strin
     }
     let (header, data) = crate::actions::read_csv(&csv)?;
     let session = result_dir.join("session.txt");
-    save_rows(source, &header, &data, Some(&session)).map(Some)
+    save_rows(source, "clan", &header, &data, Some(&session)).map(Some)
 }
 
 fn meta_value(meta: &str, key: &str) -> String {
@@ -137,8 +138,10 @@ pub fn list() -> Vec<Saved> {
             continue;
         }
         let id = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let csv = dir.join("clan.csv");
         let meta = fs::read_to_string(dir.join("meta.txt")).unwrap_or_default();
+        let table = meta_value(&meta, "table");
+        let name = if table.is_empty() { "clan".to_string() } else { table.clone() };
+        let csv = dir.join(format!("{}.csv", name));
         if !csv.exists() {
             continue;
         }
@@ -149,7 +152,7 @@ pub fn list() -> Vec<Saved> {
         let rows_count = data.len();
         out.push(Saved {
             id: id.clone(),
-            label: format!("{} — {} строк", saved, rows_count),
+            label: format!("{} — {} · {} строк", saved, name, rows_count),
             dir,
             saved,
             source: meta_value(&meta, "source"),
