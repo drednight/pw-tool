@@ -13,6 +13,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::fmt;
+
 pub const DAMAGE_MARKER: [u8; 5] = [0x22, 0x19, 0x18, 0x8e, 0x00];
 pub const SKILL_MARKER: [u8; 5] = [0x22, 0x0d, 0x0c, 0xcb, 0x7b];
 
@@ -190,7 +192,7 @@ pub fn skills_row(s: &SkillStat, total: u64) -> Vec<String> {
         s.min.to_string(),
         s.max.to_string(),
         s.total.to_string(),
-        format!("{:.1}%", share),
+        fmt::pct(share),
         s.targets
             .iter()
             .map(|t| format!("0x{:08X}", t))
@@ -221,7 +223,7 @@ pub fn targets_row(t: &TargetStat, total: u64) -> Vec<String> {
         format!("0x{:08X}", t.target),
         t.hits.to_string(),
         t.total.to_string(),
-        format!("{:.1}%", share),
+        fmt::pct(share),
         t.skills
             .iter()
             .map(|s| format!("{}", s))
@@ -239,6 +241,7 @@ pub fn hits_header() -> Vec<String> {
         "УРОН".into(),
         "ВАРИАНТ".into(),
         "ФЛАГ".into(),
+        "ПРИЗНАК".into(),
     ]
 }
 
@@ -251,6 +254,7 @@ pub fn hits_row(h: &Hit) -> Vec<String> {
         h.damage.to_string(),
         h.variant.to_string(),
         h.flag.to_string(),
+        h.extra.to_string(),
     ]
 }
 

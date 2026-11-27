@@ -111,6 +111,22 @@ pub fn format_time(unix: i64) -> String {
     format!("{:02}:{:02}:{:02}", h, mi, s)
 }
 
+/// Период "с" по "до": если один день — с временем, иначе только даты.
+pub fn period(from: i64, to: i64) -> String {
+    let (y1, m1, d1, _, _, _) = parts(from);
+    let (y2, m2, d2, _, _, _) = parts(to);
+    if (y1, m1, d1) == (y2, m2, d2) {
+        format!(
+            "{} {} — {}",
+            format_date(from),
+            format_time(from),
+            format_time(to)
+        )
+    } else {
+        format!("{} — {}", format_date(from), format_date(to))
+    }
+}
+
 /// "2026-11-27 15:59:03" — формат имён снимков в папке saved.
 pub fn format_stamp(unix: i64) -> String {
     let (y, m, d, h, mi, s) = parts(unix);

@@ -124,6 +124,8 @@ struct App {
     hist_files: Vec<faction::HistoryFile>,
     hist_checked: Vec<bool>,
     hist_events: Vec<faction::Event>,
+    // Сколько записей отброшено из-за сброса счётчика id.
+    hist_dropped: usize,
     hist_grid: datagrid::DataGrid,
     hist_action: String,
     // история, найденная прямо в трафике
@@ -195,6 +197,7 @@ impl App {
             hist_files: Vec::new(),
             hist_checked: Vec::new(),
             hist_events: Vec::new(),
+            hist_dropped: 0,
             hist_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
             hist_action: "все".into(),
             traffic_blocks: Vec::new(),
@@ -486,6 +489,7 @@ impl App {
             .collect();
         let merged = faction::merge(&picked);
         self.hist_events = merged.events;
+        self.hist_dropped = merged.dropped;
         if merged.duplicates > 0 {
             self.say(format!(
                 "объединение: дубликатов записей — {}",
@@ -1212,6 +1216,7 @@ impl App {
                     ui.label(RichText::new("тип").small());
                     ui.label(RichText::new("записей").small());
                     ui.label(RichText::new("период").small());
+                    ui.label(RichText::new("ID записей").small());
                     ui.label(RichText::new("размер").small());
                     ui.end_row();
                     for i in 0..self.hist_files.len() {
@@ -1225,14 +1230,18 @@ impl App {
                         ui.label(RichText::new(f.kind.title()).small().color(ACCENT));
                         ui.label(f.records.len().to_string());
                         let period = match (f.records.first(), f.records.last()) {
-                            (Some(a), Some(b)) => format!(
-                                "{} — {}",
-                                time::format_date(a.timestamp as i64),
-                                time::format_date(b.timestamp as i64)
-                            ),
+                            (Some(a), Some(b)) => time::period(a.timestamp as i64, b.timestamp as i64),
                             _ => "—".into(),
                         };
                         ui.label(period);
+                        // Диапазон идентификаторов записей: по нему видно,
+                        // какие куски истории уже есть, а какие потеряны.
+                        let ids = if f.from_id <= 0 && f.to_id <= 0 {
+                            "—".to_string()
+                        } else {
+                            format!("{} … {}", f.from_id, f.to_id)
+                        };
+                        ui.label(RichText::new(ids).small().color(MUTED));
                         ui.label(fmt::bytes(f.size));
                         ui.end_row();
                     }
@@ -1291,11 +1300,7 @@ impl App {
                     .iter()
                     .map(|b| {
                         let period = match (b.records.first(), b.records.last()) {
-                            (Some(a), Some(z)) => format!(
-                                "{} — {}",
-                                time::format_date(a.timestamp as i64),
-                                time::format_date(z.timestamp as i64)
-                            ),
+                            (Some(a), Some(z)) => time::period(a.timestamp as i64, z.timestamp as i64),
                             _ => "—".into(),
                         };
                         (b.offset, b.count, period)
@@ -1364,6 +1369,16 @@ impl App {
                     Self::tile(ui, &fmt::num(st.merit as u64), "доблести", Color32::from_rgb(250, 204, 21));
                     Self::tile(ui, &fmt::num(st.gold as u64), "золота гильдии", Color32::from_rgb(251, 191, 36));
                     Self::tile(ui, &fmt::num(st.items as u64), "предметов", Color32::from_rgb(45, 212, 191));
+                    if self.hist_dropped > 0 {
+                        // Клиент иногда сбрасывает счётчик записей — такие
+                        // записи не читаются, и это стоит показать.
+                        Self::tile(
+                            ui,
+                            &fmt::num(self.hist_dropped as u64),
+                            "записей отброшено",
+                            WARN,
+                        );
+                    }
                     if let (Some(a), Some(b)) = (st.first, st.last) {
                         Self::tile(
                             ui,
@@ -1528,7 +1543,9 @@ impl App {
             let avg = if hits > 0 { total / hits as u64 } else { 0 };
             Self::card(ui, "Сводка по бою", |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    Self::tile(ui, &fmt::num(total), "всего урона", Color32::from_rgb(248, 113, 113));
+                    // Урон может быть на миллиарды — показываем коротко,
+                    // точное число есть в таблице и в журнале.
+                    Self::tile(ui, &fmt::compact(total), "всего урона", Color32::from_rgb(248, 113, 113));
                     Self::tile(ui, &hits.to_string(), "ударов", ACCENT);
                     Self::tile(ui, &a.skills.len().to_string(), "навыков", Color32::from_rgb(167, 139, 250));
                     Self::tile(ui, &a.targets.len().to_string(), "целей", GOOD);

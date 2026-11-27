@@ -16,11 +16,12 @@ PW-Tool\
     clan.csv              <- пример результата (188 строк)
     history\              <- пример файлов истории гильдии (для шага 4)
     out\                  <- пример расшифровки: s2c.bin, c2s.bin, session.txt, clan.csv
+  .cargo\config.toml      <- настройки cargo (где искать wpcap.lib)
   rust\                   <- исходники, если захотите пересобрать
     Cargo.toml            <- рабочая область: pwtool + pwtool-setup
+    build.rs              <- подсказывает линковщику путь к wpcap.lib
     src\*.rs
     setup\                <- исходники подготовилки (без wpcap.dll)
-    .cargo\config.toml
     native\wpcap.lib      <- импорт-библиотека Npcap
     target\release\...    <- результат сборки
   tools\                  <- скрипты: установка Npcap, сборка, ветка в VS Code
@@ -419,6 +420,7 @@ _end = t+23
 |---|---|
 | `wpcap.dll was not found` | не установлен Npcap — задача `Npcap: установить` |
 | окно открылось, адаптеров нет | запустите от имени администратора |
+| `LNK1181: не удается открыть входной файл "wpcap.lib"` | cargo не нашёл `.cargo\config.toml` — проверьте, что он лежит в корне репозитория, а не в `rust\` |
 | `error: linker 'link.exe' not found` | поставьте «Desktop development with C++» в Visual Studio Build Tools |
 | `cargo: command not found` | Rust не установлен или VS Code открыт до установки rustup — перезапустите VS Code |
 | ошибки компиляции | сначала `Ctrl+Shift+P` → `Tasks: Run Task` → `PWtool: проверить (cargo check)` |
