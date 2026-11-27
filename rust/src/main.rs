@@ -2,6 +2,11 @@
 
 mod actions;
 mod crypto;
+mod csv;
+mod damage;
+mod datagrid;
+mod faction;
+mod fmt;
 mod gnet;
 mod gui;
 mod history;
@@ -10,6 +15,7 @@ mod monitor;
 mod mppc;
 mod net;
 mod tables;
+mod time;
 
 use std::env;
 use std::fs;
@@ -59,7 +65,9 @@ fn help() {
            pwtool capture [файл.pcap] [N]    писать трафик порта 29000 (Ctrl+C — стоп)\n\
            pwtool decode <файл.pcap> [папка] расшифровать в папку (по умолчанию decoded)\n\
            pwtool table <папка> [tables.ini] собрать CSV по настройкам\n\
-           pwtool run <файл.pcap> [папка]    decode + table одной командой\n\n\
+           pwtool run <файл.pcap> [папка]    decode + table одной командой\n\
+           pwtool faction <папка> [out.csv]  история гильдии -> CSV (файлы FactionHistoryData)\n\
+           pwtool damage <папка> [out.csv]   разбор боя по s2c.bin -> CSV\n\n\
          Первый раз capture нужно запустить ДО входа в игру — ключ берётся из\n\
          рукопожатия и сохраняется в keys.txt. Дальше тот же сеанс расшифровывается\n\
          без рукопожатия. Если рукопожатие пропущено, raw .pcap всё равно сохраняется."
@@ -126,6 +134,84 @@ fn console(a: &[String]) -> Result<(), String> {
             }
             if let Some(s) = history::save_dir(Path::new(pcap), &dir)? {
                 println!("сохранено: {} ({})", s.dir.display(), s.saved);
+            }
+        }
+        Some("faction") => {
+            let dir = PathBuf::from(a.get(1).map(|s| s.as_str()).unwrap_or("."));
+            let (files, errors) = faction::read_dir(&dir);
+            for e in &errors {
+                println!("  ошибка: {}", e);
+            }
+            if files.is_empty() {
+                println!("в папке {} нет файлов истории", dir.display());
+                return Ok(());
+            }
+            let merged = faction::merge(&files);
+            let st = faction::stats(&merged.events);
+            println!(
+                "файлов: {}, событий: {}, дубликатов: {}, участников: {}",
+                files.len(),
+                merged.events.len(),
+                merged.duplicates,
+                st.players
+            );
+            for f in &files {
+                println!(
+                    "  {} — {} записей ({})",
+                    f.name(),
+                    f.records.len(),
+                    f.kind.title()
+                );
+            }
+            let header = faction::merged_header();
+            let rows: Vec<Vec<String>> = merged.events.iter().map(faction::merged_row).collect();
+            match a.get(2) {
+                Some(out) => {
+                    // Пишем набор файлов, как у конвертера pwtracker.
+                    let dir = PathBuf::from(out);
+                    let files = faction::write_split(&dir, &merged.events)?;
+                    for f in &files {
+                        println!("сохранено: {}", f.display());
+                    }
+                }
+                None => {
+                    println!("{}", header.join(" | "));
+                    for r in rows.iter().take(30) {
+                        println!("{}", r.join(" | "));
+                    }
+                    if rows.len() > 30 {
+                        println!("... ещё {} строк", rows.len() - 30);
+                    }
+                }
+            }
+        }
+        Some("damage") => {
+            let dir = PathBuf::from(a.get(1).map(|s| s.as_str()).unwrap_or("result"));
+            let (s2c, c2s) = damage::find_streams(&dir)
+                .ok_or_else(|| format!("в папке {} нет s2c.bin", dir.display()))?;
+            let an = damage::analyze(&s2c, &c2s);
+            println!(
+                "ударов: {}, всего урона: {}, навыков: {}, целей: {}",
+                an.hits.len(),
+                an.total,
+                an.skills.len(),
+                an.targets.len()
+            );
+            for s in &an.skills {
+                println!(
+                    "  навык {} (0x{:04X}) — ударов {}, от {} до {}, сумма {}",
+                    s.skill, s.skill, s.hits, s.min, s.max, s.total
+                );
+            }
+            if let Some(out) = a.get(2) {
+                let header = damage::skills_header();
+                let rows: Vec<Vec<String>> = an
+                    .skills
+                    .iter()
+                    .map(|s| damage::skills_row(s, an.total))
+                    .collect();
+                csv::write(Path::new(out), &header, &rows)?;
+                println!("сохранено: {}", out);
             }
         }
         _ => help(),

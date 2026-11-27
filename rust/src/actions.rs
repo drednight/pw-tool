@@ -24,6 +24,14 @@ pub fn config_path() -> PathBuf {
         .unwrap_or(cwd)
 }
 
+/// Папка, где лежит программа: рядом с ней examples, saved, tables.ini.
+pub fn app_dir() -> PathBuf {
+    env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| env::current_dir().unwrap_or_default())
+}
+
 pub fn default_capture_name() -> String {
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     format!("capture_{}.pcap", stamp)
