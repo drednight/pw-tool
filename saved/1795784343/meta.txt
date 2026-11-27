@@ -1,0 +1,4 @@
+saved = 2026-11-27 15:59:03
+source = ..\examples\capture1.pcapng
+rows = 188
+table = clan

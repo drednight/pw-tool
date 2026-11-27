@@ -1,0 +1,20 @@
+источник ключей рукопожатие
+ident       153909633
+ключи сохранены в keys.txt
+key client  4118a4c68cde8ba23919295af9ac74de
+key server  0c0c7e601c02d03363089535b23464d3
+client segs 269
+server blks 789 bad 0
+c2s bytes   8614
+s2c bytes   312765
+
+GNET packet types (s2c):
+     83  4
+      0  2
+      4  1
+     48  1
+     71  1
+     90  1
+    143  1
+   4817  1
+   6181  1

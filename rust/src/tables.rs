@@ -1,0 +1,380 @@
+// Настраиваемые таблицы. Формат — простой INI, разбор без внешних crate.
+
+use std::cmp::Ordering;
+use std::fs;
+use std::path::Path;
+
+pub const DEFAULT_CONFIG: &str = r#"# Описание таблиц. Формат строки поля: имя = тип@смещение
+# Типы: u8 u16le u16be u32le u32be utf16
+# Смещение: число, t+N (после строк), p+N (текущая позиция)
+# utf16: lenN (длина байтами лежит в байте N), lennext (длина в текущем байте)
+# map(...) — подставить текст вместо числа; _end — размер записи
+
+[clan]
+source = s2c
+min_rows = 20
+sort = Доблесть desc
+id = u32be@0
+Никнейм = utf16@len10
+Титул = utf16@lennext
+Уровень = u8@4
+Класс = u8@5 map(0=Воин,1=Маг,2=Шаман,3=Друид,4=Оборотень,5=Убийца,6=Лучник,7=Жрец,8=Страж,9=Мистик,10=Гост,11=Жнец,12=Стрелок,13=Паладин,14=Странник,15=Бард,16=Дух Крови)
+Должность = u8@6 map(2=Мастер,3=Маршал,4=Майор,5=Капитан,6=Рядовой)
+Доблесть = u32le@t+18
+_end = t+23
+"#;
+
+#[derive(Clone, Copy)]
+enum Expr {
+    Abs(usize),
+    T(i64),
+    P(i64),
+}
+
+impl Expr {
+    fn parse(s: &str) -> Option<Self> {
+        let s = s.trim();
+        if let Some(x) = s.strip_prefix("t+") {
+            return Some(Expr::T(x.trim().parse().ok()?));
+        }
+        if let Some(x) = s.strip_prefix("t-") {
+            return Some(Expr::T(-(x.trim().parse::<i64>().ok()?)));
+        }
+        if let Some(x) = s.strip_prefix("p+") {
+            return Some(Expr::P(x.trim().parse().ok()?));
+        }
+        if let Some(x) = s.strip_prefix("p-") {
+            return Some(Expr::P(-(x.trim().parse::<i64>().ok()?)));
+        }
+        if s == "t" {
+            return Some(Expr::T(0));
+        }
+        if s == "p" {
+            return Some(Expr::P(0));
+        }
+        s.parse::<usize>().ok().map(Expr::Abs)
+    }
+
+    fn eval(self, t: usize, p: usize) -> usize {
+        let v = match self {
+            Expr::Abs(n) => n as i64,
+            Expr::T(d) => t as i64 + d,
+            Expr::P(d) => p as i64 + d,
+        };
+        if v < 0 { 0 } else { v as usize }
+    }
+}
+
+enum Kind {
+    U8,
+    U16Le,
+    U16Be,
+    U32Le,
+    U32Be,
+    Utf16At(Expr),
+    Utf16Next,
+}
+
+pub struct Field {
+    name: String,
+    kind: Kind,
+    at: Expr,
+    map: Option<Vec<(u64, String)>>,
+}
+
+pub struct Table {
+    pub name: String,
+    pub source: String,
+    pub min_rows: usize,
+    pub sort: Option<(String, bool)>,
+    pub fields: Vec<Field>,
+    end: Expr,
+}
+
+impl Table {
+    fn new(name: String) -> Self {
+        Self {
+            name,
+            source: "s2c".into(),
+            min_rows: 20,
+            sort: None,
+            fields: Vec::new(),
+            end: Expr::P(0),
+        }
+    }
+
+    fn field(&mut self, key: &str, spec: &str) -> Result<(), String> {
+        let (core, map) = match spec.split_once(" map(") {
+            Some((a, b)) => (a.trim(), Some(b.trim_end_matches(')'))),
+            None => (spec, None),
+        };
+        let map: Option<Vec<(u64, String)>> = match map {
+            Some(m) => Some(
+                m.split(',')
+                    .map(|p| {
+                        let (k, v) = p
+                            .split_once('=')
+                            .ok_or_else(|| format!("плохое соответствие: {}", p))?;
+                        let k = k
+                            .trim()
+                            .parse::<u64>()
+                            .map_err(|_| format!("плохое соответствие: {}", p))?;
+                        Ok((k, v.trim().to_string()))
+                    })
+                    .collect::<Result<Vec<_>, String>>()?,
+            ),
+            None => None,
+        };
+        let (ty, at) = core.split_once('@').unwrap_or((core, "0"));
+        let kind = match ty {
+            "u8" => Kind::U8,
+            "u16le" => Kind::U16Le,
+            "u16be" => Kind::U16Be,
+            "u32le" => Kind::U32Le,
+            "u32be" => Kind::U32Be,
+            "utf16" => {
+                if let Some(rest) = at.strip_prefix("len") {
+                    if rest == "next" {
+                        Kind::Utf16Next
+                    } else {
+                        Kind::Utf16At(
+                            Expr::parse(rest)
+                                .ok_or_else(|| format!("плохое смещение строки: {}", spec))?,
+                        )
+                    }
+                } else {
+                    return Err(format!("utf16 требует lenN или lennext: {}", spec));
+                }
+            }
+            _ => return Err(format!("неизвестный тип '{}' в таблице {}", ty, self.name)),
+        };
+        let expr = match kind {
+            Kind::Utf16Next | Kind::Utf16At(_) => Expr::P(0),
+            _ => Expr::parse(at).ok_or_else(|| format!("плохое смещение: {}", spec))?,
+        };
+        self.fields.push(Field { name: key.into(), kind, at: expr, map });
+        Ok(())
+    }
+}
+
+pub fn load(path: &Path) -> Result<Vec<Table>, String> {
+    if !path.exists() {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        fs::write(path, DEFAULT_CONFIG).map_err(|e| e.to_string())?;
+    }
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut tables = Vec::new();
+    let mut cur: Option<Table> = None;
+    for line in text.lines() {
+        let l = line.trim();
+        if l.is_empty() || l.starts_with('#') || l.starts_with(';') {
+            continue;
+        }
+        if l.starts_with('[') && l.ends_with(']') {
+            if let Some(t) = cur.take() {
+                tables.push(t);
+            }
+            cur = Some(Table::new(l[1..l.len() - 1].trim().to_string()));
+            continue;
+        }
+        let (k, v) = l.split_once('=').ok_or_else(|| format!("строка без '=': {}", l))?;
+        let (k, v) = (k.trim(), v.trim());
+        let t = cur.as_mut().ok_or_else(|| "поле вне секции".to_string())?;
+        match k {
+            "source" => t.source = v.to_string(),
+            "min_rows" => t.min_rows = v.parse().map_err(|e| format!("min_rows: {}", e))?,
+            "sort" => {
+                let mut it = v.split_whitespace();
+                let name = it.next().ok_or_else(|| "пустой sort".to_string())?.to_string();
+                let desc = it.next().unwrap_or("desc") != "asc";
+                t.sort = Some((name, desc));
+            }
+            "_end" => t.end = Expr::parse(v).ok_or_else(|| format!("плохой _end: {}", v))?,
+            _ => t.field(k, v)?,
+        }
+    }
+    if let Some(t) = cur {
+        tables.push(t);
+    }
+    if tables.is_empty() {
+        return Err("в конфиге нет таблиц".into());
+    }
+    Ok(tables)
+}
+
+#[derive(Clone)]
+pub enum Cell {
+    Num(u64),
+    Text(String),
+}
+
+impl Cell {
+    fn cmp_cell(&self, other: &Cell) -> Ordering {
+        match (self, other) {
+            (Cell::Num(a), Cell::Num(b)) => a.cmp(b),
+            (Cell::Text(a), Cell::Text(b)) => a.cmp(b),
+            (Cell::Num(_), Cell::Text(_)) => Ordering::Less,
+            (Cell::Text(_), Cell::Num(_)) => Ordering::Greater,
+        }
+    }
+}
+
+fn decode_utf16(b: &[u8]) -> Option<String> {
+    if b.len() % 2 != 0 {
+        return None;
+    }
+    let u: Vec<u16> = b
+        .chunks(2)
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    let s = String::from_utf16(&u).ok()?;
+    if s.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    Some(s)
+}
+
+fn read_num(b: &[u8]) -> u64 {
+    match b.len() {
+        1 => b[0] as u64,
+        2 => u16::from_le_bytes([b[0], b[1]]) as u64,
+        4 => u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as u64,
+        _ => 0,
+    }
+}
+
+fn read_num_be(b: &[u8]) -> u64 {
+    match b.len() {
+        2 => u16::from_be_bytes([b[0], b[1]]) as u64,
+        4 => u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as u64,
+        _ => b[0] as u64,
+    }
+}
+
+fn push_num(cells: &mut Vec<Cell>, v: u64, map: Option<&Vec<(u64, String)>>) {
+    if let Some(m) = map {
+        if let Some(e) = m.iter().find(|e| e.0 == v) {
+            cells.push(Cell::Text(e.1.clone()));
+            return;
+        }
+    }
+    cells.push(Cell::Num(v));
+}
+
+fn parse_record(d: &[u8], i: usize, t: &Table) -> Option<(Vec<Cell>, usize)> {
+    let mut p = 0usize;
+    let mut tpos = 0usize;
+    let mut cells = Vec::with_capacity(t.fields.len());
+    for f in &t.fields {
+        match f.kind {
+            Kind::U8 => {
+                let off = f.at.eval(tpos, p);
+                let s = i.checked_add(off)?;
+                if s >= d.len() {
+                    return None;
+                }
+                push_num(&mut cells, d[s] as u64, f.map.as_ref());
+                p = off + 1;
+            }
+            Kind::U16Le | Kind::U32Le | Kind::U16Be | Kind::U32Be => {
+                let n = match f.kind {
+                    Kind::U16Le | Kind::U16Be => 2,
+                    _ => 4,
+                };
+                let off = f.at.eval(tpos, p);
+                let s = i.checked_add(off)?;
+                let e = s.checked_add(n)?;
+                if e > d.len() {
+                    return None;
+                }
+                let v = match f.kind {
+                    Kind::U16Be | Kind::U32Be => read_num_be(&d[s..e]),
+                    _ => read_num(&d[s..e]),
+                };
+                push_num(&mut cells, v, f.map.as_ref());
+                p = off + n;
+            }
+            Kind::Utf16At(_) | Kind::Utf16Next => {
+                let off = match f.kind {
+                    Kind::Utf16At(e) => e.eval(tpos, p),
+                    Kind::Utf16Next => p,
+                    _ => unreachable!(),
+                };
+                let lp = i.checked_add(off)?;
+                let len = *d.get(lp)? as usize;
+                if len % 2 != 0 || len > 96 {
+                    return None;
+                }
+                let s = lp + 1;
+                let e = s.checked_add(len)?;
+                if e > d.len() {
+                    return None;
+                }
+                cells.push(Cell::Text(decode_utf16(&d[s..e])?));
+                p = off + 1 + len;
+                tpos = p;
+            }
+        }
+    }
+    let end = t.end.eval(tpos, p);
+    if end == 0 {
+        return None;
+    }
+    Some((cells, end))
+}
+
+pub fn extract(d: &[u8], t: &Table) -> Vec<Vec<Cell>> {
+    let mut best: Vec<Vec<Cell>> = Vec::new();
+    for start in 0..d.len() {
+        let mut rows: Vec<Vec<Cell>> = Vec::new();
+        let mut i = start;
+        loop {
+            match parse_record(d, i, t) {
+                Some((cells, step)) => {
+                    rows.push(cells);
+                    i += step;
+                }
+                None => break,
+            }
+        }
+        if rows.len() >= t.min_rows && rows.len() > best.len() {
+            best = rows;
+        }
+    }
+    if let Some((name, desc)) = &t.sort {
+        if let Some(idx) = t.fields.iter().position(|f| &f.name == name) {
+            best.sort_by(|a, b| {
+                let ord = a[idx].cmp_cell(&b[idx]);
+                if *desc { ord.reverse() } else { ord }
+            });
+        }
+    }
+    best
+}
+
+fn csv_cell(c: &Cell) -> String {
+    let s = match c {
+        Cell::Num(n) => n.to_string(),
+        Cell::Text(s) => s.clone(),
+    };
+    if s.contains(';') || s.contains('"') || s.contains('\n') {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s
+    }
+}
+
+pub fn write_csv(path: &Path, t: &Table, rows: &[Vec<Cell>]) -> Result<(), String> {
+    let mut out = vec![0xef, 0xbb, 0xbf];
+    let header: Vec<String> = t.fields.iter().map(|f| f.name.clone()).collect();
+    out.extend_from_slice(header.join(";").as_bytes());
+    out.push(b'\n');
+    for row in rows {
+        let line: Vec<String> = row.iter().map(csv_cell).collect();
+        out.extend_from_slice(line.join(";").as_bytes());
+        out.push(b'\n');
+    }
+    fs::write(path, out).map_err(|e| e.to_string())
+}

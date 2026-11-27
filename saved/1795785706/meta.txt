@@ -1,0 +1,4 @@
+saved = 2026-11-27 16:21:46
+source = C:\Projects\Клан-доблесть\PW-Tool\capture_1795785005.pcap
+rows = 188
+table = clan

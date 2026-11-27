@@ -1,0 +1,15 @@
+[package]
+name = "pwtool"
+version = "0.2.0"
+edition = "2021"
+
+[dependencies]
+pcap = "2.5"
+ctrlc = "3"
+eframe = "0.37"
+rfd = "0.18"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_SystemInformation"] }
+
+[profile.release]
+opt-level = 2
+strip = true

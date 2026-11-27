@@ -1,0 +1,3 @@
+[env]
+# Импорт-библиотека wpcap.lib, собранная из системного wpcap.dll (Npcap).
+LIBPCAP_LIBDIR = { value = "native", relative = true }
