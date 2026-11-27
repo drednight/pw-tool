@@ -7,20 +7,20 @@
       "request": "launch",
       "cwd": "${workspaceFolder}",
       "program": "${workspaceFolder}/rust/target/debug/pwtool.exe",
-      "preLaunchTask": "PWtool: собрать (release)",
+      "preLaunchTask": "PWtool: собрать (отладка)",
       "args": [],
       "windows": {
         "console": "integratedTerminal"
       }
     },
     {
-      "name": "PWtool (отладка, текущая папка данных)",
+      "name": "PWtool: расшифровать пример (headless)",
       "type": "lldb",
       "request": "launch",
       "cwd": "${workspaceFolder}",
       "program": "${workspaceFolder}/rust/target/debug/pwtool.exe",
-      "preLaunchTask": "PWtool: собрать (release)",
-      "args": ["decode", "capture_1795785005.pcap", "result"],
+      "preLaunchTask": "PWtool: собрать (отладка)",
+      "args": ["run", "capture_1795785005.pcap", "result"],
       "windows": {
         "console": "integratedTerminal"
       }
@@ -31,8 +31,20 @@
       "request": "launch",
       "cwd": "${workspaceFolder}",
       "program": "${workspaceFolder}/rust/target/debug/pwtool.exe",
-      "preLaunchTask": "PWtool: собрать (release)",
+      "preLaunchTask": "PWtool: собрать (отладка)",
       "args": ["check"],
+      "windows": {
+        "console": "integratedTerminal"
+      }
+    },
+    {
+      "name": "PWtool CLI: разбор боя",
+      "type": "lldb",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "program": "${workspaceFolder}/rust/target/debug/pwtool.exe",
+      "preLaunchTask": "PWtool: собрать (отладка)",
+      "args": ["damage", "result"],
       "windows": {
         "console": "integratedTerminal"
       }

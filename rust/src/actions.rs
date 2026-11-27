@@ -14,14 +14,14 @@ use crate::gnet::{Decoded, Session};
 use crate::{net, tables};
 
 pub fn config_path() -> PathBuf {
-    let cwd = env::current_dir().unwrap_or_default().join("tables.ini");
-    if cwd.exists() {
-        return cwd;
+    let p = data_dir().join("tables.ini");
+    if p.exists() {
+        return p;
     }
     env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("tables.ini")))
-        .unwrap_or(cwd)
+        .unwrap_or_else(|| env::current_dir().unwrap_or_default().join("tables.ini"))
 }
 
 /// Папка, где лежит программа: рядом с ней examples, saved, tables.ini.
@@ -30,6 +30,32 @@ pub fn app_dir() -> PathBuf {
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
         .unwrap_or_else(|| env::current_dir().unwrap_or_default())
+}
+
+/// Папка с данными программы: `tables.ini`, `examples`, `saved`.
+///
+/// Когда программа запущена из исходников (`cargo run` в VS Code), рядом с
+/// `.exe` лежит `rust\target\debug`, а данные лежат в корне проекта. Поэтому
+/// приоритет у текущей папки, если в ней видны файлы проекта.
+pub fn data_dir() -> PathBuf {
+    let cwd = env::current_dir().unwrap_or_default();
+    if cwd.join("tables.ini").exists() || cwd.join("examples").is_dir() {
+        return cwd;
+    }
+    app_dir()
+}
+
+/// Найти вспомогательный скрипт: сначала в папке данных, потом рядом с программой.
+pub fn script_path(name: &str) -> Option<PathBuf> {
+    let a = data_dir().join("tools").join(name);
+    if a.exists() {
+        return Some(a);
+    }
+    let b = app_dir().join("tools").join(name);
+    if b.exists() {
+        return Some(b);
+    }
+    None
 }
 
 /// Есть ли wpcap.dll рядом с программой.
@@ -87,13 +113,8 @@ pub fn install_npcap(silent: bool) -> Result<(), String> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
-    let script = app_dir().join("tools").join("install-npcap.ps1");
-    if !script.exists() {
-        return Err(format!(
-            "не найден скрипт установки: {}",
-            script.display()
-        ));
-    }
+    let script = script_path("install-npcap.ps1")
+        .ok_or_else(|| "не найден скрипт tools\\install-npcap.ps1".to_string())?;
     let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
     let params = format!(
         "-NoProfile -ExecutionPolicy Bypass -File \"{}\"{}",
@@ -120,7 +141,7 @@ pub fn install_npcap(_silent: bool) -> Result<(), String> {
 /// Открыть папку с установочными скриптами в проводнике.
 #[cfg(windows)]
 pub fn open_tools_dir() -> Result<(), String> {
-    let dir = app_dir().join("tools");
+    let dir = data_dir().join("tools");
     if !dir.exists() {
         return Err(format!("папка {} не найдена", dir.display()));
     }

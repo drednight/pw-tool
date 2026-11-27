@@ -12,6 +12,16 @@
       "presentation": { "reveal": "always", "panel": "shared", "clear": true }
     },
     {
+      "label": "PWtool: собрать (отладка)",
+      "type": "shell",
+      "command": "cargo",
+      "args": ["build", "--package", "pwtool"],
+      "group": "build",
+      "problemMatcher": ["$rustc"],
+      "options": { "cwd": "${workspaceFolder}/rust" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
       "label": "PWtool: собрать подготовилку (pwtool-setup)",
       "type": "shell",
       "command": "cargo",
@@ -52,11 +62,19 @@
       "presentation": { "reveal": "always", "panel": "shared", "clear": true }
     },
     {
-      "label": "PWtool: запустить (отладка)",
+      "label": "PWtool: запустить",
       "type": "shell",
       "command": "cargo",
-      "args": ["run", "--package", "pwtool"],
-      "options": { "cwd": "${workspaceFolder}/rust" },
+      "args": ["run", "--manifest-path", "${workspaceFolder}/rust/Cargo.toml", "--package", "pwtool"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "PWtool: запустить подготовилку (Npcap)",
+      "type": "shell",
+      "command": "cargo",
+      "args": ["run", "--manifest-path", "${workspaceFolder}/rust/Cargo.toml", "--package", "pwtool-setup"],
+      "options": { "cwd": "${workspaceFolder}" },
       "presentation": { "reveal": "always", "panel": "shared", "clear": true }
     },
     {
@@ -64,6 +82,22 @@
       "type": "shell",
       "command": "powershell",
       "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/tools/install-npcap.ps1"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "PWtool: собрать комплект (dist)",
+      "type": "shell",
+      "command": "cmd",
+      "args": ["/c", "${workspaceFolder}/tools/build.cmd"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "Проверки: все разом",
+      "type": "shell",
+      "command": "python",
+      "args": ["tools/check_all.py"],
       "options": { "cwd": "${workspaceFolder}" },
       "presentation": { "reveal": "always", "panel": "shared", "clear": true }
     },

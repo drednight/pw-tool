@@ -17,11 +17,7 @@ pub struct Saved {
 }
 
 pub fn folder() -> PathBuf {
-    let base = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-    base.join("saved")
+    crate::actions::data_dir().join("saved")
 }
 
 #[cfg(windows)]

@@ -1105,7 +1105,7 @@ impl App {
                     }
                 }
                 if ui.button("пример").clicked() {
-                    let p = actions::app_dir().join("examples").join("history");
+                    let p = actions::data_dir().join("examples").join("history");
                     if p.is_dir() {
                         self.hist_dir = p.to_string_lossy().into_owned();
                         self.start_history();

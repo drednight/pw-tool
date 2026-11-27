@@ -107,15 +107,25 @@ if ($src) {
 }
 
 # --- 2. Копируем DLL рядом с программой ---------------------------------------
+# Куда кладём: в папку программы и, если есть, в папки сборки cargo —
+# тогда и `cargo run` из VS Code найдёт библиотеку рядом с .exe.
+$targets = @($appDir)
+foreach ($rel in @('rust\target\debug', 'rust\target\release')) {
+    $p = Join-Path $appDir $rel
+    if (Test-Path $p) { $targets += $p }
+}
+
 foreach ($d in $targetDlls) {
     $from = Join-Path (Split-Path -Parent $src) $d
     if (-not (Test-Path $from)) { $from = Join-Path $npcapDir $d }
     if (-not (Test-Path $from)) { $from = Join-Path $sys32 $d }
-    if (Test-Path $from) {
-        Copy-Item -Path $from -Destination (Join-Path $appDir $d) -Force
-        Ok "скопирован $d -> $appDir"
-    } else {
+    if (-not (Test-Path $from)) {
         Warn "$d не найден — пропускаю"
+        continue
+    }
+    foreach ($t in $targets) {
+        Copy-Item -Path $from -Destination (Join-Path $t $d) -Force
+        Ok "скопирован $d -> $t"
     }
 }
 
