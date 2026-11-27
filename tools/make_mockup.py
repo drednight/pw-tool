@@ -13,6 +13,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+import traffic_history as th  # noqa: E402
 import faction_reference as fr  # noqa: E402
 
 DAMAGE_MARKER = bytes.fromhex("2219188e00")
@@ -189,6 +190,19 @@ def main():
     skills, total, hits = damage_stats(s2c) if os.path.exists(s2c) else ([], 0, 0)
     avg = total // hits if hits else 0
 
+    # Блок истории, найденный прямо в трафике (на тестовом файле).
+    traf_path = os.path.join(ROOT, "examples", "traffic", "s2c.bin")
+    traf_rows = ""
+    if os.path.exists(traf_path):
+        blocks = th.find_blocks(open(traf_path, "rb").read())
+        for b in blocks:
+            period = (time.strftime("%d.%m.%Y", time.localtime(b["records"][0]["timestamp"]))
+                      + " — " + time.strftime("%d.%m.%Y", time.localtime(b["records"][-1]["timestamp"])))
+            traf_rows += (
+                f'<tr><td class="num">{b["offset"]}</td><td class="num">{b["count"]}</td>'
+                f'<td>{esc(period)}</td><td class="badge">FactionBoard</td>'
+                f'<td><button>добавить в таблицу</button></td></tr>')
+
     file_rows = []
     for f in files:
         name = os.path.basename(f["path"])
@@ -219,6 +233,20 @@ def main():
     </div>
     <div class="main">
       <div class="card">
+        <h2>Npcap и wpcap.dll</h2>
+        <div class="row"><span class="dot ok"></span>
+          <b style="color:#7ad07a">Npcap работает</b>
+          <span class="hint" style="margin:0">адаптеров: 9</span></div>
+        <div class="hint">wpcap.dll рядом с программой: C:\\Program Files\\PWtool\\wpcap.dll<br>
+        wpcap.dll в системе: C:\\Windows\\System32\\Npcap\\wpcap.dll</div>
+        <div class="row" style="margin-top:10px">
+          <button>установить Npcap</button><button>проверить заново</button><button>папка tools</button>
+        </div>
+        <div class="hint">install-npcap.cmd ставит Npcap с включённым
+        «WinPcap API compatible mode» (/winpcap_mode=yes) и кладёт wpcap.dll рядом с программой.</div>
+      </div>
+
+      <div class="card">
         <h2>4. История гильдии</h2>
         <div class="hint">Файлы истории лежат в папке игры:
         element\\userdata\\FactionData\\FactionHistoryData</div>
@@ -239,6 +267,22 @@ def main():
         <div class="row" style="margin-top:10px">
           <button>выбрать все</button><button>снять все</button><button>объединить заново</button>
         </div>
+      </div>
+
+      <div class="card">
+        <h2>История в трафике</h2>
+        <div class="hint">Клиент получает историю от сервера и складывает её в файлы на диске —
+        значит, те же записи идут по сети. PWtool умеет искать их прямо в s2c.bin.</div>
+        <div class="row" style="margin-top:10px">
+          <button>Найти в s2c.bin</button>
+          <span class="hint" style="margin:0">источник: result</span>
+        </div>
+        <table class="filelist" style="margin-top:10px"><thead><tr>
+        <th class="num">смещение</th><th class="num">записей</th><th>период</th>
+        <th>как читать</th><th></th></tr></thead>
+        <tbody>{traf_rows}</tbody></table>
+        <div class="hint">Вид истории по одним и тем же кодам определить нельзя —
+        по умолчанию стоит догадка, её можно сменить в колонке «как читать».</div>
       </div>
 
       <div class="card">

@@ -3,12 +3,18 @@ name = "pwtool"
 version = "0.2.0"
 edition = "2021"
 
+# В рабочей области два пакета:
+#   pwtool        — основная программа (нужна установленная Npcap);
+#   pwtool-setup  — маленькая подготовилка без зависимости от wpcap.dll.
+[workspace]
+members = ["setup"]
+
 [dependencies]
 pcap = "2.5"
 ctrlc = "3"
 eframe = "0.37"
 rfd = "0.18"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_SystemInformation"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 opt-level = 2

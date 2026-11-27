@@ -1,0 +1,31 @@
+{
+  "folders": [
+    {
+      "name": "PWtool (исходники Rust)",
+      "path": "rust"
+    },
+    {
+      "name": "PWtool (данные и документация)",
+      "path": "."
+    }
+  ],
+  "settings": {
+    "rust-analyzer.cargo.allTargets": true,
+    "rust-analyzer.linkedProjects": [
+      "${workspaceFolder}/rust/Cargo.toml"
+    ],
+    "files.exclude": {
+      "**/target": true,
+      "**/__pycache__": true
+    },
+    "files.encoding": "utf8"
+  },
+  "extensions": {
+    "recommendations": [
+      "rust-lang.rust-analyzer",
+      "tamasfe.even-better-toml",
+      "serayuzgur.crates",
+      "ms-python.python"
+    ]
+  }
+}

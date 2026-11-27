@@ -44,6 +44,9 @@ enum Job {
     Damage {
         analysis: damage::Analysis,
     },
+    Blocks {
+        blocks: Vec<faction::Block>,
+    },
     Error(String),
 }
 
@@ -122,6 +125,12 @@ struct App {
     hist_events: Vec<faction::Event>,
     hist_grid: datagrid::DataGrid,
     hist_action: String,
+    // история, найденная прямо в трафике
+    traffic_blocks: Vec<faction::Block>,
+    // как трактовать каждый найденный блок (тип истории)
+    traffic_kind: Vec<faction::Kind>,
+    // состояние библиотеки захвата (Npcap / wpcap.dll)
+    pcap: actions::PcapStatus,
     // разбор боя
     dmg_dir: String,
     dmg: Option<damage::Analysis>,
@@ -187,6 +196,9 @@ impl App {
             hist_events: Vec::new(),
             hist_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
             hist_action: "все".into(),
+            traffic_blocks: Vec::new(),
+            traffic_kind: Vec::new(),
+            pcap: actions::pcap_status(),
             dmg_dir: String::new(),
             dmg: None,
             dmg_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
@@ -287,6 +299,17 @@ impl App {
                 self.fill_damage_grid(&analysis);
                 self.dmg = Some(analysis);
             }
+            Ok(Job::Blocks { blocks }) => {
+                self.busy = false;
+                let count = blocks.len();
+                self.traffic_kind = blocks.iter().map(|b| b.kind).collect();
+                self.traffic_blocks = blocks;
+                if count == 0 {
+                    self.say("в трафике записей истории не найдено");
+                } else {
+                    self.say(format!("в трафике найдено блоков истории: {}", count));
+                }
+            }
             Ok(Job::Error(e)) => {
                 self.busy = false;
                 self.stop = None;
@@ -381,6 +404,48 @@ impl App {
             })();
             let _ = tx.send(job.unwrap_or_else(Job::Error));
         });
+    }
+
+    /// Поискать записи истории прямо в расшифрованном трафике.
+    fn start_scan(&mut self) {
+        let dir = PathBuf::from(&self.dmg_dir);
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.busy = true;
+        self.say(format!("поиск истории в трафике {} ...", dir.display()));
+        std::thread::spawn(move || {
+            let job = (|| -> Result<Job, String> {
+                let (s2c, _c2s) = damage::find_streams(&dir)
+                    .ok_or_else(|| format!("в папке {} нет s2c.bin", dir.display()))?;
+                let blocks = faction::find_blocks(&s2c, time::now_unix() as u32);
+                Ok(Job::Blocks { blocks })
+            })();
+            let _ = tx.send(job.unwrap_or_else(Job::Error));
+        });
+    }
+
+    /// Добавить найденный в трафике блок в общую таблицу.
+    fn add_block(&mut self, idx: usize) {
+        let Some(block) = self.traffic_blocks.get(idx).cloned() else {
+            return;
+        };
+        let mut file = faction::HistoryFile::from_block(&block);
+        // Пользователь может переопределить вид истории: по одним и тем же
+        // кодам действий FactionBoard, DeivdeHistory и StorageHistory
+        // неразличимы.
+        if let Some(k) = self.traffic_kind.get(idx) {
+            file.kind = *k;
+        }
+        let name = format!(
+            "трафик @ {} ({} записей, {})",
+            block.offset,
+            block.count,
+            file.kind.title()
+        );
+        self.say(format!("добавлен блок из трафика: {}", name));
+        self.hist_files.push(file);
+        self.hist_checked.push(true);
+        self.rebuild_history();
     }
 
     /// Пересобрать объединённую таблицу истории.
@@ -734,6 +799,81 @@ impl App {
                     .color(WARN),
             );
         });
+        Self::card(ui, "Npcap и wpcap.dll", |ui| {
+            // Копируем нужные значения: дальше self используется изменяемо.
+            let local = self.pcap.local.clone();
+            let system = self.pcap.system.clone();
+            let dev_count = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
+            let dev_error = self.pcap.devices.as_ref().err().cloned();
+            let good = self.pcap.ok();
+            let (color, status) = if good {
+                (GOOD, "Npcap работает")
+            } else if local.is_some() || system.is_some() {
+                (WARN, "Npcap установлен, но адаптеры недоступны")
+            } else {
+                (BAD, "Npcap не установлен")
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("●").color(color));
+                ui.label(RichText::new(status).color(color));
+                ui.label(
+                    RichText::new(format!("адаптеров: {}", dev_count))
+                        .small()
+                        .color(MUTED),
+                );
+            });
+            ui.add_space(6.0);
+            if let Some(p) = &local {
+                ui.label(
+                    RichText::new(format!("wpcap.dll рядом с программой: {}", p.display()))
+                        .small()
+                        .color(GOOD),
+                );
+            }
+            if let Some(p) = &system {
+                ui.label(
+                    RichText::new(format!("wpcap.dll в системе: {}", p.display()))
+                        .small()
+                        .color(MUTED),
+                );
+            }
+            if let Some(e) = &dev_error {
+                ui.label(RichText::new(e.as_str()).small().color(BAD));
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let b = egui::Button::new(RichText::new("установить Npcap").strong())
+                    .fill(Color32::from_rgb(46, 100, 160));
+                if ui.add_enabled(!self.busy, b).clicked() {
+                    match actions::install_npcap(false) {
+                        Ok(()) => self.say(
+                            "запущен установщик Npcap (с запросом прав администратора). \
+                             После установки нажмите «проверить заново».",
+                        ),
+                        Err(e) => self.say(format!("установка Npcap: {}", e)),
+                    }
+                }
+                if ui.button("проверить заново").clicked() {
+                    self.pcap = actions::pcap_status();
+                    self.say("проверка окружения обновлена");
+                }
+                if ui.button("папка tools").clicked() {
+                    match actions::open_tools_dir() {
+                        Ok(()) => self.say("открыта папка tools"),
+                        Err(e) => self.say(format!("не удалось открыть папку tools: {}", e)),
+                    }
+                }
+            });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "install-npcap.cmd ставит Npcap с включённым «WinPcap API compatible mode» (/winpcap_mode=yes) \
+                     и копирует wpcap.dll и Packet.dll рядом с программой.",
+                )
+                .small()
+                .color(MUTED),
+            );
+        });
         self.log_ui(ui);
     }
 
@@ -1035,6 +1175,107 @@ impl App {
                 });
             });
         }
+
+        Self::card(ui, "История в трафике", |ui| {
+            ui.label(
+                RichText::new(
+                    "Клиент получает историю от сервера и складывает её в файлы на диске — значит, те же записи идут по сети. PWtool умеет искать их прямо в s2c.bin.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let b = egui::Button::new(RichText::new("Найти в s2c.bin").strong())
+                    .fill(Color32::from_rgb(46, 100, 160));
+                if ui.add_enabled(!self.busy, b).clicked() {
+                    self.start_scan();
+                }
+                if self.dmg_dir.is_empty() {
+                    ui.label(
+                        RichText::new("сначала расшифруйте запись на шаге 2")
+                            .small()
+                            .color(MUTED),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new(format!("источник: {}", self.dmg_dir))
+                            .small()
+                            .color(MUTED),
+                    );
+                }
+            });
+            if !self.traffic_blocks.is_empty() {
+                ui.add_space(12.0);
+                // Копируем сведения заранее: внутри цикла self занят добавлением блока.
+                let blocks: Vec<(usize, usize, String)> = self
+                    .traffic_blocks
+                    .iter()
+                    .map(|b| {
+                        let period = match (b.records.first(), b.records.last()) {
+                            (Some(a), Some(z)) => format!(
+                                "{} — {}",
+                                time::format_date(a.timestamp as i64),
+                                time::format_date(z.timestamp as i64)
+                            ),
+                            _ => "—".into(),
+                        };
+                        (b.offset, b.count, period)
+                    })
+                    .collect();
+                egui::Grid::new("traffic_blocks")
+                    .striped(true)
+                    .spacing([14.0, 5.0])
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("смещение").small());
+                        ui.label(RichText::new("записей").small());
+                        ui.label(RichText::new("период").small());
+                        ui.label(RichText::new("как читать").small());
+                        ui.label(RichText::new("").small());
+                        ui.end_row();
+                        for (i, (offset, count, period)) in blocks.iter().enumerate() {
+                            ui.label(offset.to_string());
+                            ui.label(count.to_string());
+                            ui.label(period);
+                            let cur = self
+                                .traffic_kind
+                                .get(i)
+                                .copied()
+                                .unwrap_or(faction::Kind::Raw);
+                            egui::ComboBox::from_id_salt(("traffic_kind", i))
+                                .width(150.0)
+                                .selected_text(cur.title())
+                                .show_ui(ui, |ui| {
+                                    for k in [
+                                        faction::Kind::Board,
+                                        faction::Kind::Deivde,
+                                        faction::Kind::Storage,
+                                        faction::Kind::Raw,
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut self.traffic_kind[i],
+                                            k,
+                                            k.title(),
+                                        );
+                                    }
+                                });
+                            if ui.button("добавить в таблицу").clicked() {
+                                self.add_block(i);
+                            }
+                            ui.end_row();
+                        }
+                    });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(
+                        "Вид истории по одним и тем же кодам определить нельзя — \
+                         по умолчанию стоит догадка, её можно сменить в колонке «как читать».",
+                    )
+                    .small()
+                    .color(MUTED),
+                );
+            }
+        });
 
         if !self.hist_events.is_empty() {
             let st = faction::stats(&self.hist_events);

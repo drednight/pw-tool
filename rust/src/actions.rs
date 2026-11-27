@@ -32,6 +32,125 @@ pub fn app_dir() -> PathBuf {
         .unwrap_or_else(|| env::current_dir().unwrap_or_default())
 }
 
+/// Есть ли wpcap.dll рядом с программой.
+pub fn wpcap_local() -> Option<PathBuf> {
+    let p = app_dir().join("wpcap.dll");
+    if p.exists() {
+        Some(p)
+    } else {
+        None
+    }
+}
+
+/// Есть ли wpcap.dll в системной папке (то есть установлен ли Npcap).
+pub fn wpcap_system() -> Option<PathBuf> {
+    let win = env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".to_string());
+    let p = PathBuf::from(win).join("System32").join("wpcap.dll");
+    if p.exists() {
+        Some(p)
+    } else {
+        None
+    }
+}
+
+/// Состояние библиотеки захвата.
+pub struct PcapStatus {
+    /// wpcap.dll рядом с программой.
+    pub local: Option<PathBuf>,
+    /// wpcap.dll в системе (Npcap установлен).
+    pub system: Option<PathBuf>,
+    /// Доступные адаптеры (пусто, если библиотека не загрузилась).
+    pub devices: Result<Vec<String>, String>,
+}
+
+impl PcapStatus {
+    pub fn ok(&self) -> bool {
+        self.devices.is_ok()
+    }
+}
+
+/// Собрать состояние окружения захвата.
+pub fn pcap_status() -> PcapStatus {
+    PcapStatus {
+        local: wpcap_local(),
+        system: wpcap_system(),
+        devices: device_list(),
+    }
+}
+
+/// Запустить установку Npcap с повышенными правами (UAC).
+///
+/// Используется ShellExecute с глаголом `runas`: если пользователь откажется
+/// в диалоге UAC, вернётся ошибка с понятным текстом.
+#[cfg(windows)]
+pub fn install_npcap(silent: bool) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let script = app_dir().join("tools").join("install-npcap.ps1");
+    if !script.exists() {
+        return Err(format!(
+            "не найден скрипт установки: {}",
+            script.display()
+        ));
+    }
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let params = format!(
+        "-NoProfile -ExecutionPolicy Bypass -File \"{}\"{}",
+        script.display(),
+        if silent { " -Silent" } else { "" }
+    );
+    let verb = wide("runas");
+    let file = wide("powershell.exe");
+    let args = wide(&params);
+    let rc = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), args.as_ptr(), std::ptr::null(), SW_SHOWNORMAL) };
+    if rc as isize <= 32 {
+        return Err(
+            "установка Npcap не запущена: нужны права администратора (разрешите запрос UAC)".into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn install_npcap(_silent: bool) -> Result<(), String> {
+    Err("установка Npcap доступна только в Windows".into())
+}
+
+/// Открыть папку с установочными скриптами в проводнике.
+#[cfg(windows)]
+pub fn open_tools_dir() -> Result<(), String> {
+    let dir = app_dir().join("tools");
+    if !dir.exists() {
+        return Err(format!("папка {} не найдена", dir.display()));
+    }
+    std::process::Command::new("explorer")
+        .arg(&dir)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn open_tools_dir() -> Result<(), String> {
+    Err("открытие папки поддерживается только в Windows".into())
+}
+
+/// Понятное объяснение ошибки pcap вместо служебного текста.
+pub fn pcap_message(e: &PcapError) -> String {
+    let s = e.to_string();
+    let low = s.to_lowercase();
+    if low.contains("wpcap") || low.contains("module") || low.contains("dll") {
+        return format!(
+            "не удалось загрузить wpcap.dll — запустите tools\\install-npcap.cmd: скрипт ставит Npcap \
+             с режимом «WinPcap API compatible mode» и кладёт wpcap.dll рядом с программой. \
+             Подробности: {}",
+            s
+        );
+    }
+    s
+}
+
 pub fn default_capture_name() -> String {
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     format!("capture_{}.pcap", stamp)
@@ -51,12 +170,12 @@ fn pick_device(idx: Option<usize>) -> Result<Device, String> {
 }
 
 pub fn raw_devices() -> Result<Vec<Device>, String> {
-    Device::list().map_err(|e| e.to_string())
+    Device::list().map_err(|e| pcap_message(&e))
 }
 
 pub fn device_list() -> Result<Vec<String>, String> {
     Ok(Device::list()
-        .map_err(|e| e.to_string())?
+        .map_err(|e| pcap_message(&e))?
         .iter()
         .enumerate()
         .map(|(i, d)| {
@@ -106,7 +225,7 @@ pub struct CaptureStats {
 pub fn capture(out: &Path, dev_idx: Option<usize>, stop: Arc<AtomicBool>) -> Result<CaptureStats, String> {
     let dev = pick_device(dev_idx)?;
     let mut cap = Capture::from_device(dev)
-        .map_err(|e| e.to_string())?
+        .map_err(|e| pcap_message(&e))?
         .promisc(true)
         .snaplen(65535)
         .timeout(500)
@@ -137,7 +256,7 @@ pub fn capture(out: &Path, dev_idx: Option<usize>, stop: Arc<AtomicBool>) -> Res
 }
 
 pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), String> {
-    let mut cap = Capture::from_file(ascii_path(pcap)).map_err(|e| e.to_string())?;
+    let mut cap = Capture::from_file(ascii_path(pcap)).map_err(|e| pcap_message(&e))?;
     let link = cap.get_datalink().0;
     let mut sessions = HashMap::new();
     let mut seen = 0usize;

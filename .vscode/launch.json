@@ -1,0 +1,41 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "PWtool (отладка)",
+      "type": "lldb",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "program": "${workspaceFolder}/rust/target/debug/pwtool.exe",
+      "preLaunchTask": "PWtool: собрать (release)",
+      "args": [],
+      "windows": {
+        "console": "integratedTerminal"
+      }
+    },
+    {
+      "name": "PWtool (отладка, текущая папка данных)",
+      "type": "lldb",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "program": "${workspaceFolder}/rust/target/debug/pwtool.exe",
+      "preLaunchTask": "PWtool: собрать (release)",
+      "args": ["decode", "capture_1795785005.pcap", "result"],
+      "windows": {
+        "console": "integratedTerminal"
+      }
+    },
+    {
+      "name": "PWtool CLI: проверить окружение",
+      "type": "lldb",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "program": "${workspaceFolder}/rust/target/debug/pwtool.exe",
+      "preLaunchTask": "PWtool: собрать (release)",
+      "args": ["check"],
+      "windows": {
+        "console": "integratedTerminal"
+      }
+    }
+  ]
+}

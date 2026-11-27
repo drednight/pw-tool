@@ -66,7 +66,9 @@ fn help() {
            pwtool decode <файл.pcap> [папка] расшифровать в папку (по умолчанию decoded)\n\
            pwtool table <папка> [tables.ini] собрать CSV по настройкам\n\
            pwtool run <файл.pcap> [папка]    decode + table одной командой\n\
+           pwtool check                     проверка окружения (wpcap.dll, адаптеры)\n\
            pwtool faction <папка> [out.csv]  история гильдии -> CSV (файлы FactionHistoryData)\n\
+           pwtool traffic <папка> [out.csv]  поиск истории гильдии прямо в трафике (s2c.bin)\n\
            pwtool damage <папка> [out.csv]   разбор боя по s2c.bin -> CSV\n\n\
          Первый раз capture нужно запустить ДО входа в игру — ключ берётся из\n\
          рукопожатия и сохраняется в keys.txt. Дальше тот же сеанс расшифровывается\n\
@@ -136,6 +138,27 @@ fn console(a: &[String]) -> Result<(), String> {
                 println!("сохранено: {} ({})", s.dir.display(), s.saved);
             }
         }
+        Some("check") => {
+            println!("Проверка окружения PWtool");
+            match actions::wpcap_local() {
+                Some(p) => println!("  wpcap.dll рядом с программой: {}", p.display()),
+                None => println!("  wpcap.dll рядом с программой: нет"),
+            }
+            match actions::wpcap_system() {
+                Some(p) => println!("  wpcap.dll в системе:     {}", p.display()),
+                None => println!("  wpcap.dll в системе:     нет (Npcap не установлен)"),
+            }
+            match actions::device_list() {
+                Ok(d) => {
+                    println!("  адаптеров: {}", d.len());
+                    for x in d {
+                        println!("    {}", x);
+                    }
+                }
+                Err(e) => println!("  адаптеры: {}", e),
+            }
+            println!("  папка программы: {}", actions::app_dir().display());
+        }
         Some("faction") => {
             let dir = PathBuf::from(a.get(1).map(|s| s.as_str()).unwrap_or("."));
             let (files, errors) = faction::read_dir(&dir);
@@ -182,6 +205,39 @@ fn console(a: &[String]) -> Result<(), String> {
                     if rows.len() > 30 {
                         println!("... ещё {} строк", rows.len() - 30);
                     }
+                }
+            }
+        }
+        Some("traffic") => {
+            // Поиск истории гильдии прямо в расшифрованном трафике.
+            let dir = PathBuf::from(a.get(1).map(|s| s.as_str()).unwrap_or("result"));
+            let (s2c, _c2s) = damage::find_streams(&dir)
+                .ok_or_else(|| format!("в папке {} нет s2c.bin", dir.display()))?;
+            let blocks = faction::find_blocks(&s2c, time::now_unix() as u32);
+            if blocks.is_empty() {
+                println!("в трафике записей истории не найдено");
+                println!("подсказка: снимите запись, пока в игре открыто окно истории клана");
+                return Ok(());
+            }
+            println!("найдено блоков: {}", blocks.len());
+            for b in &blocks {
+                println!(
+                    "  смещение {} — записей {} ({} — угадано по кодам действий)",
+                    b.offset,
+                    b.count,
+                    b.kind.title()
+                );
+            }
+            println!(
+                "подсказка: вид истории по одним и тем же кодам определить нельзя; \
+                 в программе его можно сменить в колонке «как читать»"
+            );
+            if let Some(out) = a.get(2) {
+                let file = faction::HistoryFile::from_block(&blocks[0]);
+                let merged = faction::merge(&[file]);
+                let files = faction::write_split(&PathBuf::from(out), &merged.events)?;
+                for f in &files {
+                    println!("сохранено: {}", f.display());
                 }
             }
         }

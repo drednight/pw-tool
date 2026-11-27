@@ -622,6 +622,133 @@ fn kind_code(k: Kind) -> u8 {
     }
 }
 
+/// Блок записей истории, найденный прямо в трафике.
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub offset: usize,
+    pub count: usize,
+    pub records: Vec<Record>,
+    /// Предположительный вид истории по набору типов действий.
+    pub kind: Kind,
+}
+
+/// Проверить, что 28 байт по смещению похожи на запись истории.
+fn plausible_record(data: &[u8], off: usize, min_ts: u32, max_ts: u32) -> Option<Record> {
+    if off + RECORD_SIZE > data.len() {
+        return None;
+    }
+    let b = &data[off..off + RECORD_SIZE];
+    let rtype = i32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    let id = i32::from_le_bytes([b[4], b[5], b[6], b[7]]);
+    let timestamp = u32::from_le_bytes([b[8], b[9], b[10], b[11]]);
+    let who = i32::from_le_bytes([b[12], b[13], b[14], b[15]]);
+    let params = [
+        i32::from_le_bytes([b[16], b[17], b[18], b[19]]),
+        i32::from_le_bytes([b[20], b[21], b[22], b[23]]),
+        i32::from_le_bytes([b[24], b[25], b[26], b[27]]),
+    ];
+    if !(0..=15).contains(&rtype) {
+        return None;
+    }
+    if !(0..10_000_000).contains(&id) {
+        return None;
+    }
+    if timestamp < min_ts || timestamp > max_ts {
+        return None;
+    }
+    if who <= 0 || who >= 100_000_000 {
+        return None;
+    }
+    if params.iter().any(|p| *p < 0 || *p >= 100_000_000) {
+        return None;
+    }
+    Some(Record {
+        rtype,
+        id,
+        timestamp,
+        who,
+        params,
+    })
+}
+
+/// Угадать вид истории по типам действий.
+fn guess_kind(records: &[Record]) -> Kind {
+    let max_type = records.iter().map(|r| r.rtype).max().unwrap_or(0);
+    let min_type = records.iter().map(|r| r.rtype).min().unwrap_or(0);
+    if max_type >= 5 {
+        return Kind::Board;
+    }
+    if min_type >= 0 && max_type <= 2 {
+        // 0..2 — бывает и у DeivdeHistory, и у StorageHistory.
+        return Kind::Deivde;
+    }
+    Kind::Raw
+}
+
+/// Искать записи истории гильдии прямо в расшифрованном трафике.
+///
+/// Клиент получает историю от сервера и складывает её в файлы на диске —
+/// значит, те же записи идут по сети. Ищем подряд идущие 28-байтные записи,
+/// у которых `id` строго растёт, время не убывает, а остальные поля
+/// правдоподобны.
+pub fn find_blocks(data: &[u8], now: u32) -> Vec<Block> {
+    let min_ts = 1_000_000_000u32; // 2001-09-09
+    let max_ts = now.saturating_add(86_400);
+    let mut out: Vec<Block> = Vec::new();
+    let mut i = 0usize;
+    while i + RECORD_SIZE <= data.len() {
+        let Some(first) = plausible_record(data, i, min_ts, max_ts) else {
+            i += 1;
+            continue;
+        };
+        let mut records = vec![first];
+        let mut prev_id = first.id;
+        let mut prev_ts = first.timestamp;
+        let mut j = i;
+        while j + RECORD_SIZE <= data.len() {
+            let Some(next) = plausible_record(data, j + RECORD_SIZE, min_ts, max_ts) else {
+                break;
+            };
+            if next.id <= prev_id || next.timestamp < prev_ts {
+                break;
+            }
+            prev_id = next.id;
+            prev_ts = next.timestamp;
+            records.push(next);
+            j += RECORD_SIZE;
+        }
+        if records.len() >= 2 {
+            out.push(Block {
+                offset: i,
+                count: records.len(),
+                kind: guess_kind(&records),
+                records,
+            });
+            i = j + RECORD_SIZE;
+        } else {
+            i += 1;
+        }
+    }
+    out.sort_by(|a, b| b.count.cmp(&a.count));
+    out
+}
+
+impl HistoryFile {
+    /// Собрать «файл» из найденного в трафике блока.
+    pub fn from_block(block: &Block) -> HistoryFile {
+        HistoryFile {
+            path: PathBuf::from(format!("трафик @ {}", block.offset)),
+            kind: block.kind,
+            from_id: block.records.first().map(|r| r.id).unwrap_or(0),
+            to_id: block.records.last().map(|r| r.id).unwrap_or(0),
+            records: block.records.clone(),
+            dropped: 0,
+            size: (block.records.len() * RECORD_SIZE) as u64,
+            modified: 0,
+        }
+    }
+}
+
 /// Найти папку с файлами истории внутри корня (папка игры или element).
 pub fn find_history_dir(root: &Path) -> Option<PathBuf> {
     let direct = root.join("FactionHistoryData");
