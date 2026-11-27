@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 
-use crate::{actions, damage, datagrid, faction, fmt, history, monitor, time};
+use crate::{actions, damage, datagrid, faction, fmt, history, monitor, time, workspace};
 
 const ACCENT: Color32 = Color32::from_rgb(96, 165, 250);
 const CARD: Color32 = Color32::from_rgb(24, 27, 35);
@@ -36,6 +36,7 @@ enum Job {
         info: String,
         dir: PathBuf,
         saved: Option<history::Saved>,
+        saved_src: String,
     },
     History {
         files: Vec<faction::HistoryFile>,
@@ -172,9 +173,9 @@ impl App {
             tab: Tab::Capture,
             devices,
             dev_idx,
-            capture_file: actions::default_capture_name(),
+            capture_file: workspace::planned_capture_path().to_string_lossy().into_owned(),
             pcap_file: String::new(),
-            out_dir: "result".into(),
+            out_dir: workspace::planned_session().to_string_lossy().into_owned(),
             stop: None,
             rx: None,
             monitor_rx: None,
@@ -244,8 +245,9 @@ impl App {
             Ok(Job::Capture(s, path)) => {
                 self.stop = None;
                 self.busy = false;
-                // Следующая запись не должна перезаписать предыдущий .pcap.
-                self.capture_file = actions::default_capture_name();
+                // Следующая запись не должна перезаписать предыдущий .pcap:
+                // для неё создаётся своя папка сессии.
+                self.capture_file = workspace::planned_capture_path().to_string_lossy().into_owned();
                 let verdict = if s.syn > 0 {
                     "SYN есть — рукопожатие поймано"
                 } else {
@@ -255,8 +257,21 @@ impl App {
                     "готово: {} пакетов (GNET {}, SYN {}, {} КБ) -> {}. {}",
                     s.packets, s.gnet, s.syn, s.bytes / 1024, path, verdict
                 ));
+                // Описание папки: чтобы было понятно, что к чему относится.
+                if let Some(dir) = Path::new(&path).parent() {
+                    workspace::describe(
+                        dir,
+                        &format!("запись трафика ({})", path),
+                        &format!(
+                            "пакетов: {}, GNET: {}, рукопожатие: {}",
+                            s.packets,
+                            s.gnet,
+                            if s.syn > 0 { "поймано" } else { "нет" }
+                        ),
+                    );
+                }
             }
-            Ok(Job::Analyze { lines, info, dir, saved }) => {
+            Ok(Job::Analyze { lines, info, dir, saved, saved_src }) => {
                 self.busy = false;
                 for l in lines {
                     self.say(l);
@@ -265,13 +280,20 @@ impl App {
                 for l in info.lines() {
                     self.say(l.to_string());
                 }
+                let mut s_dir = String::new();
                 if let Some(s) = saved {
                     self.say(format!("сохранено: {} ({})", s.dir.display(), s.saved));
+                    s_dir = s.dir.to_string_lossy().into_owned();
                     self.saved.insert(0, s);
                     self.selected = Some(0);
                 }
                 self.load_table_files(&dir, "clan.csv");
                 self.dmg_dir = dir.to_string_lossy().into_owned();
+                workspace::describe(
+                    &dir,
+                    &format!("расшифровка {}", saved_src),
+                    &format!("снимок таблицы: {}", s_dir),
+                );
                 if !self.rows.is_empty() {
                     self.tab = Tab::Table;
                 }
@@ -327,6 +349,10 @@ impl App {
 
     fn start_capture(&mut self) {
         let path = PathBuf::from(&self.capture_file);
+        // Папка сессии создаётся только когда запись действительно начинается.
+        if let Some(dir) = path.parent() {
+            workspace::ensure_dir(dir);
+        }
         let label = self.capture_file.clone();
         let (tx, rx) = mpsc::channel();
         let flag = Arc::new(AtomicBool::new(true));
@@ -362,7 +388,8 @@ impl App {
                 let mut lines = vec![format!("пакетов GNET: {} в {} соединениях", seen, count)];
                 lines.extend(actions::make_tables(&dir, &cfg, &dec)?);
                 let saved = history::save_dir(&pcap, &dir).ok().flatten();
-                Ok(Job::Analyze { lines, info: dec.info, dir, saved })
+                let saved_src = pcap.to_string_lossy().into_owned();
+                Ok(Job::Analyze { lines, info: dec.info, dir, saved, saved_src })
             })();
             let _ = tx.send(job.unwrap_or_else(Job::Error));
         });
@@ -799,6 +826,46 @@ impl App {
                     .color(WARN),
             );
         });
+        Self::card(ui, "Папка PWtool", |ui| {
+            ui.label(
+                RichText::new("Сюда программа складывает все файлы — записи, расшифровку и таблицы.")
+                    .small()
+                    .color(MUTED),
+            );
+            ui.add_space(4.0);
+            ui.label(RichText::new(workspace::root_text()).small().color(ACCENT));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("открыть папку").clicked() {
+                    match actions::open_folder(&workspace::ensure_root()) {
+                        Ok(()) => self.say("открыта папка PWtool"),
+                        Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                    }
+                }
+                if ui.button("записи").clicked() {
+                    match actions::open_folder(&workspace::ensure_dir(&workspace::recordings())) {
+                        Ok(()) => self.say("открыта папка с записями"),
+                        Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                    }
+                }
+                if ui.button("снимки").clicked() {
+                    match actions::open_folder(&workspace::ensure_dir(&workspace::snapshots())) {
+                        Ok(()) => self.say("открыта папка со снимками"),
+                        Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(
+                    "В папке «Записи» каждая сессия лежит в своей папке с датой и временем: \
+                     запись.pcap, s2c.bin, c2s.bin, session.txt, таблицы CSV и описание.txt. \
+                     «История гильдии», «Разбор боя» и «Снимки» — отдельные папки.",
+                )
+                .small()
+                .color(MUTED),
+            );
+        });
         Self::card(ui, "Npcap и wpcap.dll", |ui| {
             // Копируем нужные значения: дальше self используется изменяемо.
             let local = self.pcap.local.clone();
@@ -889,10 +956,21 @@ impl App {
                         .pick_file()
                     {
                         self.pcap_file = p.to_string_lossy().into_owned();
-                        if self.out_dir == "result" {
-                            let mut d = p;
-                            d.set_extension("");
-                            self.out_dir = format!("{}_result", d.file_name().unwrap_or_default().to_string_lossy());
+                        // Расшифровка кладём рядом с записью: если она уже
+                        // лежит в папке сессии PWtool, остаёмся в ней.
+                        if let Some(parent) = p.parent() {
+                            if parent.join("описание.txt").exists() {
+                                self.out_dir = parent.to_string_lossy().into_owned();
+                            } else {
+                                let mut d = p.clone();
+                                d.set_extension("");
+                                self.out_dir = d
+                                    .file_name()
+                                    .map(|n| {
+                                        format!("{}_result", n.to_string_lossy())
+                                    })
+                                    .unwrap_or_else(|| "result".into());
+                            }
                         }
                     }
                 }
@@ -1343,6 +1421,27 @@ impl App {
                         self.say("история скопирована в буфер");
                     }
                     if ui.button("выгрузить CSV").clicked() {
+                        let dir = workspace::history_out();
+                        match faction::write_split(&dir, &self.hist_events) {
+                            Ok(files) => {
+                                let names: Vec<String> = files
+                                    .iter()
+                                    .map(|p| {
+                                        p.file_name()
+                                            .map(|n| n.to_string_lossy().into_owned())
+                                            .unwrap_or_default()
+                                    })
+                                    .collect();
+                                self.say(format!(
+                                    "сохранено в {}: {}",
+                                    dir.display(),
+                                    names.join(", ")
+                                ));
+                            }
+                            Err(e) => self.say(format!("ошибка сохранения: {}", e)),
+                        }
+                    }
+                    if ui.button("выгрузить в ...").clicked() {
                         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                             let dir = PathBuf::from(dir);
                             match faction::write_split(&dir, &self.hist_events) {
@@ -1489,8 +1588,16 @@ impl App {
                         self.say("таблица боя скопирована в буфер");
                     }
                     if ui.button("выгрузить CSV").clicked() {
+                        let dir = workspace::damage_out();
+                        let path = dir.join("бой.csv");
+                        match fs::write(&path, self.dmg_grid.to_csv()) {
+                            Ok(()) => self.say(format!("сохранено: {}", path.display())),
+                            Err(e) => self.say(format!("ошибка сохранения: {}", e)),
+                        }
+                    }
+                    if ui.button("выгрузить в ...").clicked() {
                         if let Some(path) = rfd::FileDialog::new()
-                            .set_file_name("damage.csv")
+                            .set_file_name("бой.csv")
                             .save_file()
                         {
                             match fs::write(&path, self.dmg_grid.to_csv()) {

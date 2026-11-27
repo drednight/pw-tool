@@ -6,7 +6,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use pcap::{Capture, Device, Error as PcapError};
 
@@ -138,23 +137,27 @@ pub fn install_npcap(_silent: bool) -> Result<(), String> {
     Err("установка Npcap доступна только в Windows".into())
 }
 
-/// Открыть папку с установочными скриптами в проводнике.
+/// Открыть папку в проводнике.
 #[cfg(windows)]
-pub fn open_tools_dir() -> Result<(), String> {
-    let dir = data_dir().join("tools");
+pub fn open_folder(dir: &Path) -> Result<(), String> {
     if !dir.exists() {
         return Err(format!("папка {} не найдена", dir.display()));
     }
     std::process::Command::new("explorer")
-        .arg(&dir)
+        .arg(dir)
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
 }
 
 #[cfg(not(windows))]
-pub fn open_tools_dir() -> Result<(), String> {
+pub fn open_folder(_dir: &Path) -> Result<(), String> {
     Err("открытие папки поддерживается только в Windows".into())
+}
+
+/// Открыть папку с установочными скриптами в проводнике.
+pub fn open_tools_dir() -> Result<(), String> {
+    open_folder(&data_dir().join("tools"))
 }
 
 /// Понятное объяснение ошибки pcap вместо служебного текста.
@@ -170,11 +173,6 @@ pub fn pcap_message(e: &PcapError) -> String {
         );
     }
     s
-}
-
-pub fn default_capture_name() -> String {
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-    format!("capture_{}.pcap", stamp)
 }
 
 fn pick_device(idx: Option<usize>) -> Result<Device, String> {

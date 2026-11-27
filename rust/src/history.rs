@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone)]
 pub struct Saved {
@@ -17,7 +16,7 @@ pub struct Saved {
 }
 
 pub fn folder() -> PathBuf {
-    crate::actions::data_dir().join("saved")
+    crate::workspace::snapshots()
 }
 
 #[cfg(windows)]
@@ -71,11 +70,9 @@ fn csv_text(header: &[String], data: &[Vec<String>]) -> Vec<u8> {
 }
 
 pub fn save_rows(source: &Path, table: &str, header: &[String], data: &[Vec<String>], session: Option<&Path>) -> Result<Saved, String> {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let id = stamp.to_string();
+    // Папка снимка — с датой, временем и названием таблицы:
+    // «2026-11-27_18-30-00_clan».
+    let id = format!("{}_{}", crate::workspace::session_stamp(), table);
     let dir = folder().join(&id);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     fs::write(dir.join(format!("{}.csv", table)), csv_text(header, data)).map_err(|e| e.to_string())?;
@@ -86,10 +83,12 @@ pub fn save_rows(source: &Path, table: &str, header: &[String], data: &[Vec<Stri
     }
     let saved = now_text();
     let meta = format!(
-        "saved = {}\nsource = {}\nrows = {}\ntable = {}\n",
+        "saved = {}\nsource = {}\nrows = {}\ntable = {}\n\n\
+         Снимок таблицы PWtool. Файл: {}.csv\n",
         saved,
         source.display(),
         data.len(),
+        table,
         table
     );
     fs::write(dir.join("meta.txt"), meta).map_err(|e| e.to_string())?;

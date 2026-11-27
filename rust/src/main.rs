@@ -16,6 +16,7 @@ mod mppc;
 mod net;
 mod tables;
 mod time;
+mod workspace;
 
 use std::env;
 use std::fs;
@@ -84,11 +85,13 @@ fn console(a: &[String]) -> Result<(), String> {
             }
         }
         Some("capture") => {
-            let out = PathBuf::from(
-                a.get(1)
-                    .cloned()
-                    .unwrap_or_else(actions::default_capture_name),
-            );
+            let out = match a.get(1) {
+                Some(name) => PathBuf::from(name),
+                None => workspace::planned_capture_path(),
+            };
+            if let Some(dir) = out.parent() {
+                workspace::ensure_dir(dir);
+            }
             let idx = a.get(2).and_then(|s| s.parse::<usize>().ok());
             let flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
             let f2 = flag.clone();
@@ -99,10 +102,21 @@ fn console(a: &[String]) -> Result<(), String> {
             println!("готово: {} ({} пакетов, GNET {}, SYN {}, {} КБ)", out.display(), s.packets, s.gnet, s.syn, s.bytes / 1024);
             if s.syn > 0 { println!("рукопожатие поймано — можно расшифровывать"); }
             else { println!("SYN нет: без ключа из keys.txt расшифровка не сработает"); }
+            if let Some(dir) = out.parent() {
+                workspace::describe(
+                    dir,
+                    &format!("запись трафика ({})", out.display()),
+                    &format!("пакетов: {}, GNET: {}", s.packets, s.gnet),
+                );
+                println!("описание: {}", dir.join("описание.txt").display());
+            }
         }
         Some("decode") => {
             let pcap = a.get(1).ok_or("нужен путь к .pcap/.pcapng")?;
-            let dir = PathBuf::from(a.get(2).map(|s| s.as_str()).unwrap_or("decoded"));
+            let dir = match a.get(2) {
+                Some(d) => PathBuf::from(d),
+                None => workspace::new_session(),
+            };
             let (dec, seen, count) = actions::decode_file(Path::new(pcap), &dir)?;
             println!("пакетов GNET: {} в {} соединениях", seen, count);
             println!("расшифровано: {}", dir.display());
@@ -125,7 +139,10 @@ fn console(a: &[String]) -> Result<(), String> {
         }
         Some("run") => {
             let pcap = a.get(1).ok_or("нужен путь к .pcap/.pcapng")?;
-            let dir = PathBuf::from(a.get(2).map(|s| s.as_str()).unwrap_or("decoded"));
+            let dir = match a.get(2) {
+                Some(d) => PathBuf::from(d),
+                None => workspace::new_session(),
+            };
             let cfg = a.get(3).map(PathBuf::from).unwrap_or_else(actions::config_path);
             let (dec, seen, count) = actions::decode_file(Path::new(pcap), &dir)?;
             println!("пакетов GNET: {} в {} соединениях", seen, count);
@@ -158,6 +175,7 @@ fn console(a: &[String]) -> Result<(), String> {
                 Err(e) => println!("  адаптеры: {}", e),
             }
             println!("  папка программы: {}", actions::app_dir().display());
+            println!("  папка PWtool:    {}", workspace::root_text());
         }
         Some("faction") => {
             let dir = PathBuf::from(a.get(1).map(|s| s.as_str()).unwrap_or("."));

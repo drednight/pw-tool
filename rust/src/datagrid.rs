@@ -276,13 +276,13 @@ impl DataGrid {
                 ui.painter().hline(
                     egui::Rangef::new(head_rect.min.x, head_rect.max.x),
                     head_rect.max.y,
-                    LINE,
+                    egui::Stroke::new(1.0, LINE),
                 );
                 let mut sort_click: Option<usize> = None;
                 let mut hx = origin.x;
                 for (i, h) in self.header.iter().enumerate() {
                     let Some(w) = widths.get(i) else { break };
-                    let rect = Rect::from_min_size(Pos2::new(hx, header_y), Vec2::new(w, HEADER_H));
+                    let rect = Rect::from_min_size(Pos2::new(hx, header_y), Vec2::new(*w, HEADER_H));
                     let resp = ui.interact(rect, grid_id.with(("head", i)), Sense::click());
                     if resp.clicked() {
                         sort_click = Some(i);
