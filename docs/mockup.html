@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<title>PWtool — макет интерфейса</title><style>
+:root{
+  --panel:#111319; --card:#181b23; --tile:#1e222d; --border:#303644;
+  --muted:#96a0b2; --accent:#60a5fa; --good:#5ac882; --warn:#ffbe50; --bad:#f07878;
+  --grid-bg:#14171f; --head:#1f2430; --zebra:#181c25; --hover:#222a38; --sel:#264470;
+  --text:#e2e7f0; --line:#2e3544;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--panel);color:var(--text);font:14px/1.45 "Segoe UI",Inter,system-ui,sans-serif;padding:18px}
+.win{display:flex;flex-direction:column;height:calc(100vh - 36px);border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--panel)}
+.top{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border)}
+.top h1{font-size:20px;color:var(--accent)}
+.top .sub{color:var(--muted)}
+.dot{margin-left:auto;width:9px;height:9px;border-radius:50%;background:var(--good);display:inline-block}
+.body{flex:1;display:flex;min-height:0}
+.nav{width:208px;border-right:1px solid var(--border);padding:16px 12px}
+.nav .cap{font-size:12px;color:var(--muted);letter-spacing:.1em;margin-bottom:10px}
+.nav a{display:flex;gap:10px;padding:10px 12px;border-radius:8px;color:var(--text);text-decoration:none;font-weight:600;margin-bottom:6px}
+.nav a.on{background:#2d5a96}
+.nav a span{color:var(--muted);font-weight:400}
+.nav a.on span{color:#cfe2ff}
+.tip{margin-top:20px;padding-top:12px;border-top:1px solid var(--border);color:var(--muted);font-size:12px}
+.tip b{color:var(--accent);display:block;margin-bottom:4px}
+.main{flex:1;overflow:auto;padding:16px 18px}
+.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px;margin-bottom:16px}
+.card h2{font-size:20px;margin-bottom:12px}
+.hint{color:var(--muted);font-size:12.5px;margin-bottom:10px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+input{background:var(--grid-bg);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 9px;font:inherit;font-size:13px}
+input.wide{width:430px}
+select{background:var(--grid-bg);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 9px;font:inherit;font-size:13px}
+button{background:#2e3442;border:1px solid #414957;color:var(--text);border-radius:6px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
+button.primary{background:#2e64a0;border-color:#3d78bb;font-weight:600}
+button.green{background:#2e785a;border-color:#3a9673;font-weight:600}
+button:hover{filter:brightness(1.12)}
+.tiles{display:flex;gap:12px;flex-wrap:wrap}
+.tile{background:var(--tile);border:1px solid var(--border);border-radius:10px;padding:10px 14px;min-width:120px}
+.tile .v{font-size:21px;font-weight:700}
+.tile .c{font-size:12.5px;color:var(--muted);margin-top:2px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{position:sticky;top:0;background:var(--head);text-align:left;padding:8px 10px;font-weight:600;color:var(--muted);border-bottom:1px solid var(--line);white-space:nowrap}
+th.sorted{color:var(--accent)}
+th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}
+tbody tr:nth-child(even){background:var(--zebra)}
+tbody tr:hover{background:var(--hover)}
+tbody tr.sel{background:var(--sel)}
+td{padding:6px 10px;border-bottom:1px solid #232838;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:520px}
+td .bar{width:3px;height:16px;border-radius:2px;display:inline-block;margin-right:8px;vertical-align:-3px}
+.k{color:var(--muted)}
+.filelist td{font-size:13px}
+.badge{color:var(--accent);font-size:12.5px}
+.chart{margin-top:6px}
+.chart .b{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.chart .lbl{width:150px;color:var(--text)}
+.chart .track{flex:1;height:14px;background:#222836;border-radius:4px;overflow:hidden}
+.chart .fill{height:100%;background:var(--accent);border-radius:4px}
+.chart .val{width:150px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
+.note{color:var(--muted);font-size:12.5px;margin-top:8px}
+.tabs{display:flex;gap:8px;margin-bottom:12px}
+.tabs a{padding:6px 12px;border-radius:6px;background:var(--tile);border:1px solid var(--border);color:var(--muted);text-decoration:none;font-size:13px}
+.tabs a.on{color:var(--text);border-color:#3d78bb}
+</style></head><body>
+<div class="win">
+  <div class="top"><h1>PWtool</h1><span class="sub">перехват, таблицы и история гильдии Perfect World</span>
+    <span class="dot"></span></div>
+  <div class="body">
+    <div class="nav">
+      <div class="cap">ШАГИ</div>
+      <a><span>1</span>Перехват</a><a><span>2</span>Расшифровка</a>
+      <a><span>3</span>Таблицы</a><a class="on"><span>4</span>История гильдии</a>
+      <a><span>5</span>Разбор боя</a>
+      <div class="tip"><b>Совет</b>Первый раз — запись до входа в игру. Потом ключ берётся
+      из keys.txt и перезаходить не нужно.</div>
+    </div>
+    <div class="main">
+      <div class="card">
+        <h2>4. История гильдии</h2>
+        <div class="hint">Файлы истории лежат в папке игры:
+        element\userdata\FactionData\FactionHistoryData</div>
+        <div class="hint">Клиент теряет часть записей — PWtool читает все файлы
+        и объединяет их в одну таблицу без дублей.</div>
+        <div class="row">
+          <input class="wide" value="/home/user/pw-tool/examples/history">
+          <button>обзор ...</button><button>найти в игре</button><button>пример</button>
+        </div>
+        <div class="hint">файлов: 4 &nbsp; событий: 29</div>
+      </div>
+
+      <div class="card">
+        <h2>Файлы истории</h2>
+        <table class="filelist"><thead><tr><th></th><th>файл</th><th>тип</th>
+        <th class="num">записей</th><th>период</th><th class="num">размер</th></tr></thead>
+        <tbody><tr><td>☑</td><td>DeivdeHistory1</td><td class="badge">Распределение лута</td><td class="num">6</td><td>01.11.2026 — 05.11.2026</td><td class="num">176 Б</td></tr><tr><td>☑</td><td>FactionBoard1</td><td class="badge">Общая история гильдии</td><td class="num">13</td><td>01.11.2026 — 06.11.2026</td><td class="num">372 Б</td></tr><tr><td>☑</td><td>FactionBoard2</td><td class="badge">Общая история гильдии</td><td class="num">5</td><td>07.11.2026 — 09.11.2026</td><td class="num">148 Б</td></tr><tr><td>☑</td><td>StorageHistory1</td><td class="badge">Склад гильдии</td><td class="num">5</td><td>01.11.2026 — 06.11.2026</td><td class="num">148 Б</td></tr></tbody></table>
+        <div class="row" style="margin-top:10px">
+          <button>выбрать все</button><button>снять все</button><button>объединить заново</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Сводка</h2>
+        <div class="tiles">
+          <div class="tile"><div class="v" style="color:var(--accent)">29</div><div class="c">событий</div></div>
+          <div class="tile"><div class="v" style="color:var(--good)">6</div><div class="c">участников</div></div>
+          <div class="tile"><div class="v" style="color:#facc15">9 020</div><div class="c">доблести</div></div>
+          <div class="tile"><div class="v" style="color:#fbbf24">165 000</div><div class="c">золота гильдии</div></div>
+          <div class="tile"><div class="v" style="color:#2dd4bf">29</div><div class="c">предметов</div></div>
+          <div class="tile"><div class="v" style="color:#a78bfa">01.11.2026 — 09.11.2026</div><div class="c">период</div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>События гильдии</h2>
+        <div class="row">
+          <span>Действие:</span><select style="width:220px"><option>все</option></select>
+          <span>Поиск:</span><input style="width:220px" placeholder="ник, действие ...">
+          <span class="hint">строк: 29</span>
+          <button>копировать</button><button>выгрузить CSV</button><button>сохранить снимок</button>
+        </div>
+        <table><thead><tr>
+<th>ИСТОЧНИК</th>
+<th class="num">ID</th>
+<th>ДАТА</th>
+<th class="num">ИГРОК</th>
+<th>ДЕЙСТВИЕ</th>
+<th class="num">П0</th>
+<th class="num">П1</th>
+<th class="num">П2</th>
+<th>ОПИСАНИЕ</th>
+</tr></thead><tbody>
+<tr>
+<td><span class="bar" style="background:#fb923c"></span>storage</td>
+<td class="num">1</td>
+<td>01.11.2026 18:00:00</td>
+<td class="num">1048576</td>
+<td>Помещает</td>
+<td class="num">0</td>
+<td class="num">340023</td>
+<td class="num">5</td>
+<td>Игрок {role_id:1048576} помещает на склад №1 {item_id:340023} x5</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#4ade80"></span>board</td>
+<td class="num">1</td>
+<td>01.11.2026 19:12:44</td>
+<td class="num">1048576</td>
+<td>Вступает в гильдию</td>
+<td class="num">2097153</td>
+<td class="num">0</td>
+<td class="num">0</td>
+<td>Игрок {role_id:1048576} вступает в гильдию.</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#facc15"></span>board</td>
+<td class="num">2</td>
+<td>01.11.2026 19:13:10</td>
+<td class="num">1048576</td>
+<td>Вносит вклад (доблесть)</td>
+<td class="num">1500</td>
+<td class="num">0</td>
+<td class="num">0</td>
+<td>Игрок {role_id:1048576} вносит вклад 1500 очков доблести.</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#facc15"></span>board</td>
+<td class="num">3</td>
+<td>01.11.2026 19:20:01</td>
+<td class="num">1048577</td>
+<td>Вносит вклад (доблесть)</td>
+<td class="num">900</td>
+<td class="num">0</td>
+<td class="num">0</td>
+<td>Игрок {role_id:1048577} вносит вклад 900 очков доблести.</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#fbbf24"></span>board</td>
+<td class="num">4</td>
+<td>01.11.2026 19:21:33</td>
+<td class="num">1048576</td>
+<td>Вносит вклад (золото)</td>
+<td class="num">120000</td>
+<td class="num">0</td>
+<td class="num">0</td>
+<td>Игрок {role_id:1048576} вносит вклад 120000 золота гильдии.</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#2dd4bf"></span>deivde</td>
+<td class="num">1</td>
+<td>01.11.2026 19:40:00</td>
+<td class="num">1048576</td>
+<td>Распределяет</td>
+<td class="num">0</td>
+<td class="num">340023</td>
+<td class="num">1</td>
+<td>Игрок {role_id:1048576} распределяет {item_id:340023} x1</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#2dd4bf"></span>deivde</td>
+<td class="num">2</td>
+<td>01.11.2026 19:40:05</td>
+<td class="num">1048577</td>
+<td>Получает</td>
+<td class="num">0</td>
+<td class="num">340023</td>
+<td class="num">1</td>
+<td>Игрок {role_id:1048577} получает {item_id:340023} x1</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#fb923c"></span>storage</td>
+<td class="num">2</td>
+<td>02.11.2026 09:00:00</td>
+<td class="num">1048577</td>
+<td>Получает</td>
+<td class="num">0</td>
+<td class="num">340023</td>
+<td class="num">2</td>
+<td>Игрок {role_id:1048577} получает со склада №1 {item_id:340023} x2</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#60a5fa"></span>board</td>
+<td class="num">5</td>
+<td>02.11.2026 10:02:00</td>
+<td class="num">1048576</td>
+<td>Приглашает игрока</td>
+<td class="num">2097153</td>
+<td class="num">0</td>
+<td class="num">0</td>
+<td>Игрок {role_id:1048576} приглашает игрока {role_id:2097153} в гильдию.</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#4ade80"></span>board</td>
+<td class="num">6</td>
+<td>02.11.2026 10:05:12</td>
+<td class="num">2097153</td>
+<td>Вступает в гильдию</td>
+<td class="num">0</td>
+<td class="num">0</td>
+<td class="num">0</td>
+<td>Игрок {role_id:2097153} вступает в гильдию.</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#38bdf8"></span>board</td>
+<td class="num">7</td>
+<td>02.11.2026 10:06:40</td>
+<td class="num">1048576</td>
+<td>Изменяет должность</td>
+<td class="num">2097153</td>
+<td class="num">5</td>
+<td class="num">1</td>
+<td>Игрок {role_id:1048576} повышает игрока {role_id:2097153} до должности Капитан.</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#2dd4bf"></span>deivde</td>
+<td class="num">3</td>
+<td>02.11.2026 10:20:00</td>
+<td class="num">2097153</td>
+<td>Получает</td>
+<td class="num">0</td>
+<td class="num">112455</td>
+<td class="num">2</td>
+<td>Игрок {role_id:2097153} получает {item_id:112455} x2</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#2dd4bf"></span>deivde</td>
+<td class="num">4</td>
+<td>02.11.2026 10:25:00</td>
+<td class="num">2097153</td>
+<td>Возвращает</td>
+<td class="num">0</td>
+<td class="num">112455</td>
+<td class="num">2</td>
+<td>Игрок {role_id:2097153} возвращает {item_id:112455} x2</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#facc15"></span>board</td>
+<td class="num">8</td>
+<td>02.11.2026 21:41:09</td>
+<td class="num">2097153</td>
+<td>Вносит вклад (доблесть)</td>
+<td class="num">640</td>
+<td class="num">0</td>
+<td class="num">0</td>
+<td>Игрок {role_id:2097153} вносит вклад 640 очков доблести.</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#38bdf8"></span>board</td>
+<td class="num">9</td>
+<td>03.11.2026 09:15:22</td>
+<td class="num">1048576</td>
+<td>Изменяет должность</td>
+<td class="num">1048577</td>
+<td class="num">6</td>
+<td class="num">0</td>
+<td>Игрок {role_id:1048576} понижает игрока {role_id:1048577} до должности Рядовой.</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#fb923c"></span>storage</td>
+<td class="num">3</td>
+<td>03.11.2026 15:30:00</td>
+<td class="num">2097153</td>
+<td>Помещает</td>
+<td class="num">1</td>
+<td class="num">778899</td>
+<td class="num">1</td>
+<td>Игрок {role_id:2097153} помещает на склад №2 {item_id:778899} x1</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#f87171"></span>board</td>
+<td class="num">10</td>
+<td>03.11.2026 22:02:55</td>
+<td class="num">1048577</td>
+<td>Покидает гильдию</td>
+<td class="num">0</td>
+<td class="num">0</td>
+<td class="num">0</td>
+<td>Игрок {role_id:1048577} покидает гильдию.</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#fb923c"></span>storage</td>
+<td class="num">4</td>
+<td>04.11.2026 16:00:00</td>
+<td class="num">3145729</td>
+<td>Получает</td>
+<td class="num">1</td>
+<td class="num">778899</td>
+<td class="num">1</td>
+<td>Игрок {role_id:3145729} получает со склада №2 {item_id:778899} x1</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#facc15"></span>board</td>
+<td class="num">11</td>
+<td>04.11.2026 18:30:00</td>
+<td class="num">3145729</td>
+<td>Вносит вклад (доблесть)</td>
+<td class="num">2100</td>
+<td class="num">0</td>
+<td class="num">0</td>
+<td>Игрок {role_id:3145729} вносит вклад 2100 очков доблести.</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#2dd4bf"></span>deivde</td>
+<td class="num">5</td>
+<td>04.11.2026 21:10:00</td>
+<td class="num">3145729</td>
+<td>Распределяет</td>
+<td class="num">0</td>
+<td class="num">998877</td>
+<td class="num">3</td>
+<td>Игрок {role_id:3145729} распределяет {item_id:998877} x3</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#2dd4bf"></span>deivde</td>
+<td class="num">6</td>
+<td>05.11.2026 11:00:00</td>
+<td class="num">4194305</td>
+<td>Получает</td>
+<td class="num">0</td>
+<td class="num">445566</td>
+<td class="num">1</td>
+<td>Игрок {role_id:4194305} получает {item_id:445566} x1</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#f43f5e"></span>board</td>
+<td class="num">12</td>
+<td>05.11.2026 11:11:11</td>
+<td class="num">1048576</td>
+<td>Изгоняет игрока</td>
+<td class="num">3145729</td>
+<td class="num">0</td>
+<td class="num">0</td>
+<td>Игрок {role_id:1048576} изгоняет игрока {role_id:3145729} из гильдии.</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#a78bfa"></span>board</td>
+<td class="num">13</td>
+<td>06.11.2026 20:00:00</td>
+<td class="num">4194305</td>
+<td>Получает предмет</td>
+<td class="num">340023</td>
+<td class="num">0</td>
+<td class="num">0</td>
+<td>Игрок {role_id:4194305} получает предмет {item_id:340023}.</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#fb923c"></span>storage</td>
+<td class="num">5</td>
+<td>06.11.2026 20:00:00</td>
+<td class="num">4194305</td>
+<td>Помещает</td>
+<td class="num">2</td>
+<td class="num">123456</td>
+<td class="num">10</td>
+<td>Игрок {role_id:4194305} помещает на склад №3 {item_id:123456} x10</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#facc15"></span>board</td>
+<td class="num">14</td>
+<td>07.11.2026 19:00:00</td>
+<td class="num">4194305</td>
+<td>Вносит вклад (доблесть)</td>
+<td class="num">3100</td>
+<td class="num">0</td>
+<td class="num">0</td>
+<td>Игрок {role_id:4194305} вносит вклад 3100 очков доблести.</td>
+</tr>
+<tr>
+<td><span class="bar" style="background:#fbbf24"></span>board</td>
+<td class="num">15</td>
+<td>07.11.2026 19:01:30</td>
+<td class="num">4194305</td>
+<td>Вносит вклад (золото)</td>
+<td class="num">45000</td>
+<td class="num">0</td>
+<td class="num">0</td>
+<td>Игрок {role_id:4194305} вносит вклад 45000 золота гильдии.</td>
+</tr>
+</tbody></table>
+        <div class="note">Цветная полоска слева показывает тип действия.
+        Нажмите на заголовок, чтобы отсортировать.</div>
+      </div>
+
+      <div class="card">
+        <h2>5. Разбор боя</h2>
+        <div class="hint">Берёт расшифрованные потоки s2c.bin и c2s.bin из папки результата
+        и собирает статистику по урону.</div>
+        <div class="row"><input class="wide" value="/home/user/pw-tool/result">
+          <button>папка ...</button><button>из результата</button>
+          <button class="primary">Разобрать</button></div>
+      </div>
+
+      <div class="card">
+        <h2>Сводка по бою</h2>
+        <div class="tiles">
+          <div class="tile"><div class="v" style="color:var(--bad)">3 139 210 942</div><div class="c">всего урона</div></div>
+          <div class="tile"><div class="v" style="color:var(--accent)">138</div><div class="c">ударов</div></div>
+          <div class="tile"><div class="v" style="color:#a78bfa">10</div><div class="c">навыков</div></div>
+          <div class="tile"><div class="v" style="color:var(--good)">3</div><div class="c">целей</div></div>
+          <div class="tile"><div class="v" style="color:#facc15">22 747 905</div><div class="c">средний удар</div></div>
+        </div>
+        <div class="chart">
+<div class="b"><div class="lbl">0x1EFD &times;89</div><div class="track"><div class="fill" style="width:100.0%"></div></div><div class="val">1 225 372 892</div></div>
+<div class="b"><div class="lbl">0x2197 &times;15</div><div class="track"><div class="fill" style="width:79.3%"></div></div><div class="val">971 486 885</div></div>
+<div class="b"><div class="lbl">0x18CC &times;1</div><div class="track"><div class="fill" style="width:19.8%"></div></div><div class="val">242 435 844</div></div>
+<div class="b"><div class="lbl">0x00FD &times;15</div><div class="track"><div class="fill" style="width:16.0%"></div></div><div class="val">196 432 628</div></div>
+<div class="b"><div class="lbl">0x0D94 &times;3</div><div class="track"><div class="fill" style="width:10.5%"></div></div><div class="val">128 404 588</div></div>
+<div class="b"><div class="lbl">0x0C9D &times;1</div><div class="track"><div class="fill" style="width:8.2%"></div></div><div class="val">99 874 767</div></div>
+<div class="b"><div class="lbl">0x025A &times;6</div><div class="track"><div class="fill" style="width:7.8%"></div></div><div class="val">95 612 508</div></div>
+<div class="b"><div class="lbl">0x1B42 &times;6</div><div class="track"><div class="fill" style="width:6.3%"></div></div><div class="val">77 732 373</div></div>
+</div>
+      </div>
+
+      <div class="card">
+        <h2>Детали</h2>
+        <div class="tabs"><a class="on">по навыкам</a><a>по целям</a><a>все удары</a></div>
+        <table><thead><tr><th>НАВЫК</th><th class='num'>УДАРОВ</th><th class='num'>МИН</th><th class='num'>МАКС</th><th class='num'>СУММА</th><th class='num'>ДОЛЯ</th><th>ЦЕЛИ</th></tr></thead><tbody>
+<tr><td>0x1EFD (7933)</td><td class='num'>89</td><td class='num'>4 162 481</td><td class='num'>69 272 203</td><td class='num'>1 225 372 892</td><td class='num'>39.0%</td><td class='k'>0x800009E9</td></tr>
+<tr><td>0x2197 (8599)</td><td class='num'>15</td><td class='num'>34 969 437</td><td class='num'>95 501 762</td><td class='num'>971 486 885</td><td class='num'>30.9%</td><td class='k'>0x800009E8, 0x800009E9, 0x800009EA</td></tr>
+<tr><td>0x18CC (6348)</td><td class='num'>1</td><td class='num'>242 435 844</td><td class='num'>242 435 844</td><td class='num'>242 435 844</td><td class='num'>7.7%</td><td class='k'>0x800009E9</td></tr>
+<tr><td>0x00FD (253)</td><td class='num'>15</td><td class='num'>8 487 763</td><td class='num'>17 340 708</td><td class='num'>196 432 628</td><td class='num'>6.3%</td><td class='k'>0x800009E9</td></tr>
+<tr><td>0x0D94 (3476)</td><td class='num'>3</td><td class='num'>15 111 862</td><td class='num'>59 042 537</td><td class='num'>128 404 588</td><td class='num'>4.1%</td><td class='k'>0x800009E9</td></tr>
+<tr><td>0x0C9D (3229)</td><td class='num'>1</td><td class='num'>99 874 767</td><td class='num'>99 874 767</td><td class='num'>99 874 767</td><td class='num'>3.2%</td><td class='k'>0x800009E9</td></tr>
+<tr><td>0x025A (602)</td><td class='num'>6</td><td class='num'>15 873 774</td><td class='num'>15 997 062</td><td class='num'>95 612 508</td><td class='num'>3.0%</td><td class='k'>0x800009E8, 0x800009E9, 0x800009EA</td></tr>
+<tr><td>0x1B42 (6978)</td><td class='num'>6</td><td class='num'>12 935 353</td><td class='num'>12 975 438</td><td class='num'>77 732 373</td><td class='num'>2.5%</td><td class='k'>0x800009E8, 0x800009E9, 0x800009EA</td></tr>
+<tr><td>0x0DB4 (3508)</td><td class='num'>1</td><td class='num'>53 080 133</td><td class='num'>53 080 133</td><td class='num'>53 080 133</td><td class='num'>1.7%</td><td class='k'>0x800009E9</td></tr>
+<tr><td>0x115D (4445)</td><td class='num'>1</td><td class='num'>48 778 324</td><td class='num'>48 778 324</td><td class='num'>48 778 324</td><td class='num'>1.6%</td><td class='k'>0x800009E9</td></tr>
+</tbody></table>
+      </div>
+    </div>
+  </div>
+</div>
+</body></html>

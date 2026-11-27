@@ -17,6 +17,27 @@ RECORD = struct.Struct("<iiiIiii")
 
 BOARD, DEIVDE, STORAGE, RAW = "board", "deivde", "storage", "raw"
 
+KIND_TITLE = {
+    BOARD: "Общая история гильдии",
+    DEIVDE: "Распределение лута",
+    STORAGE: "Склад гильдии",
+    RAW: "Сырые записи",
+}
+
+
+def stats(events):
+    """Сводка по событиям — как faction::stats в Rust."""
+    players, merit, gold, items = set(), 0, 0, 0
+    for e in events:
+        players.add(e["who"])
+        if e["code"] == "board:1":
+            merit += e["p0"]
+        elif e["code"] == "board:2":
+            gold += e["p0"]
+        elif e["code"].split(":")[0] in ("storage", "deivde"):
+            items += e["p2"]
+    return dict(events=len(events), players=len(players), merit=merit, gold=gold, items=items)
+
 
 def detect_kind(path):
     name = os.path.basename(path).lower()
