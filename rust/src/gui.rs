@@ -958,7 +958,8 @@ impl App {
         ui.add_space(1.0);
     }
 
-    /// Кликабельная карточка возможности на стартовом экране.
+    /// Компактная плитка возможности: только иконка и название,
+    /// подробности — во всплывающей подсказке.
     fn feature_card(
         ui: &mut egui::Ui,
         icon: &str,
@@ -967,18 +968,14 @@ impl App {
         target: Tab,
         current: &mut Tab,
     ) {
-        let b = egui::Button::new(
-            RichText::new(format!("{}    {}", icon, title))
-                .strong()
-                .size(15.0),
-        )
-        .min_size(Vec2::new(210.0, 40.0))
-        .fill(CARD)
-        .stroke(Stroke::new(1.0, CARD_BORDER));
-        if ui.add(b).clicked() {
+        let b = egui::Button::new(RichText::new(format!("{}  {}", icon, title)).strong())
+            .min_size(Vec2::new(146.0, 38.0))
+            .fill(CARD)
+            .stroke(Stroke::new(1.0, CARD_BORDER));
+        let r = ui.add(b).on_hover_text(desc);
+        if r.clicked() {
             *current = target;
         }
-        ui.label(RichText::new(desc).small().color(MUTED));
     }
 
     fn card(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
@@ -1019,15 +1016,11 @@ impl App {
         );
 
         Self::card(ui, "Главное", |ui| {
-            ui.horizontal(|ui| {
-                Self::tile(ui, "PWtool\\", "все файлы в одной папке", ACCENT);
-                ui.add_space(8.0);
-                Self::tile(ui, "keys.txt", "ключи всех сеансов и серверов", GOOD);
-                ui.add_space(8.0);
-                Self::tile(ui, "pwcap", "свой захват, Npcap не нужен", WARN);
-            });
-            ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
+                Self::tile(ui, "PWtool\\", "все файлы", ACCENT);
+                Self::tile(ui, "keys.txt", "ключи сеансов", GOOD);
+                Self::tile(ui, "pwcap", "без Npcap", WARN);
+                ui.separator();
                 for (n, title, tab) in [
                     (1, "Записать", Tab::Capture),
                     (2, "Live", Tab::Live),
@@ -1046,132 +1039,108 @@ impl App {
             });
         });
 
-        Self::card(
-            ui,
-            "Возможности — нажмите, чтобы открыть",
-            |ui| {
-                egui::Grid::new("overview_features")
-                .num_columns(2)
-                .spacing([14.0, 10.0])
+        Self::card(ui, "Возможности", |ui| {
+            ui.label(
+                RichText::new("Нажмите, чтобы открыть раздел; наведите — подробности.")
+                    .small()
+                    .color(MUTED),
+            );
+            ui.add_space(6.0);
+            let features: [(&str, &str, &str, Tab); 10] = [
+                (
+                    "≋",
+                    "Live-захват",
+                    "Пишет raw .pcap и сразу расшифровывает: рукопожатия, ключи, live.log.",
+                    Tab::Live,
+                ),
+                (
+                    "◉",
+                    "Перехват",
+                    "Запись порта 29000 с выбранного адаптера, затем разбор офлайн.",
+                    Tab::Capture,
+                ),
+                (
+                    "✧",
+                    "Расшифровка",
+                    "Свой pwcap: TCP-сборка, RC4/MPPC, .pcap и .pcapng, s2c.bin/c2s.bin.",
+                    Tab::Analyze,
+                ),
+                (
+                    "⚿",
+                    "Ключи",
+                    "keys.txt для каждого соединения/сервера; новые сеансы без повторного логина.",
+                    Tab::Analyze,
+                ),
+                (
+                    "▦",
+                    "Таблицы",
+                    "Готовые и свои таблицы по tables.ini: поиск, сортировка, экспорт.",
+                    Tab::Table,
+                ),
+                (
+                    "♜",
+                    "История",
+                    "Выгрузка FactionHistoryData из файлов и поиск истории прямо в s2c.bin.",
+                    Tab::History,
+                ),
+                (
+                    "⚔",
+                    "Разбор боя",
+                    "Урон, навыки, цели и попадания по расшифрованному потоку.",
+                    Tab::Damage,
+                ),
+                (
+                    "▤",
+                    "Полный дамп",
+                    "gnet_packets.csv, типы пакетов, строки, сырьё — неизвестное не выбрасывается.",
+                    Tab::Analyze,
+                ),
+                (
+                    "◫",
+                    "Навыки",
+                    "skills.db из configs.pck: названия и иконки .sgc, 282 записи.",
+                    Tab::Analyze,
+                ),
+                (
+                    "⌁",
+                    "Папки",
+                    "Записи, История гильдии, Разбор боя, Снимки — всё в PWtool\\.",
+                    Tab::Capture,
+                ),
+            ];
+            let available = ui.available_width();
+            let cols = if available < 720.0 {
+                2
+            } else if available > 1050.0 {
+                4
+            } else {
+                3
+            };
+            egui::Grid::new("overview_features")
+                .num_columns(cols)
+                .spacing([10.0, 8.0])
                 .show(ui, |ui| {
-                    Self::feature_card(
-                        ui,
-                        "≋",
-                        "Live-захват",
-                        "Пишет raw .pcap и сразу расшифровывает: рукопожатия, ключи, live.log.",
-                        Tab::Live,
-                        &mut self.tab,
-                    );
-                    Self::feature_card(
-                        ui,
-                        "◉",
-                        "Перехват в файл",
-                        "Запись порта 29000 с выбранного адаптера, затем разбор офлайн.",
-                        Tab::Capture,
-                        &mut self.tab,
-                    );
-                    ui.end_row();
-                    Self::feature_card(
-                        ui,
-                        "✧",
-                        "Расшифровка",
-                        "Свой pwcap: TCP-сборка, RC4/MPPC, .pcap и .pcapng, s2c.bin/c2s.bin.",
-                        Tab::Analyze,
-                        &mut self.tab,
-                    );
-                    Self::feature_card(
-                        ui,
-                        "⚿",
-                        "Ключи сеансов",
-                        "keys.txt для каждого соединения/сервера; новые сеансы без повторного логина.",
-                        Tab::Analyze,
-                        &mut self.tab,
-                    );
-                    ui.end_row();
-                    Self::feature_card(
-                        ui,
-                        "▦",
-                        "Таблицы и CSV",
-                        "Готовые и свои таблицы по tables.ini: поиск, сортировка, экспорт.",
-                        Tab::Table,
-                        &mut self.tab,
-                    );
-                    Self::feature_card(
-                        ui,
-                        "♜",
-                        "История гильдии",
-                        "Выгрузка FactionHistoryData из файлов и поиск истории прямо в s2c.bin.",
-                        Tab::History,
-                        &mut self.tab,
-                    );
-                    ui.end_row();
-                    Self::feature_card(
-                        ui,
-                        "⚔",
-                        "Разбор боя",
-                        "Урон, навыки, цели и попадания по расшифрованному потоку.",
-                        Tab::Damage,
-                        &mut self.tab,
-                    );
-                    Self::feature_card(
-                        ui,
-                        "▤",
-                        "Полный дамп",
-                        "gnet_packets.csv, типы пакетов, строки, сырьё — неизвестное не выбрасывается.",
-                        Tab::Analyze,
-                        &mut self.tab,
-                    );
-                    ui.end_row();
-                    Self::feature_card(
-                        ui,
-                        "◫",
-                        "База навыков",
-                        "skills.db из configs.pck: названия и иконки .sgc, 282 записи.",
-                        Tab::Analyze,
-                        &mut self.tab,
-                    );
-                    Self::feature_card(
-                        ui,
-                        "⌁",
-                        "Папки и справка",
-                        "Записи, История гильдии, Разбор боя, Снимки — всё в PWtool\\.",
-                        Tab::Capture,
-                        &mut self.tab,
-                    );
-                    ui.end_row();
+                    for (i, (icon, title, desc, tab)) in features.iter().enumerate() {
+                        Self::feature_card(ui, icon, title, desc, *tab, &mut self.tab);
+                        if (i + 1) % cols == 0 {
+                            ui.end_row();
+                        }
+                    }
+                    if features.len() % cols != 0 {
+                        ui.end_row();
+                    }
                 });
-            },
-        );
+        });
 
-        Self::card(ui, "Состояние и папки", |ui| {
-            Self::status_row(
-                ui,
-                "права администратора",
-                if self.pcap.admin {
-                    "есть"
-                } else {
-                    "нужны"
-                },
-                if self.pcap.admin { GOOD } else { WARN },
-            );
-            let adapters = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
-            Self::status_row(
-                ui,
-                "адаптеров",
-                &adapters.to_string(),
-                if adapters > 0 { GOOD } else { WARN },
-            );
-            ui.add_space(10.0);
-            ui.label(RichText::new(workspace::root_text()).small().color(ACCENT));
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui.button("открыть PWtool").clicked() {
+        Self::card(ui, "Папки и состояние", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("PWtool").clicked() {
                     match actions::open_folder(&workspace::ensure_root()) {
                         Ok(()) => self.say("открыта папка PWtool"),
                         Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
                     }
                 }
-                if ui.button("открыть Записи").clicked() {
+                if ui.button("Записи").clicked() {
                     match actions::open_folder(&workspace::ensure_dir(&workspace::recordings())) {
                         Ok(()) => self.say("открыта папка с записями"),
                         Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
@@ -1181,7 +1150,25 @@ impl App {
                     self.pcap = actions::pcap_status();
                     self.say("проверка окружения обновлена");
                 }
+                ui.separator();
+                Self::pill(
+                    ui,
+                    if self.pcap.admin {
+                        "администратор: есть"
+                    } else {
+                        "нужны права администратора"
+                    },
+                    if self.pcap.admin { GOOD } else { WARN },
+                );
+                let adapters = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
+                Self::pill(
+                    ui,
+                    &format!("адаптеров: {}", adapters),
+                    if adapters > 0 { GOOD } else { WARN },
+                );
             });
+            ui.add_space(4.0);
+            ui.label(RichText::new(workspace::root_text()).small().color(MUTED));
         });
     }
 
