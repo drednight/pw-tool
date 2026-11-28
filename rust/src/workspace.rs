@@ -152,6 +152,76 @@ pub fn table_layout_file() -> PathBuf {
     root().join("table_layout.ini")
 }
 
+/// Общие настройки приложения (поведение окна).
+pub fn settings_file() -> PathBuf {
+    root().join("settings.ini")
+}
+
+/// Прочитать флаг из `settings.ini`. Файл может отсутствовать или быть
+/// повреждён — в этом случае возвращается значение по умолчанию.
+pub fn read_setting(section: &str, key: &str, default: bool) -> bool {
+    let text = fs::read_to_string(settings_file()).unwrap_or_default();
+    let mut in_section = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            in_section = line[1..line.len() - 1].trim().eq_ignore_ascii_case(section);
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            if k.trim().eq_ignore_ascii_case(key) {
+                let v = v.trim();
+                return v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes");
+            }
+        }
+    }
+    default
+}
+
+/// Сохранить флаг в `settings.ini`, не трогая другие секции и ключи.
+pub fn write_setting(section: &str, key: &str, value: bool) -> Result<(), String> {
+    let path = settings_file();
+    let _ = fs::create_dir_all(path.parent().unwrap_or_else(|| Path::new(".")));
+    let old = fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<String> = old.lines().map(|s| s.to_owned()).collect();
+    let mut in_section = false;
+    let mut changed = false;
+    for line in &mut lines {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_section = trimmed[1..trimmed.len() - 1]
+                .trim()
+                .eq_ignore_ascii_case(section);
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        if let Some((k, _)) = line.split_once('=') {
+            if k.trim().eq_ignore_ascii_case(key) {
+                *line = format!("{}={}", key, if value { 1 } else { 0 });
+                changed = true;
+            }
+        }
+    }
+    if !changed {
+        if !lines
+            .iter()
+            .any(|l| l.trim().eq_ignore_ascii_case(&format!("[{}]", section)))
+        {
+            if !lines.is_empty() && !lines.last().is_some_and(|l| l.is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push(format!("[{}]", section));
+        }
+        lines.push(format!("{}={}", key, if value { 1 } else { 0 }));
+    }
+    fs::write(&path, format!("{}\n", lines.join("\n"))).map_err(|e| e.to_string())
+}
+
 /// Имя папки сессии: дата и время, чтобы записи не путались.
 pub fn session_stamp() -> String {
     let (y, mo, d, h, mi, s) = time::parts(time::now_unix());

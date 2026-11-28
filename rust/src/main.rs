@@ -17,6 +17,7 @@ mod mppc;
 mod net;
 mod tables;
 mod time;
+mod tray;
 mod workspace;
 
 use std::env;
