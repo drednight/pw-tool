@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pwcap;
 
@@ -614,6 +614,7 @@ pub fn capture_live(
     let ev = events.clone();
     let session_dir_w = session_dir.to_path_buf();
     let known0 = crate::keys::load().len();
+    let stop_worker = stop.clone();
     let worker = std::thread::spawn(move || -> LiveSummary {
         let mut sessions: HashMap<net::ConnKey, Session> = HashMap::new();
         let mut summary = LiveSummary {
@@ -622,8 +623,15 @@ pub fn capture_live(
         };
         let mut conn_seen: std::collections::HashSet<net::ConnKey> =
             std::collections::HashSet::new();
-        let mut last_try: HashMap<net::ConnKey, usize> = HashMap::new();
-        let mut last_report = std::time::Instant::now();
+        // Расшифровка всего накопленного потока — дорогая операция. Раньше она
+        // запускалась на каждый PSH, из-за чего после «Стоп» рабочий поток
+        // оставался должен разобрать огромную очередь и GUI висел на join.
+        let mut fed_bytes: HashMap<net::ConnKey, usize> = HashMap::new();
+        let mut last_decode: HashMap<net::ConnKey, Instant> = HashMap::new();
+        // Последний удачно расшифрованный результат на соединение: на стопе
+        // пишем его в файлы, а не перешифруем всё заново.
+        let mut last_ok: HashMap<net::ConnKey, Decoded> = HashMap::new();
+        let mut last_report = Instant::now();
         while let Ok((conn, to_server, seq, psh, syn, payload)) = seg_rx.recv() {
             let s = sessions.entry(conn).or_insert_with(|| {
                 let s = Session::new(conn);
@@ -634,6 +642,7 @@ pub fn capture_live(
                 }
                 s
             });
+            let payload_len = payload.len();
             s.feed(net::TcpSeg {
                 conn,
                 to_server,
@@ -642,88 +651,104 @@ pub fn capture_live(
                 syn,
                 payload,
             });
-            // пробуем расшифровку инкрементально, не слишком часто
-            let n = last_try.get(&conn).copied().unwrap_or(0);
-            let total_bytes = s_cli_srv_len(s);
-            if total_bytes >= n + 4096 || psh {
-                *last_try.entry(conn).or_insert(0) = total_bytes;
-                // Важно: замерить ключи ДО расшифровки — иначе новый ключ
-                // уже окажется в keys.txt и событие никогда не сработает.
-                let keys_before = crate::keys::load().len();
-                match s.decode() {
-                    Ok(d) => {
-                        let info = d.info.clone();
-                        let handshake = info.contains("источник ключей рукопожатие");
-                        if handshake {
-                            summary.handshakes += 1;
-                            let _ = ev.send(LiveEvent::Handshake {
-                                conn: conn_str(&conn),
-                                ident: info
-                                    .lines()
-                                    .find(|l| l.starts_with("ident"))
-                                    .map(|l| l.trim_start_matches("ident").trim().to_string())
-                                    .unwrap_or_default(),
-                                key_c: info
-                                    .lines()
-                                    .find(|l| l.starts_with("key client"))
-                                    .map(|l| l.trim_start_matches("key client").trim().to_string())
-                                    .unwrap_or_default(),
-                                key_s: info
-                                    .lines()
-                                    .find(|l| l.starts_with("key server"))
-                                    .map(|l| l.trim_start_matches("key server").trim().to_string())
-                                    .unwrap_or_default(),
-                            });
+            *fed_bytes.entry(conn).or_insert(0) += payload_len;
+            // Полная расшифровка накопленного потока дорогая: пробуем её не
+            // чаще раза в 2 секунды на соединение и НЕ после нажатия «Стоп».
+            // Иначе очередь PSH растёт быстрее расшифровки, и stop висит на join.
+            let stopping = !stop_worker.load(Ordering::SeqCst);
+            if !stopping && fed_bytes.get(&conn).copied().unwrap_or(0) >= 256 {
+                let now = Instant::now();
+                let due = last_decode
+                    .get(&conn)
+                    .map_or(true, |t| now.duration_since(*t) >= Duration::from_secs(2));
+                if due {
+                    last_decode.insert(conn, now);
+                    // Важно: замерить ключи ДО расшифровки — иначе новый ключ
+                    // уже окажется в keys.txt и событие никогда не сработает.
+                    let keys_before = crate::keys::load().len();
+                    match s.decode() {
+                        Ok(d) => {
+                            let info = d.info.clone();
+                            let handshake = info.contains("источник ключей рукопожатие");
+                            let first_ok = !last_ok.contains_key(&conn);
+                            if handshake && first_ok {
+                                summary.handshakes += 1;
+                                let _ = ev.send(LiveEvent::Handshake {
+                                    conn: conn_str(&conn),
+                                    ident: info
+                                        .lines()
+                                        .find(|l| l.starts_with("ident"))
+                                        .map(|l| l.trim_start_matches("ident").trim().to_string())
+                                        .unwrap_or_default(),
+                                    key_c: info
+                                        .lines()
+                                        .find(|l| l.starts_with("key client"))
+                                        .map(|l| {
+                                            l.trim_start_matches("key client").trim().to_string()
+                                        })
+                                        .unwrap_or_default(),
+                                    key_s: info
+                                        .lines()
+                                        .find(|l| l.starts_with("key server"))
+                                        .map(|l| {
+                                            l.trim_start_matches("key server").trim().to_string()
+                                        })
+                                        .unwrap_or_default(),
+                                });
+                            }
+                            summary.keys_known = crate::keys::load().len();
+                            let key_new = summary.keys_known > keys_before;
+                            // Не засыпаем GUI событием на каждый PSH: иначе очередь
+                            // разрастается быстрее отрисовки и «Стоп» не доходит.
+                            if handshake
+                                || key_new
+                                || last_report.elapsed() >= Duration::from_secs(2)
+                            {
+                                last_report = Instant::now();
+                                let _ = ev.send(LiveEvent::Decoded {
+                                    conn: conn_str(&conn),
+                                    s2c: d.s2c.len(),
+                                    c2s: d.c2s.len(),
+                                    blocks: parse_blocks(&info),
+                                    bad: parse_bad(&info),
+                                    matched_known: info.contains("кэш keys.txt")
+                                        || !crate::keys::load().is_empty(),
+                                });
+                            }
+                            if key_new {
+                                let _ = ev.send(LiveEvent::KeyLearned {
+                                    conn: conn_str(&conn),
+                                    source: "рукопожатие".into(),
+                                });
+                            }
+                            last_ok.insert(conn, d);
                         }
-                        summary.decoded += 1;
-                        summary.keys_known = crate::keys::load().len();
-                        let key_new = summary.keys_known > keys_before;
-                        // Не засыпаем GUI событием на каждый PSH: иначе очередь
-                        // разрастается быстрее отрисовки и «Стоп» не доходит.
-                        if handshake || key_new || last_report.elapsed() >= Duration::from_secs(2) {
-                            last_report = std::time::Instant::now();
-                            let _ = ev.send(LiveEvent::Decoded {
-                                conn: conn_str(&conn),
-                                s2c: d.s2c.len(),
-                                c2s: d.c2s.len(),
-                                blocks: parse_blocks(&info),
-                                bad: parse_bad(&info),
-                                matched_known: info.contains("кэш keys.txt")
-                                    || !crate::keys::load().is_empty(),
-                            });
-                        }
-                        if key_new {
-                            let _ = ev.send(LiveEvent::KeyLearned {
-                                conn: conn_str(&conn),
-                                source: "рукопожатие".into(),
-                            });
-                        }
+                        Err(_) => {}
                     }
-                    Err(_) => {}
                 }
             }
         }
         summary.connections = conn_seen.len();
         summary.keys_known = crate::keys::load().len();
-        // финальный проход по всем соединениям
-        for (conn, s) in &sessions {
-            match s.decode() {
-                Ok(d) => {
-                    summary.decoded += 1;
-                    let _ = std::fs::write(session_dir_w.join("s2c.bin"), &d.s2c);
-                    let _ = std::fs::write(session_dir_w.join("c2s.bin"), &d.c2s);
-                    let _ = std::fs::write(session_dir_w.join("session.txt"), &d.info);
-                    // Строки финала идут в тот же живой лог через события,
-                    // иначе запись файла перетирала накопленные заметки.
-                    let _ = ev.send(LiveEvent::LiveLog(format!(
-                        "FINAL {} s2c={} c2s={}",
-                        conn_str(conn),
-                        d.s2c.len(),
-                        d.c2s.len()
-                    )));
-                }
-                Err(_) => {}
-            }
+        summary.decoded = last_ok.len();
+        // Файлы пишем из последнего удачного результата. Никакого повторного
+        // decode() на стопе: он и был причиной «ожидание завершения записи».
+        let best = last_ok.iter().max_by_key(|(_, d)| d.s2c.len());
+        if let Some((conn, d)) = best {
+            let _ = std::fs::write(session_dir_w.join("s2c.bin"), &d.s2c);
+            let _ = std::fs::write(session_dir_w.join("c2s.bin"), &d.c2s);
+            let _ = std::fs::write(session_dir_w.join("session.txt"), &d.info);
+            let _ = ev.send(LiveEvent::LiveLog(format!(
+                "FINAL {} s2c={} c2s={}",
+                conn_str(conn),
+                d.s2c.len(),
+                d.c2s.len()
+            )));
+        } else {
+            let _ = ev.send(LiveEvent::LiveLog(
+                "FINAL: расшифрованных потоков нет (ключ не найден или запись остановлена рано)"
+                    .into(),
+            ));
         }
         summary
     });
@@ -822,10 +847,6 @@ pub fn capture_live(
     let _ = fs::write(&live_log_path, &live_log);
     let _ = events.send(LiveEvent::Done(summary.clone()));
     Ok(summary)
-}
-
-fn s_cli_srv_len(s: &crate::gnet::Session) -> usize {
-    s.total_bytes()
 }
 
 fn parse_blocks(info: &str) -> usize {

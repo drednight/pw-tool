@@ -48,12 +48,6 @@ impl Session {
         }
     }
 
-    /// Сколько байтов payload сейчас накоплено (для инкрементальной расшифровки на лету).
-    pub fn total_bytes(&self) -> usize {
-        self.cli.iter().map(|(_, p)| p.len()).sum::<usize>()
-            + self.srv.values().map(|(_, p)| p.len()).sum::<usize>()
-    }
-
     fn server_chunks(&self) -> Vec<(u32, Vec<u8>)> {
         if self.srv.is_empty() {
             return Vec::new();
