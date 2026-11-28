@@ -57,11 +57,33 @@ enum Job {
     Error(String),
 }
 
+/// Стартовый размер окна под железо пользователя: на 1366×768 и на 1920×1080
+/// окно целиком помещается на экране, а на большом мониторе остаётся просторно.
+fn viewport_size() -> [f32; 2] {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+        };
+        unsafe {
+            let w = GetSystemMetrics(SM_CXSCREEN) as f32;
+            let h = GetSystemMetrics(SM_CYSCREEN) as f32;
+            if w > 0.0 && h > 0.0 {
+                return [
+                    (w * 0.86).clamp(860.0, 1360.0),
+                    (h * 0.84).clamp(560.0, 860.0),
+                ];
+            }
+        }
+    }
+    [1200.0, 740.0]
+}
+
 pub fn run() -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1440.0, 900.0])
-            .with_min_inner_size([900.0, 620.0])
+            .with_inner_size(viewport_size())
+            .with_min_inner_size([700.0, 480.0])
             .with_title("PWtool — перехват и разбор Perfect World"),
         ..Default::default()
     };
@@ -84,15 +106,15 @@ pub fn run() -> Result<(), String> {
             cc.egui_ctx.set_visuals(visuals);
             cc.egui_ctx.style_mut_of(egui::Theme::Dark, |s| {
                 s.text_styles
-                    .insert(egui::TextStyle::Body, egui::FontId::proportional(14.5));
+                    .insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
                 s.text_styles
-                    .insert(egui::TextStyle::Heading, egui::FontId::proportional(22.0));
+                    .insert(egui::TextStyle::Heading, egui::FontId::proportional(20.0));
                 s.text_styles
-                    .insert(egui::TextStyle::Small, egui::FontId::proportional(12.5));
+                    .insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
                 s.text_styles
-                    .insert(egui::TextStyle::Monospace, egui::FontId::monospace(12.5));
-                s.spacing.item_spacing = Vec2::new(10.0, 8.0);
-                s.spacing.button_padding = Vec2::new(14.0, 7.0);
+                    .insert(egui::TextStyle::Monospace, egui::FontId::monospace(12.0));
+                s.spacing.item_spacing = Vec2::new(8.0, 5.0);
+                s.spacing.button_padding = Vec2::new(11.0, 5.0);
             });
             Ok(Box::new(App::new()) as Box<dyn eframe::App>)
         }),
@@ -113,6 +135,8 @@ struct App {
     dev_stats: Vec<monitor::DevStats>,
     monitor_stop: Arc<AtomicBool>,
     busy: bool,
+    /// Масштаб интерфейса: пользователь может уменьшить, если экран небольшой.
+    zoom: f32,
     log: Vec<String>,
     header: Vec<String>,
     rows: Vec<Vec<String>>,
@@ -189,6 +213,7 @@ impl App {
             dev_stats: Vec::new(),
             monitor_stop: Arc::new(AtomicBool::new(true)),
             busy: false,
+            zoom: 1.0,
             log,
             grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
             header,
@@ -705,13 +730,13 @@ impl eframe::App for App {
 
         // Шапка: бренд, текущая папка и быстрый возврат на обзор.
         egui::Panel::top("head").show(ui, |ui| {
-            ui.add_space(9.0);
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.add_space(14.0);
-                ui.label(RichText::new("◈").size(25.0).color(ACCENT));
+                ui.add_space(10.0);
+                ui.label(RichText::new("◈").size(22.0).color(ACCENT));
                 ui.add_space(2.0);
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("PWtool").size(18.0).strong().color(HEADING));
+                    ui.label(RichText::new("PWtool").size(17.0).strong().color(HEADING));
                     ui.label(
                         RichText::new("перехват и разбор Perfect World")
                             .small()
@@ -719,7 +744,27 @@ impl eframe::App for App {
                     );
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_space(12.0);
+                    if ui.small_button("+").on_hover_text("Крупнее").clicked() {
+                        self.zoom = (self.zoom + 0.1).min(1.3);
+                        ctx.set_zoom_factor(self.zoom);
+                    }
+                    if ui
+                        .small_button(format!("{}%", (self.zoom * 100.0).round() as i32))
+                        .on_hover_text("Вернуть масштаб 100%")
+                        .clicked()
+                    {
+                        self.zoom = 1.0;
+                        ctx.set_zoom_factor(1.0);
+                    }
+                    if ui
+                        .small_button("−")
+                        .on_hover_text("Мельче — если окно не помещается")
+                        .clicked()
+                    {
+                        self.zoom = (self.zoom - 0.1).max(0.7);
+                        ctx.set_zoom_factor(self.zoom);
+                    }
+                    ui.add_space(6.0);
                     if ui.button("⌂  Обзор").clicked() {
                         self.tab = Tab::Overview;
                     }
@@ -735,32 +780,31 @@ impl eframe::App for App {
                     ui.label(RichText::new(workspace::root_text()).small().color(MUTED));
                 });
             });
-            ui.add_space(9.0);
+            ui.add_space(6.0);
         });
 
         // Боковая панель: обзор, путь из 6 шагов и состояние окружения.
-        let nav_w = if ctx.content_rect().width() < 1100.0 {
-            196.0
-        } else {
-            236.0
-        };
+        let rect = ctx.content_rect();
+        let compact = rect.width() < 1180.0 || rect.height() < 780.0;
+        let nav_w = if compact { 188.0 } else { 224.0 };
         egui::Panel::left("nav").exact_size(nav_w).show(ui, |ui| {
-            ui.add_space(16.0);
+            let btn_h = if compact { 32.0 } else { 38.0 };
+            ui.add_space(10.0);
             ui.label(RichText::new("РАБОЧЕЕ ПРОСТРАНСТВО").small().color(MUTED));
-            ui.add_space(6.0);
+            ui.add_space(4.0);
             let overview = egui::Button::new(RichText::new("⌂   Обзор возможностей").strong())
                 .fill(if self.tab == Tab::Overview {
                     Color32::from_rgb(36, 72, 124)
                 } else {
                     Color32::from_rgb(28, 32, 42)
                 })
-                .min_size(Vec2::new(nav_w - 28.0, 42.0));
+                .min_size(Vec2::new(nav_w - 20.0, btn_h));
             if ui.add(overview).clicked() {
                 self.tab = Tab::Overview;
             }
-            ui.add_space(16.0);
+            ui.add_space(10.0);
             ui.label(RichText::new("ПУТЬ: ОТ ЗАХВАТА К ТАБЛИЦЕ").small().color(MUTED));
-            ui.add_space(4.0);
+            ui.add_space(2.0);
             for (n, tab, icon, title, hint) in [
                 (1, Tab::Capture, "◉", "Перехват", "записать порт 29000"),
                 (2, Tab::Live, "≋", "Live-захват", "писать и расшифровывать сразу"),
@@ -776,7 +820,7 @@ impl eframe::App for App {
                     } else {
                         Color32::from_rgb(28, 32, 42)
                     })
-                    .min_size(Vec2::new(nav_w - 28.0, 40.0))
+                    .min_size(Vec2::new(nav_w - 20.0, btn_h))
                     .stroke(Stroke::new(
                         1.0,
                         if active { ACCENT } else { CARD_BORDER },
@@ -784,15 +828,15 @@ impl eframe::App for App {
                 if ui.add(btn).clicked() {
                     self.tab = tab;
                 }
-                if nav_w > 200.0 {
+                if !compact {
                     ui.label(RichText::new(format!("{}    {}", n, hint)).small().color(MUTED));
                 }
-                ui.add_space(3.0);
+                ui.add_space(2.0);
             }
 
-            ui.add_space(14.0);
+            ui.add_space(8.0);
             ui.separator();
-            ui.add_space(10.0);
+            ui.add_space(6.0);
             ui.label(RichText::new("СОСТОЯНИЕ").small().color(MUTED));
             let admin = self.pcap.admin;
             let adapters = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
@@ -822,13 +866,13 @@ impl eframe::App for App {
                     MUTED
                 },
             );
-            ui.add_space(14.0);
+            ui.add_space(8.0);
             ui.separator();
-            ui.add_space(10.0);
+            ui.add_space(6.0);
             ui.label(RichText::new("Совет").strong().color(ACCENT));
             ui.label(
                 RichText::new(
-                    "Первый раз — запись до входа в игру. Потом ключ берётся из keys.txt и перезаходить не нужно.",
+                    "Первый раз — запись до входа в игру. Потом ключ из keys.txt и перезаходить не нужно.",
                 )
                 .small()
                 .color(MUTED),
@@ -836,7 +880,7 @@ impl eframe::App for App {
         });
 
         egui::Panel::bottom("status").show(ui, |ui| {
-            ui.add_space(7.0);
+            ui.add_space(5.0);
             ui.horizontal(|ui| {
                 ui.add_space(12.0);
                 ui.label(RichText::new("●").color(if self.busy { WARN } else { GOOD }));
@@ -851,14 +895,14 @@ impl eframe::App for App {
                     ui.add_space(12.0);
                 });
             });
-            ui.add_space(7.0);
+            ui.add_space(5.0);
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.add_space(18.0);
+                    ui.add_space(12.0);
                     match self.tab {
                         Tab::Overview => self.overview_ui(ui),
                         Tab::Capture => self.capture_ui(ui),
@@ -868,7 +912,7 @@ impl eframe::App for App {
                         Tab::History => self.history_ui(ui),
                         Tab::Damage => self.damage_ui(ui),
                     }
-                    ui.add_space(24.0);
+                    ui.add_space(16.0);
                 });
         });
     }
@@ -878,14 +922,14 @@ impl App {
     /// Заголовок экрана: крупный смысл + одна строка пояснения.
     fn screen_header(ui: &mut egui::Ui, icon: &str, title: &str, subtitle: &str) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(icon).size(27.0).color(ACCENT));
+            ui.label(RichText::new(icon).size(23.0).color(ACCENT));
             ui.add_space(2.0);
             ui.vertical(|ui| {
-                ui.label(RichText::new(title).size(22.0).strong().color(HEADING));
+                ui.label(RichText::new(title).size(20.0).strong().color(HEADING));
                 ui.label(RichText::new(subtitle).small().color(MUTED));
             });
         });
-        ui.add_space(16.0);
+        ui.add_space(10.0);
     }
 
     /// Компактная плашка статуса с точкой.
@@ -911,7 +955,7 @@ impl App {
                 ui.label(RichText::new(value).small().strong().color(color));
             });
         });
-        ui.add_space(2.0);
+        ui.add_space(1.0);
     }
 
     /// Кликабельная карточка возможности на стартовом экране.
@@ -928,7 +972,7 @@ impl App {
                 .strong()
                 .size(15.0),
         )
-        .min_size(Vec2::new(232.0, 46.0))
+        .min_size(Vec2::new(210.0, 40.0))
         .fill(CARD)
         .stroke(Stroke::new(1.0, CARD_BORDER));
         if ui.add(b).clicked() {
@@ -941,14 +985,14 @@ impl App {
         egui::Frame::new()
             .fill(CARD)
             .corner_radius(12.0)
-            .inner_margin(20.0)
+            .inner_margin(14.0)
             .stroke(Stroke::new(1.0, CARD_BORDER))
             .show(ui, |ui| {
-                ui.label(RichText::new(title).size(17.0).strong().color(HEADING));
-                ui.add_space(12.0);
+                ui.label(RichText::new(title).size(16.0).strong().color(HEADING));
+                ui.add_space(8.0);
                 body(ui);
             });
-        ui.add_space(16.0);
+        ui.add_space(12.0);
     }
 
     /// Плитка с числом/коротким значением.
@@ -956,11 +1000,11 @@ impl App {
         egui::Frame::new()
             .fill(TILE)
             .corner_radius(10.0)
-            .inner_margin(egui::Margin::symmetric(16, 12))
+            .inner_margin(egui::Margin::symmetric(12, 8))
             .stroke(Stroke::new(1.0, CARD_BORDER))
             .show(ui, |ui| {
-                ui.label(RichText::new(value).size(21.0).strong().color(color));
-                ui.add_space(2.0);
+                ui.label(RichText::new(value).size(19.0).strong().color(color));
+                ui.add_space(1.0);
                 ui.label(RichText::new(caption).small().color(MUTED));
             });
     }
@@ -982,7 +1026,7 @@ impl App {
                 ui.add_space(8.0);
                 Self::tile(ui, "pwcap", "свой захват, Npcap не нужен", WARN);
             });
-            ui.add_space(12.0);
+            ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 for (n, title, tab) in [
                     (1, "Записать", Tab::Capture),
@@ -1008,7 +1052,7 @@ impl App {
             |ui| {
                 egui::Grid::new("overview_features")
                 .num_columns(2)
-                .spacing([18.0, 14.0])
+                .spacing([14.0, 10.0])
                 .show(ui, |ui| {
                     Self::feature_card(
                         ui,
@@ -2052,7 +2096,7 @@ impl App {
                 return;
             }
             egui::ScrollArea::vertical()
-                .max_height(360.0)
+                .max_height(240.0)
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     for line in self.log.iter().skip(self.log.len().saturating_sub(200)) {
@@ -2347,7 +2391,7 @@ impl App {
                 return;
             }
             egui::ScrollArea::vertical()
-                .max_height(220.0)
+                .max_height(160.0)
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     for l in &self.log {
