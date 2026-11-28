@@ -5,6 +5,7 @@ mod crypto;
 mod csv;
 mod damage;
 mod datagrid;
+mod dump;
 mod faction;
 mod fmt;
 mod gnet;
@@ -58,22 +59,41 @@ fn attach_console() {
 }
 
 fn help() {
-    println!(
-        "PWtool — перехват и расшифровка трафика Perfect World\n\
-         Без аргументов открывается графический интерфейс.\n\
-         Использование:\n\
-           pwtool devices                    список сетевых адаптеров\n\
-           pwtool capture [файл.pcap] [N]    писать трафик порта 29000 (Ctrl+C — стоп)\n\
-           pwtool decode <файл.pcap> [папка] расшифровать в папку (по умолчанию decoded)\n\
-           pwtool table <папка> [tables.ini] собрать CSV по настройкам\n\
-           pwtool run <файл.pcap> [папка]    decode + table одной командой\n\
-           pwtool check                     проверка окружения (wpcap.dll, адаптеры)\n\
-           pwtool faction <папка> [out.csv]  история гильдии -> CSV (файлы FactionHistoryData)\n\
-           pwtool traffic <папка> [out.csv]  поиск истории гильдии прямо в трафике (s2c.bin)\n\
-           pwtool damage <папка> [out.csv]   разбор боя по s2c.bin -> CSV\n\n\
-         Первый раз capture нужно запустить ДО входа в игру — ключ берётся из\n\
-         рукопожатия и сохраняется в keys.txt. Дальше тот же сеанс расшифровывается\n\
-         без рукопожатия. Если рукопожатие пропущено, raw .pcap всё равно сохраняется."
+    print!(
+        r#"PWtool — перехват и расшифровка трафика Perfect World (свой pwcap, без Npcap)
+Без аргументов открывается графический интерфейс.
+
+Использование:
+  pwtool devices                    список локальных IPv4-адаптеров
+  pwtool capture [файл.pcap] [N]    писать трафик порта 29000 (Ctrl+C — стоп)
+  pwtool live [индекс_адаптера]     live-захват + параллельная расшифровка + live.log
+                                    N — индекс из `pwtool devices`, не длительность!
+                                    PWTOOL_LIVE_SECONDS=10 — автостоп через 10 с
+  pwtool decode <файл.pcap> [папка] расшифровать в папку (по умолчанию decoded)
+  pwtool table <папка> [tables.ini] собрать CSV по настройкам
+  pwtool run <файл.pcap> [папка]    decode + table одной командой
+  pwtool dump <папка_сессии>        полный разбор без потерь в подпапку dump\
+  pwtool faction <папка> [out.csv]  история гильдии -> CSV
+  pwtool traffic <папка> [out.csv]  история гильдии прямо в s2c.bin -> CSV
+  pwtool damage <папка> [out.csv]   разбор боя по s2c.bin -> CSV
+  pwtool check                     проверка окружения (pwcap, права, адаптеры, брандмауэр)
+
+Первый раз запись нужно начать ДО входа в игру: ключ берётся из рукопожатия
+и сохраняется в keys.txt. Дальше сеанс расшифровывается без рукопожатия.
+Захват слушает все локальные IPv4 (включая TUN), дубли кадров убираются.
+Нужны права администратора; при первом захвате PWtool сам добавит входящее
+правило Windows Firewall (иначе входящие пакеты не видны).
+
+Файлы складываются в корень проекта, а не в rust\target\debug:
+  <корень>\PWtool\Записи\...   записи + расшифровка (s2c.bin, c2s.bin, session.txt, *.csv)
+  <корень>\PWtool\...          История гильдии, Разбор боя, Снимки, dump, skills
+  <корень>\keys.txt            один кэш ключей (без ограничения числа строк)
+Корень проекта ищется вверх по папкам; переопределить: PWTOOL_HOME.
+
+Расшифровывается КАЖДОЕ соединение порта 29000; ключи новых серверов копятся
+и переиспользуются. Основная сессия дублируется в s2c.bin/c2s.bin, остальные —
+в подпапке connections\. Неизвестные форматы не выдумываются, сырьё сохраняется.
+"#
     );
 }
 
@@ -99,9 +119,19 @@ fn console(a: &[String]) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
             println!("запись в {} ... Ctrl+C чтобы остановить", out.display());
             let s = actions::capture(&out, idx, flag)?;
-            println!("готово: {} ({} пакетов, GNET {}, SYN {}, {} КБ)", out.display(), s.packets, s.gnet, s.syn, s.bytes / 1024);
-            if s.syn > 0 { println!("рукопожатие поймано — можно расшифровывать"); }
-            else { println!("SYN нет: без ключа из keys.txt расшифровка не сработает"); }
+            println!(
+                "готово: {} ({} пакетов, GNET {}, SYN {}, {} КБ)",
+                out.display(),
+                s.packets,
+                s.gnet,
+                s.syn,
+                s.bytes / 1024
+            );
+            if s.syn > 0 {
+                println!("рукопожатие поймано — можно расшифровывать");
+            } else {
+                println!("SYN нет: без ключа из keys.txt расшифровка не сработает");
+            }
             if let Some(dir) = out.parent() {
                 workspace::describe(
                     dir,
@@ -124,7 +154,10 @@ fn console(a: &[String]) -> Result<(), String> {
         }
         Some("table") => {
             let dir = PathBuf::from(a.get(1).ok_or("нужна папка с s2c.bin/c2s.bin")?);
-            let cfg = a.get(2).map(PathBuf::from).unwrap_or_else(actions::config_path);
+            let cfg = a
+                .get(2)
+                .map(PathBuf::from)
+                .unwrap_or_else(actions::config_path);
             let dec = gnet::Decoded {
                 c2s: fs::read(dir.join("c2s.bin")).map_err(|e| e.to_string())?,
                 s2c: fs::read(dir.join("s2c.bin")).map_err(|e| e.to_string())?,
@@ -143,7 +176,10 @@ fn console(a: &[String]) -> Result<(), String> {
                 Some(d) => PathBuf::from(d),
                 None => workspace::new_session(),
             };
-            let cfg = a.get(3).map(PathBuf::from).unwrap_or_else(actions::config_path);
+            let cfg = a
+                .get(3)
+                .map(PathBuf::from)
+                .unwrap_or_else(actions::config_path);
             let (dec, seen, count) = actions::decode_file(Path::new(pcap), &dir)?;
             println!("пакетов GNET: {} в {} соединениях", seen, count);
             println!("расшифровано: {}", dir.display());
@@ -157,13 +193,26 @@ fn console(a: &[String]) -> Result<(), String> {
         }
         Some("check") => {
             println!("Проверка окружения PWtool");
-            match actions::wpcap_local() {
-                Some(p) => println!("  wpcap.dll рядом с программой: {}", p.display()),
-                None => println!("  wpcap.dll рядом с программой: нет"),
-            }
-            match actions::wpcap_system() {
-                Some(p) => println!("  wpcap.dll в системе:     {}", p.display()),
-                None => println!("  wpcap.dll в системе:     нет (Npcap не установлен)"),
+            println!(
+                "  захват: свой pwcap (raw-socket + SIO_RCVALL + свой pcap/pcapng), Npcap НЕ нужен"
+            );
+            println!(
+                "  права администратора: {}",
+                if pwcap::capture::is_admin() {
+                    "есть"
+                } else {
+                    "НЕТ — запустите от имени администратора"
+                }
+            );
+            if pwcap::capture::is_admin() {
+                println!(
+                    "  правило брандмауэра для входящих кадров: {}",
+                    if pwcap::capture::ensure_firewall_rule() {
+                        "есть"
+                    } else {
+                        "НЕ удалось создать — входящие пакеты не будут видны"
+                    }
+                );
             }
             match actions::device_list() {
                 Ok(d) => {
@@ -286,6 +335,76 @@ fn console(a: &[String]) -> Result<(), String> {
                     .collect();
                 csv::write(Path::new(out), &header, &rows)?;
                 println!("сохранено: {}", out);
+            }
+        }
+        Some("dump") => {
+            let dir = PathBuf::from(a.get(1).ok_or("нужна папка сессии с s2c.bin/c2s.bin")?);
+            let (s2c, c2s) = damage::find_streams(&dir)
+                .ok_or_else(|| format!("в папке {} нет s2c.bin", dir.display()))?;
+            let out = dump::dump(&dir, &s2c, &c2s)?;
+            println!("полный разбор без потерь: {}", out.display());
+        }
+        Some("live") => {
+            let session = workspace::new_session();
+            let pcap = session.join("запись.pcap");
+            let idx = a.get(1).and_then(|s| s.parse::<usize>().ok());
+            let flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let f2 = flag.clone();
+            ctrlc::set_handler(move || f2.store(false, Ordering::SeqCst))
+                .map_err(|e| e.to_string())?;
+            // Для headless-проверок: PWTOOL_LIVE_SECONDS=10 pwtool live
+            if let Ok(sec) = std::env::var("PWTOOL_LIVE_SECONDS") {
+                if let Ok(sec) = sec.parse::<u64>() {
+                    let f3 = flag.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(sec));
+                        f3.store(false, Ordering::SeqCst);
+                    });
+                }
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            println!(
+                "live-захват + параллельная расшифровка -> {} (Ctrl+C — стоп)",
+                session.display()
+            );
+            let worker =
+                std::thread::spawn(move || actions::capture_live(&pcap, &session, idx, flag, tx));
+            while let Ok(ev) = rx.recv() {
+                match ev {
+                    actions::LiveEvent::LiveLog(s) => println!("  {}", s),
+                    actions::LiveEvent::NewConn { conn } => println!("[conn] {}", conn),
+                    actions::LiveEvent::KeyLearned { conn, source } => {
+                        println!("[key] {} <- {}", conn, source)
+                    }
+                    actions::LiveEvent::Decoded {
+                        conn,
+                        s2c,
+                        c2s,
+                        blocks,
+                        bad,
+                        matched_known,
+                    } => println!(
+                        "[decoded] {} s2c={} c2s={} blk={} bad={} known={}",
+                        conn, s2c, c2s, blocks, bad, matched_known
+                    ),
+                    actions::LiveEvent::Done(s) => {
+                        println!(
+                            "готово: conns={} handshakes={} keys={} decoded={} raw={} live.log={}",
+                            s.connections,
+                            s.handshakes,
+                            s.keys_known,
+                            s.decoded,
+                            s.raw_pcap,
+                            s.live_log
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            match worker.join() {
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => return Err(e),
+                Err(_) => return Err("worker".into()),
             }
         }
         _ => help(),

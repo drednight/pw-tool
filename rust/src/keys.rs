@@ -1,10 +1,22 @@
-// Ключи GNET, сохранённые после первого удачного рукопожатия.
-// Позволяют расшифровывать последующие записи того же сеанса без рукопожатия.
+// Ключи GNET, сохранённые после успешного рукопожатия.
+// Позволяют расшифровывать последующие записи без рукопожатия.
+//
+// Ключи копятся в ОДНОМ файле `keys.txt` в корне проекта. Кэш не ограничен
+// фиксированным числом записей: каждое новое соединение (и каждый новый
+// сервер при переходе с сервера на сервер) добавляет свою строку, старые
+// не вытесняются. Совпадающие по соединению записи обновляются на месте.
+//
+// Для совместимости при чтении дополнительно просматриваются старые копии
+// `keys.txt` рядом с программой и в `PWtool\`, и `keys.txt` в текущей папке;
+// при сохранении всё сливается в канонический файл `<корень>\keys.txt`.
+// Новые ключи, появившиеся на диске (другой сервер, другая сессия, другая
+// копия программы), подхватываются автоматически при каждой загрузке.
 
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::net::Ipv4Addr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::net::ConnKey;
 
@@ -17,15 +29,77 @@ pub struct CachedKey {
     pub srv_seq: u32,
 }
 
-fn path() -> PathBuf {
-    env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("keys.txt")))
-        .unwrap_or_else(|| PathBuf::from("keys.txt"))
+/// Канонический файл ключей.
+pub fn path() -> PathBuf {
+    crate::workspace::keys_file()
 }
 
+/// Все места, где могут лежать ключи (канонический файл — первым).
+fn all_paths() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = vec![path()];
+    let mut push = |p: PathBuf| {
+        if !out.iter().any(|x| x == &p) {
+            out.push(p);
+        }
+    };
+    // Старое расположение рядом с программой...
+    if let Ok(exe) = env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            push(dir.join("keys.txt"));
+            push(dir.join("PWtool").join("keys.txt"));
+            push(
+                dir.join(crate::workspace::DIR_NAME)
+                    .join(crate::workspace::KEYS_NAME),
+            );
+        }
+    }
+    // ...и в текущей папке.
+    if let Ok(cwd) = env::current_dir() {
+        push(cwd.join("keys.txt"));
+        push(cwd.join("PWtool").join("keys.txt"));
+    }
+    out
+}
+
+/// Ключ соединения как строка для слияния дубликатов.
+fn conn_id(c: &ConnKey) -> String {
+    format!(
+        "{}:{}-{}:{}",
+        Ipv4Addr::from(c.src),
+        c.sport,
+        Ipv4Addr::from(c.dst),
+        c.dport
+    )
+}
+
+/// Загрузить все ключи из всех известных файлов, слить по соединению.
+///
+/// Если одно и то же соединение встречается в нескольких файлах, побеждает
+/// запись из канонического файла (он идёт первым); внутри файла — последняя.
 pub fn load() -> Vec<CachedKey> {
-    let text = fs::read_to_string(path()).unwrap_or_default();
+    let mut by_conn: HashMap<String, CachedKey> = HashMap::new();
+    let mut order: Vec<String> = Vec::new();
+    for p in all_paths() {
+        let Ok(text) = fs::read_to_string(&p) else {
+            continue;
+        };
+        for key in parse(&text) {
+            let id = conn_id(&key.conn);
+            if !by_conn.contains_key(&id) {
+                order.push(id.clone());
+            }
+            // первый файл в списке выигрывает: не перезатираем уже взятое
+            by_conn.entry(id).or_insert(key);
+        }
+    }
+    // Порядок стабилен: как впервые встретили.
+    order
+        .into_iter()
+        .filter_map(|id| by_conn.remove(&id))
+        .collect()
+}
+
+fn parse(text: &str) -> Vec<CachedKey> {
     text.lines()
         .filter_map(|line| {
             let mut conn = None;
@@ -40,41 +114,159 @@ pub fn load() -> Vec<CachedKey> {
                         let (a, sp) = left.split_once(':')?;
                         let (b, dp) = right.split_once(':')?;
                         conn = Some(ConnKey {
-                            src: u32::from(a.parse::<Ipv4Addr>().ok()?), sport: sp.parse().ok()?,
-                            dst: u32::from(b.parse::<Ipv4Addr>().ok()?), dport: dp.parse().ok()?,
+                            src: u32::from(a.parse::<Ipv4Addr>().ok()?),
+                            sport: sp.parse().ok()?,
+                            dst: u32::from(b.parse::<Ipv4Addr>().ok()?),
+                            dport: dp.parse().ok()?,
                         });
                     }
-                    "kc" => { hex16(v, &mut kc)?; complete = true; }
-                    "ks" => { hex16(v, &mut ks)?; complete = true; }
-                    "cs" => { cs = v.parse().ok()?; complete = true; }
-                    "ss" => { ss = v.parse().ok()?; complete = true; }
+                    "kc" => {
+                        hex16(v, &mut kc)?;
+                        complete = true;
+                    }
+                    "ks" => {
+                        hex16(v, &mut ks)?;
+                        complete = true;
+                    }
+                    "cs" => {
+                        cs = v.parse().ok()?;
+                        complete = true;
+                    }
+                    "ss" => {
+                        ss = v.parse().ok()?;
+                        complete = true;
+                    }
                     _ => {}
                 }
             }
             let conn = conn?;
-            if complete { Some(CachedKey { conn, key_c: kc, key_s: ks, cli_seq: cs, srv_seq: ss }) } else { None }
+            if complete {
+                Some(CachedKey {
+                    conn,
+                    key_c: kc,
+                    key_s: ks,
+                    cli_seq: cs,
+                    srv_seq: ss,
+                })
+            } else {
+                None
+            }
         })
         .collect()
 }
 
-pub fn save(key: &CachedKey) -> Result<(), String> {
+fn render(key: &CachedKey) -> String {
     let c = key.conn;
-    let line = format!(
+    format!(
         "conn={}:{}-{}:{}|kc={}|ks={}|cs={}|ss={}",
-        Ipv4Addr::from(c.src), c.sport, Ipv4Addr::from(c.dst), c.dport,
-        hex(&key.key_c), hex(&key.key_s), key.cli_seq, key.srv_seq,
-    );
-    let mut lines: Vec<String> = fs::read_to_string(path())
-        .unwrap_or_default()
-        .lines()
-        .filter(|l| !l.starts_with(&format!("conn={}:{}-{}:{}|", Ipv4Addr::from(c.src), c.sport, Ipv4Addr::from(c.dst), c.dport)))
-        .map(str::to_string)
-        .collect();
-    lines.push(line);
-    if lines.len() > 20 {
-        lines.drain(0..lines.len() - 20);
+        Ipv4Addr::from(c.src),
+        c.sport,
+        Ipv4Addr::from(c.dst),
+        c.dport,
+        hex(&key.key_c),
+        hex(&key.key_s),
+        key.cli_seq,
+        key.srv_seq,
+    )
+}
+
+/// Сохранить ключ. Обновляет запись того же соединения, ничего не вытесняет,
+/// сливает старые копии в канонический файл. Без ограничения на число ключей.
+pub fn save(key: &CachedKey) -> Result<(), String> {
+    let canonical = path();
+    let id = conn_id(&key.conn);
+    if let Some(dir) = canonical.parent() {
+        let _ = fs::create_dir_all(dir);
     }
-    fs::write(path(), lines.join("\n") + "\n").map_err(|e| e.to_string())
+
+    // КРОСС-ПРОЦЕССНАЯ защита: несколько окон pwtool + несколько игровых окон
+    // пишут один keys.txt. Лок-файл + повторное чтение ВНУТРИ лока + атомарная
+    // запись через rename => новые ключи не теряются и файл не бьётся.
+    let _lock = acquire_lock(&canonical)?;
+
+    // Сначала собрать всё, что есть (канонический файл читаем ЗАНОВО внутри лока
+    // + старые копии), чтобы слить с тем, что уже записали другие процессы...
+    let mut merged: Vec<CachedKey> = Vec::new();
+    for p in all_paths() {
+        if let Ok(text) = fs::read_to_string(&p) {
+            for k in parse(&text) {
+                if !merged.iter().any(|m| conn_id(&m.conn) == conn_id(&k.conn)) {
+                    merged.push(k);
+                }
+            }
+        }
+    }
+    // ...заменить/добавить запись этого соединения...
+    if let Some(existing) = merged.iter_mut().find(|m| conn_id(&m.conn) == id) {
+        *existing = key.clone();
+    } else {
+        merged.push(key.clone());
+    }
+
+    let mut body = String::new();
+    for k in &merged {
+        body.push_str(&render(k));
+        body.push('\n');
+    }
+    write_atomic(&canonical, body.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// Простой межпроцессный лок: файл `keys.txt.lock`, создание с `create_new`.
+/// Ждём снятия, но не виснем (снимаем «зависший» лок по таймауту).
+struct Lock(PathBuf);
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn acquire_lock(canonical: &Path) -> Result<Lock, String> {
+    let lock = canonical.with_extension("txt.lock");
+    let start = std::time::Instant::now();
+    loop {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock)
+        {
+            Ok(mut f) => {
+                use std::io::Write;
+                let _ = writeln!(
+                    f,
+                    "pid={} time={}",
+                    std::process::id(),
+                    crate::time::now_unix()
+                );
+                return Ok(Lock(lock));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                // зависший лок старше 10 с — снимаем
+                if start.elapsed() > std::time::Duration::from_secs(10) {
+                    let _ = fs::remove_file(&lock);
+                }
+                if start.elapsed() > std::time::Duration::from_secs(15) {
+                    return Err("не удалось получить лок keys.txt".into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+}
+
+/// Атомарная запись: temp-файл в той же папке + rename.
+fn write_atomic(target: &Path, data: &[u8]) -> std::io::Result<()> {
+    let tmp = target.with_extension(format!("txt.tmp.{}", std::process::id()));
+    fs::write(&tmp, data)?;
+    // Windows: rename поверх существующего; если не вышло — перезаписать.
+    match fs::rename(&tmp, target) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            fs::write(target, data)?;
+            let _ = fs::remove_file(&tmp);
+            Ok(())
+        }
+    }
 }
 
 fn hex(b: &[u8]) -> String {
@@ -82,7 +274,9 @@ fn hex(b: &[u8]) -> String {
 }
 
 fn hex16(s: &str, out: &mut [u8; 16]) -> Option<()> {
-    if s.len() != 32 { return None; }
+    if s.len() != 32 {
+        return None;
+    }
     for i in 0..16 {
         out[i] = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()?;
     }

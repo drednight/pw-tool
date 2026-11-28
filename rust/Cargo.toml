@@ -2,17 +2,17 @@
 name = "pwtool"
 version = "0.2.0"
 edition = "2021"
-# Скрипт сборки: подсказывает линковщику путь к wpcap.lib.
-build = "build.rs"
+# Свой модуль захвата pwcap, без Npcap/wpcap.lib.
 
 # В рабочей области два пакета:
-#   pwtool        — основная программа (нужна установленная Npcap);
-#   pwtool-setup  — маленькая подготовилка без зависимости от wpcap.dll.
+#   pwtool     — основная программа (GUI + CLI);
+#   pw-capture — свой захват/расшифровка (rust/pwcap, только std + Winsock FFI).
 [workspace]
-members = ["setup"]
+members = ["pwcap"]
 
 [dependencies]
-pcap = "2.5"
+pw-capture = { path = "pwcap" }
+
 ctrlc = "3"
 eframe = "0.37"
 rfd = "0.18"

@@ -106,8 +106,7 @@ impl DataGrid {
             .iter()
             .enumerate()
             .filter(|(_, r)| {
-                needle.is_empty()
-                    || r.iter().any(|c| c.to_lowercase().contains(&needle))
+                needle.is_empty() || r.iter().any(|c| c.to_lowercase().contains(&needle))
             })
             .map(|(i, _)| i)
             .collect();
@@ -196,11 +195,10 @@ impl DataGrid {
                     if y + ROW_H < view_top {
                         continue;
                     }
-                    let row_rect = Rect::from_min_size(
-                        Pos2::new(origin.x, y),
-                        Vec2::new(total_w, ROW_H),
-                    );
-                    let resp = ui.interact(row_rect, grid_id.with(("row", *row_idx)), Sense::click());
+                    let row_rect =
+                        Rect::from_min_size(Pos2::new(origin.x, y), Vec2::new(total_w, ROW_H));
+                    let resp =
+                        ui.interact(row_rect, grid_id.with(("row", *row_idx)), Sense::click());
                     if resp.clicked() {
                         self.selected = Some(*row_idx);
                     }
@@ -249,7 +247,8 @@ impl DataGrid {
                 // Итоговая строка.
                 if let Some(footer) = &self.footer {
                     let y = rows_top + rows_h;
-                    let rect = Rect::from_min_size(Pos2::new(origin.x, y), Vec2::new(total_w, ROW_H));
+                    let rect =
+                        Rect::from_min_size(Pos2::new(origin.x, y), Vec2::new(total_w, ROW_H));
                     ui.painter().rect_filled(rect, 0.0, HEAD_BG);
                     let mut x = origin.x;
                     for (i, cell) in footer.iter().enumerate() {
@@ -282,7 +281,8 @@ impl DataGrid {
                 let mut hx = origin.x;
                 for (i, h) in self.header.iter().enumerate() {
                     let Some(w) = widths.get(i) else { break };
-                    let rect = Rect::from_min_size(Pos2::new(hx, header_y), Vec2::new(*w, HEADER_H));
+                    let rect =
+                        Rect::from_min_size(Pos2::new(hx, header_y), Vec2::new(*w, HEADER_H));
                     let resp = ui.interact(rect, grid_id.with(("head", i)), Sense::click());
                     if resp.clicked() {
                         sort_click = Some(i);
@@ -290,11 +290,16 @@ impl DataGrid {
                     let active = self.sort_col == Some(i);
                     let color = if active { ACCENT } else { TEXT_DIM };
                     let mark = if active {
-                        if self.sort_desc { " ▼" } else { " ▲" }
+                        if self.sort_desc {
+                            " ▼"
+                        } else {
+                            " ▲"
+                        }
                     } else {
                         ""
                     };
-                    let galley = fit_text(ui, &font, &format!("{}{}", h, mark), w - PAD * 2.0, color);
+                    let galley =
+                        fit_text(ui, &font, &format!("{}{}", h, mark), w - PAD * 2.0, color);
                     let gx = hx + PAD;
                     let gy = header_y + (HEADER_H - galley.size().y) / 2.0;
                     ui.painter().galley(Pos2::new(gx, gy), galley, color);
@@ -342,7 +347,8 @@ impl DataGrid {
                 if i >= w.len() {
                     break;
                 }
-                let width = ui.painter()
+                let width = ui
+                    .painter()
                     .layout_no_wrap(c.clone(), font.clone(), TEXT)
                     .size()
                     .x
@@ -379,9 +385,7 @@ fn fit_text(
     while lo < hi {
         let mid = (lo + hi + 1) / 2;
         let part: String = chars[..mid].iter().collect();
-        let g = ui
-            .painter()
-            .layout_no_wrap(part, font.clone(), color);
+        let g = ui.painter().layout_no_wrap(part, font.clone(), color);
         if g.size().x <= max_w - 10.0 {
             lo = mid;
         } else {

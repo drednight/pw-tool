@@ -93,10 +93,7 @@ pub fn parts(unix: i64) -> (i64, u32, u32, u32, u32, u32) {
 /// "27.11.2026 15:59:03"
 pub fn format_datetime(unix: i64) -> String {
     let (y, m, d, h, mi, s) = parts(unix);
-    format!(
-        "{:02}.{:02}.{:04} {:02}:{:02}:{:02}",
-        d, m, y, h, mi, s
-    )
+    format!("{:02}.{:02}.{:04} {:02}:{:02}:{:02}", d, m, y, h, mi, s)
 }
 
 /// "27.11.2026"
@@ -130,10 +127,7 @@ pub fn period(from: i64, to: i64) -> String {
 /// "2026-11-27 15:59:03" — формат имён снимков в папке saved.
 pub fn format_stamp(unix: i64) -> String {
     let (y, m, d, h, mi, s) = parts(unix);
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        y, m, d, h, mi, s
-    )
+    format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", y, m, d, h, mi, s)
 }
 
 /// Склонение существительного: 1 участник, 2 участника, 5 участников.

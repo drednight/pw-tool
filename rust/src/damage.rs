@@ -77,10 +77,10 @@ fn find_all(d: &[u8], needle: &[u8], from: usize) -> Vec<usize> {
     }
     let mut i = from;
     while i + needle.len() <= d.len() {
-        match d[i..i + needle.len()].windows(needle.len()).position(|w| w == needle) {
+        match d[i..].windows(needle.len()).position(|w| w == needle) {
             Some(k) => {
                 out.push(i + k);
-                i += i + k + 1;
+                i = i + k + 1;
             }
             None => break,
         }

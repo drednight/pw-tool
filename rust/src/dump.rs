@@ -1,0 +1,366 @@
+// `pwtool dump` — полный разбор БЕЗ потерь.
+//
+// Назначение: «вся информация, которая сейчас не учитывается», сгруппирована,
+// ничего не выбрасывается, чтобы потом разбирать, добавлять таблицы и
+// заносить в базу. Сырьё всегда сохраняется; неизвестное помечается, а не
+// угадывается.
+//
+// По итогам разбора КАЖДОЙ папки сессии создаётся `<сессия>\dump\`:
+//   s2c.bin, c2s.bin            — копии сырого расшифрованного потока
+//   gnet_packets.csv            — все разобранные GNET-пакеты (stream,offset,type,len,known,head_hex)
+//   gnet_types.csv              — гистограмма типов по потоку
+//   markers.csv                 — все вхождения известных маркеров
+//   strings_utf16.txt           — все UTF-16LE строки со смещениями
+//   strings_ascii.txt           — все ASCII-строки со смещениями
+//   NOTES.md                    — что уже известно / что нет / как разбирать дальше
+//
+// Известные типы — минимальный белый список, НЕ означает, что структура типа
+// полностью разобрана; семантика неизвестных типов не угадывается.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use crate::damage;
+use crate::gnet;
+
+/// Известные маркеры (байты), которые полезно выделить отдельно.
+const MARKERS: &[(&str, &[u8])] = &[
+    // Примечание: `01 3c` (hello) и `02 12 10 srand` живут на уровне TCP ДО
+    // шифрования и в расшифрованном потоке НЕ присутствуют; здесь — маркеры,
+    // реально встречающиеся внутри s2c/c2s.
+    ("clan-magic", &[0x7b, 0x60, 0xe1, 0x30]),
+    ("session-092c7981", &[0x09, 0x2c, 0x79, 0x81]),
+    ("damage-s2c", &damage::DAMAGE_MARKER),
+    ("skill-c2s", &damage::SKILL_MARKER),
+];
+
+/// Типы GNET, которые ВСТРЕЧАЮТСЯ и о которых есть хоть какая-то информация.
+/// Не гарантирует полный разбор полей. Остальные помечаются known=0.
+fn known_type(t: u32) -> bool {
+    matches!(
+        t,
+        // login/session
+        0 | 1 | 2 | 4 | 82 | 83 | 143 | 0x451 |
+        // game sessions (наблюдаемые; семантика не обязательно разобрана)
+        34 | 67 | 70 | 71 | 72 | 90 | 91 | 96 | 104 | 107 | 128 | 130 | 206 | 217 |
+        240 | 244 | 850 | 924 | 926 | 928 | 951 | 4804 | 4814 | 4817 | 5001 | 5399 |
+        5898 | 6194 | 8301 | 4200 | 4434 | 5621 | 6108 | 6213 | 30513
+    )
+}
+
+fn find_all(d: &[u8], needle: &[u8]) -> Vec<usize> {
+    let mut out = Vec::new();
+    if needle.is_empty() || d.len() < needle.len() {
+        return out;
+    }
+    let mut i = 0usize;
+    while i + needle.len() <= d.len() {
+        match d[i..].windows(needle.len()).position(|w| w == needle) {
+            Some(k) => {
+                out.push(i + k);
+                i = i + k + 1;
+            }
+            None => break,
+        }
+    }
+    out
+}
+
+fn csv(s: &str) -> String {
+    if s.contains(';') || s.contains('"') || s.contains('\n') {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
+}
+
+fn hex_head(d: &[u8], n: usize) -> String {
+    d.iter()
+        .take(n)
+        .map(|x| format!("{:02x}", x))
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+/// UTF-16LE строки длиной >= min_chars (печатные).
+fn utf16_strings(buf: &[u8], min_chars: usize) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    let n = buf.len();
+    while i + 1 < n {
+        if buf[i + 1] == 0 && is_print(buf[i]) {
+            let start = i;
+            let mut s: Vec<u8> = Vec::new();
+            while i + 1 < n && buf[i + 1] == 0 && is_print(buf[i]) {
+                s.push(buf[i]);
+                i += 2;
+            }
+            if s.len() >= min_chars {
+                // Печатаем как UTF-8 (исходные байты UTF-16LE ASCII/latin1).
+                out.push((start, String::from_utf8_lossy(&s).into_owned()));
+            }
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+fn is_print(b: u8) -> bool {
+    (0x20..0x7f).contains(&b) || b >= 0x80
+}
+
+/// ASCII-строки длиной >= min_len.
+fn ascii_strings(buf: &[u8], min_len: usize) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut cur: Vec<u8> = Vec::new();
+    for (i, &b) in buf.iter().enumerate() {
+        if (0x20..0x7f).contains(&b) {
+            if cur.is_empty() {
+                start = i;
+            }
+            cur.push(b);
+        } else {
+            if cur.len() >= min_len {
+                out.push((start, String::from_utf8_lossy(&cur).into_owned()));
+            }
+            cur.clear();
+        }
+    }
+    if cur.len() >= min_len {
+        out.push((start, String::from_utf8_lossy(&cur).into_owned()));
+    }
+    out
+}
+
+pub fn dump_stream(
+    s2c: &[u8],
+    c2s: &[u8],
+    stream_name: &str,
+    out: &mut String,
+    packets_csv: &mut String,
+    types: &mut BTreeMap<String, BTreeMap<u32, usize>>,
+    markers_csv: &mut String,
+) {
+    for (stream, buf) in [("s2c", s2c), ("c2s", c2s)] {
+        // GNET packets
+        let mut tmap = types
+            .entry(format!("{}|{}", stream_name, stream))
+            .or_default()
+            .clone();
+        for (t, _) in gnet::packets(buf) {
+            *tmap.entry(t).or_insert(0) += 1;
+        }
+        types.insert(format!("{}|{}", stream_name, stream), tmap);
+        for (offset, t, len, head) in iter_packets(buf) {
+            let known = if known_type(t) { 1 } else { 0 };
+            packets_csv.push_str(&format!(
+                "{};{};{};{};{};{};{}\n",
+                csv(stream_name),
+                stream,
+                offset,
+                t,
+                len,
+                known,
+                head
+            ));
+        }
+        // markers
+        for (name, m) in MARKERS {
+            for off in find_all(buf, m) {
+                markers_csv.push_str(&format!(
+                    "{};{};{};{};{}\n",
+                    csv(stream_name),
+                    stream,
+                    name,
+                    off,
+                    hex_head(&buf[off..], m.len().max(8))
+                ));
+            }
+        }
+        let _ = out;
+    }
+}
+
+fn iter_packets(buf: &[u8]) -> Vec<(usize, u32, usize, String)> {
+    let mut out = Vec::new();
+    let mut p = 0usize;
+    while p < buf.len() {
+        let start = p;
+        let Some((t, q)) = gnet::cuint(buf, p) else {
+            break;
+        };
+        let Some((s, q)) = gnet::cuint(buf, q) else {
+            break;
+        };
+        if q + s as usize > buf.len() {
+            break;
+        }
+        let body = &buf[q..q + s as usize];
+        out.push((start, t, s as usize, hex_head(body, 16)));
+        p = q + s as usize;
+    }
+    out
+}
+
+pub fn dump(dir: &Path, s2c: &[u8], c2s: &[u8]) -> Result<std::path::PathBuf, String> {
+    let out = dir.join("dump");
+    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    fs::write(out.join("s2c.bin"), s2c).map_err(|e| e.to_string())?;
+    fs::write(out.join("c2s.bin"), c2s).map_err(|e| e.to_string())?;
+
+    let mut packets_csv = String::from("connection;stream;offset;type;len;known;head_hex\n");
+    let mut types: BTreeMap<String, BTreeMap<u32, usize>> = BTreeMap::new();
+    let mut markers_csv = String::from("connection;stream;marker;offset;head_hex\n");
+
+    // основная сессия
+    let mut sink = String::new();
+    dump_stream(
+        s2c,
+        c2s,
+        "main",
+        &mut sink,
+        &mut packets_csv,
+        &mut types,
+        &mut markers_csv,
+    );
+
+    // каждое соединение
+    let conns = dir.join("connections");
+    if let Ok(rd) = fs::read_dir(&conns) {
+        let mut names: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+        names.sort();
+        for cdir in names {
+            if !cdir.is_dir() {
+                continue;
+            }
+            let name = cdir
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let cs2c = fs::read(cdir.join("s2c.bin")).unwrap_or_default();
+            let cc2s = fs::read(cdir.join("c2s.bin")).unwrap_or_default();
+            dump_stream(
+                &cs2c,
+                &cc2s,
+                &name,
+                &mut sink,
+                &mut packets_csv,
+                &mut types,
+                &mut markers_csv,
+            );
+        }
+    }
+
+    fs::write(out.join("gnet_packets.csv"), packets_csv).map_err(|e| e.to_string())?;
+    fs::write(out.join("markers.csv"), markers_csv).map_err(|e| e.to_string())?;
+
+    let mut types_csv = String::from("connection;stream;type;count;known\n");
+    for (key, map) in &types {
+        let (conn, stream) = key.split_once('|').unwrap_or((key.as_str(), ""));
+        let mut v: Vec<_> = map.iter().collect();
+        v.sort_by(|a, b| b.1.cmp(a.1));
+        for (t, n) in v {
+            types_csv.push_str(&format!(
+                "{};{};{};{};{}\n",
+                csv(conn),
+                stream,
+                t,
+                n,
+                if known_type(*t) { 1 } else { 0 }
+            ));
+        }
+    }
+    fs::write(out.join("gnet_types.csv"), types_csv).map_err(|e| e.to_string())?;
+
+    // строки
+    let mut u16out = String::from("# offset_hex\toffset\tstring\n");
+    for (name, buf) in [("s2c", s2c), ("c2s", c2s)] {
+        for (off, s) in utf16_strings(buf, 4) {
+            u16out.push_str(&format!(
+                "{}\t0x{:x}\t{}\t{}\n",
+                name,
+                off,
+                off,
+                s.replace('\t', " ")
+            ));
+        }
+    }
+    fs::write(out.join("strings_utf16.txt"), u16out).map_err(|e| e.to_string())?;
+    let mut asc = String::from("# stream\toffset_hex\toffset\tstring\n");
+    for (name, buf) in [("s2c", s2c), ("c2s", c2s)] {
+        for (off, s) in ascii_strings(buf, 4) {
+            asc.push_str(&format!("{}\t0x{:x}\t{}\t{}\n", name, off, off, s));
+        }
+    }
+    fs::write(out.join("strings_ascii.txt"), asc).map_err(|e| e.to_string())?;
+
+    // бой
+    let an = damage::analyze(s2c, c2s);
+    let mut dmg = String::from("skill;hits;min;max;total;targets\n");
+    for s in &an.skills {
+        dmg.push_str(&format!(
+            "{};{};{};{};{};{}\n",
+            s.skill,
+            s.hits,
+            s.min,
+            s.max,
+            s.total,
+            s.targets
+                .iter()
+                .map(|t| format!("0x{:08X}", t))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ));
+    }
+    fs::write(out.join("damage.csv"), dmg).map_err(|e| e.to_string())?;
+
+    let notes = NOTES
+        .replace("{S2C}", &s2c.len().to_string())
+        .replace("{C2S}", &c2s.len().to_string());
+    fs::write(out.join("NOTES.md"), notes).map_err(|e| e.to_string())?;
+
+    Ok(out)
+}
+
+const NOTES: &str = r#"# pwtool dump — всё, что есть, без потерь
+
+s2c.bin={S2C} байт, c2s.bin={C2S} байт.
+
+## Что УЖЕ извлекается в программе
+- **клан / клановый список**: `clan.csv` (id, ник, титул, уровень, класс, должность, доблесть), `source=s2c`, маркер `0x7b60e130`
+- **гильдии**: `guilds.csv` (id, название, участников), маркер `0x7b60e130`
+- **бой / урон / скилы**: `damage.csv`, `pwtool damage`, маркеры `22 19 18 8e 00` (s2c), `22 0d 0c cb 7b` (c2s); см. `damage.txt`
+- **история гильдии**: `pwtool faction`, `pwtool traffic`
+- **свои таблицы**: `tables.ini`
+
+## Что сохранено ДЛЯ ДАЛЬНЕЙШЕГО РАЗБОРА (ничего не выброшено)
+- `s2c.bin`, `c2s.bin` — сырой расшифрованный поток; `connections\` — каждое соединение
+- `gnet_packets.csv` — все разобранные GNET-пакеты (stream,offset,type,len,known,head_hex)
+- `gnet_types.csv` — гистограмма типов
+- `markers.csv` — все вхождения известных маркеров
+- `strings_utf16.txt`, `strings_ascii.txt` — строки со смещениями
+
+## Что НЕ разобрано (честно)
+Программа **не угадывает** семантику неизвестных GNET-типов (`known=0`). Группы,
+которые ты перечислил и которые нужно подтверждать отдельными записями и/или
+добавлять по структуре, сейчас **не имеют подтверждённого формата** в PWtool:
+
+- чат, **комиссионный магазин / аукцион, ставки/биды**, **бои Арены Авроры**,
+  **ГВГ** (убийства/смерти/владение/урон по драконам по кланам), **снаряжение**,
+  **руны**, **статы персонажа**, **кто нанёс урон персонажу** (входящий урон),
+  **персонажи-источники урона**, **каждый дракон отдельно по кланам**.
+
+Их данные МОГУТ присутствовать в потоке (ничего не отброшено), но поля не
+сопоставлены. Чтобы добавить: снимите отдельную запись с нужным окном/действием,
+посмотрите `gnet_packets.csv`/`markers.csv`/`strings_*`, найдите маркер/тип,
+опишите секцию в `tables.ini` (`magic`, типы, смещения) либо пришлите фрагмент —
+добавим группу. Уже поддержана полная расшифровка + сохранение всего.
+
+## Для базы данных
+CSV (`;`, UTF-8 BOM, как `clan.csv`), смещения `offset`, стабильные id
+(`role_id`, `ID` гильдии, `0x…` объектов, `ident`, `session 092c7981…`).
+Пришли найденные `head_hex`/фрагменты `s2c.bin` — разберём и занесём.
+"#;

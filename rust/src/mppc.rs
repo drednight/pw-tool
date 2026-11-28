@@ -28,7 +28,11 @@ enum TokErr {
 }
 
 fn tokens(data: &[u8], pos: usize, hist: &mut Vec<u8>, nbits: usize) -> (usize, TokErr) {
-    let mut br = Bits { d: data, pos, nbits };
+    let mut br = Bits {
+        d: data,
+        pos,
+        nbits,
+    };
     macro_rules! rd {
         ($n:expr) => {
             match br.rd($n) {

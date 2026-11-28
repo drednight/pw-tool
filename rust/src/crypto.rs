@@ -1,10 +1,9 @@
 // MD5 / HMAC-MD5 / RC4 — без внешних зависимостей.
 
 const S: [u32; 64] = [
-    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
-    5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
-    4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
-    6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9,
+    14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15,
+    21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
 ];
 
 const K: [u32; 64] = [
@@ -19,11 +18,14 @@ const K: [u32; 64] = [
 ];
 
 pub fn md5(data: &[u8]) -> [u8; 16] {
-    let (mut a0, mut b0, mut c0, mut d0) = (0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32);
+    let (mut a0, mut b0, mut c0, mut d0) =
+        (0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32);
     let bits = (data.len() as u64).wrapping_mul(8);
     let mut msg = data.to_vec();
     msg.push(0x80);
-    while msg.len() % 64 != 56 { msg.push(0); }
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
     msg.extend_from_slice(&bits.to_le_bytes());
 
     for ch in msg.chunks(64) {
@@ -33,10 +35,15 @@ pub fn md5(data: &[u8]) -> [u8; 16] {
         }
         let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
         for i in 0..64 {
-            let (f, g) = if i < 16 { ((b & c) | (!b & d), i) }
-                else if i < 32 { ((d & b) | (!d & c), (5 * i + 1) % 16) }
-                else if i < 48 { (b ^ c ^ d, (3 * i + 5) % 16) }
-                else { (c ^ (b | !d), (7 * i) % 16) };
+            let (f, g) = if i < 16 {
+                ((b & c) | (!b & d), i)
+            } else if i < 32 {
+                ((d & b) | (!d & c), (5 * i + 1) % 16)
+            } else if i < 48 {
+                (b ^ c ^ d, (3 * i + 5) % 16)
+            } else {
+                (c ^ (b | !d), (7 * i) % 16)
+            };
             let tmp = d;
             d = c;
             c = b;
@@ -63,11 +70,17 @@ pub fn md5(data: &[u8]) -> [u8; 16] {
 
 pub fn hmac_md5(key: &[u8], msg: &[u8]) -> [u8; 16] {
     let mut k = [0u8; 64];
-    if key.len() > 64 { k[..16].copy_from_slice(&md5(key)); }
-    else { k[..key.len()].copy_from_slice(key); }
+    if key.len() > 64 {
+        k[..16].copy_from_slice(&md5(key));
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
     let mut ipad = [0x36u8; 64];
     let mut opad = [0x5cu8; 64];
-    for i in 0..64 { ipad[i] ^= k[i]; opad[i] ^= k[i]; }
+    for i in 0..64 {
+        ipad[i] ^= k[i];
+        opad[i] ^= k[i];
+    }
     let mut inner = Vec::with_capacity(64 + msg.len());
     inner.extend_from_slice(&ipad);
     inner.extend_from_slice(msg);
@@ -83,19 +96,28 @@ mod tests {
     use super::*;
     #[test]
     fn md5_abc() {
-        assert_eq!(md5(b"abc"), [
-            0x90, 0x01, 0x50, 0x98, 0x3c, 0xd2, 0x4f, 0xb0,
-            0xd6, 0x96, 0x3f, 0x7d, 0x28, 0xe1, 0x7f, 0x72,
-        ]);
+        assert_eq!(
+            md5(b"abc"),
+            [
+                0x90, 0x01, 0x50, 0x98, 0x3c, 0xd2, 0x4f, 0xb0, 0xd6, 0x96, 0x3f, 0x7d, 0x28, 0xe1,
+                0x7f, 0x72,
+            ]
+        );
     }
 }
 
-pub struct Rc4 { s: [u8; 256], i: u8, j: u8 }
+pub struct Rc4 {
+    s: [u8; 256],
+    i: u8,
+    j: u8,
+}
 
 impl Rc4 {
     pub fn new(key: &[u8]) -> Self {
         let mut s = [0u8; 256];
-        for i in 0..256 { s[i] = i as u8; }
+        for i in 0..256 {
+            s[i] = i as u8;
+        }
         let mut j = 0u8;
         for i in 0..256usize {
             j = j.wrapping_add(s[i]).wrapping_add(key[i % key.len()]);
@@ -119,7 +141,8 @@ impl Rc4 {
             self.i = self.i.wrapping_add(1);
             self.j = self.j.wrapping_add(self.s[self.i as usize]);
             self.s.swap(self.i as usize, self.j as usize);
-            let k = self.s[(self.s[self.i as usize].wrapping_add(self.s[self.j as usize])) as usize];
+            let k =
+                self.s[(self.s[self.i as usize].wrapping_add(self.s[self.j as usize])) as usize];
             out.push(b ^ k);
         }
         out

@@ -23,10 +23,10 @@ pub struct TcpSeg {
 pub fn parse_frame(data: &[u8], linktype: i32) -> Option<TcpSeg> {
     // Смещение начала IP-заголовка в зависимости от типа кадра.
     let ip = match linktype {
-        1 => 14,              // Ethernet
-        0 => 4,               // NULL / loopback
-        12 | 101 | 228 => 0,  // raw IPv4 (228 = loopback на Windows)
-        113 => 16,            // Linux cooked
+        1 => 14,             // Ethernet
+        0 => 4,              // NULL / loopback
+        12 | 101 | 228 => 0, // raw IPv4 (228 = loopback на Windows)
+        113 => 16,           // Linux cooked
         _ => return None,
     };
     if data.len() < ip + 20 || data[ip] >> 4 != 4 {
@@ -58,10 +58,21 @@ pub fn parse_frame(data: &[u8], linktype: i32) -> Option<TcpSeg> {
     if end < start {
         return None;
     }
-    let a = (u32::from_be_bytes(data[ip + 12..ip + 16].try_into().ok()?), sport);
-    let b = (u32::from_be_bytes(data[ip + 16..ip + 20].try_into().ok()?), dport);
+    let a = (
+        u32::from_be_bytes(data[ip + 12..ip + 16].try_into().ok()?),
+        sport,
+    );
+    let b = (
+        u32::from_be_bytes(data[ip + 16..ip + 20].try_into().ok()?),
+        dport,
+    );
     let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-    let conn = ConnKey { src: lo.0, sport: lo.1, dst: hi.0, dport: hi.1 };
+    let conn = ConnKey {
+        src: lo.0,
+        sport: lo.1,
+        dst: hi.0,
+        dport: hi.1,
+    };
     Some(TcpSeg {
         conn,
         to_server,

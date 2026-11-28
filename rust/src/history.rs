@@ -69,13 +69,20 @@ fn csv_text(header: &[String], data: &[Vec<String>]) -> Vec<u8> {
     out
 }
 
-pub fn save_rows(source: &Path, table: &str, header: &[String], data: &[Vec<String>], session: Option<&Path>) -> Result<Saved, String> {
+pub fn save_rows(
+    source: &Path,
+    table: &str,
+    header: &[String],
+    data: &[Vec<String>],
+    session: Option<&Path>,
+) -> Result<Saved, String> {
     // Папка снимка — с датой, временем и названием таблицы:
     // «2026-11-27_18-30-00_clan».
     let id = format!("{}_{}", crate::workspace::session_stamp(), table);
     let dir = folder().join(&id);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    fs::write(dir.join(format!("{}.csv", table)), csv_text(header, data)).map_err(|e| e.to_string())?;
+    fs::write(dir.join(format!("{}.csv", table)), csv_text(header, data))
+        .map_err(|e| e.to_string())?;
     if let Some(s) = session {
         if s.exists() {
             let _ = fs::copy(s, dir.join("session.txt"));
@@ -132,10 +139,18 @@ pub fn list() -> Vec<Saved> {
         if !dir.is_dir() {
             continue;
         }
-        let id = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let id = dir
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
         let meta = fs::read_to_string(dir.join("meta.txt")).unwrap_or_default();
         let table = meta_value(&meta, "table");
-        let name = if table.is_empty() { "clan".to_string() } else { table.clone() };
+        let name = if table.is_empty() {
+            "clan".to_string()
+        } else {
+            table.clone()
+        };
         let csv = dir.join(format!("{}.csv", name));
         if !csv.exists() {
             continue;

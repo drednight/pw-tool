@@ -5,15 +5,19 @@ use crate::keys::{self, CachedKey};
 use crate::mppc::decode_chunk;
 use crate::net::{ConnKey, TcpSeg};
 
-const HANDSHAKE: &str = "рукопожатие не поймано: запустите запись ДО входа в игру (на экране входа/лаунчера)";
+const HANDSHAKE: &str =
+    "рукопожатие не поймано: запустите запись ДО входа в игру (на экране входа/лаунчера)";
 const MAX_SKIP: usize = 64 * 1024 * 1024;
+// Минимальный осмысленный выход s2c для ключа из кэша (отсечь ложные совпадения).
+const MIN_CACHED_S2C: usize = 1024;
 
 pub struct Session {
-    conn: ConnKey,
+    pub conn: ConnKey,
     cli: Vec<(u32, Vec<u8>)>,
     srv: BTreeMap<u32, (bool, Vec<u8>)>,
 }
 
+#[derive(Clone)]
 pub struct Decoded {
     pub c2s: Vec<u8>,
     pub s2c: Vec<u8>,
@@ -22,7 +26,11 @@ pub struct Decoded {
 
 impl Session {
     pub fn new(conn: ConnKey) -> Self {
-        Self { conn, cli: Vec::new(), srv: BTreeMap::new() }
+        Self {
+            conn,
+            cli: Vec::new(),
+            srv: BTreeMap::new(),
+        }
     }
 
     pub fn feed(&mut self, seg: TcpSeg) {
@@ -34,6 +42,12 @@ impl Session {
         } else {
             self.srv.insert(seg.seq, (seg.psh, seg.payload));
         }
+    }
+
+    /// Сколько байтов payload сейчас накоплено (для инкрементальной расшифровки на лету).
+    pub fn total_bytes(&self) -> usize {
+        self.cli.iter().map(|(_, p)| p.len()).sum::<usize>()
+            + self.srv.values().map(|(_, p)| p.len()).sum::<usize>()
     }
 
     fn server_chunks(&self) -> Vec<(u32, Vec<u8>)> {
@@ -75,37 +89,75 @@ impl Session {
         out
     }
 
+    /// Клиентские посылки по порядку seq. Первая посылка (рукопожатие GNET
+    /// `03 41...` / `02...`, либо открытый токен `0x451` при подключении к
+    /// игровому серверу) НЕ зашифрована — RC4 начинается со следующей.
+    fn client_chunks(&self) -> Vec<(u32, Vec<u8>)> {
+        let mut cli = self.cli.clone();
+        cli.sort_by_key(|(seq, _)| *seq);
+        cli
+    }
+
     pub fn decode(&self) -> Result<Decoded, String> {
+        // Два прохода выше этого уровня в actions::decode_file:
+        // сначала рукопожатия (узнают ключи), потом кэш. Здесь — общий путь.
+        self.decode_handshake_only()
+            .or_else(|_| self.decode_cached_any())
+    }
+
+    /// Только рукопожатие (сохраняет ключи). Не пробует кэш.
+    pub fn decode_handshake_only(&self) -> Result<Decoded, String> {
         let sv = self.server_chunks();
-        if let Ok(d) = self.decode_handshake(&sv) {
-            return Ok(d);
+        self.decode_handshake(&sv)
+    }
+
+    /// Только кэш ключей (в т.ч. переиспользование ключа другого соединения).
+    pub fn decode_cached_any(&self) -> Result<Decoded, String> {
+        let sv = self.server_chunks();
+        self.decode_cached_scan(&sv)
+    }
+
+    fn decode_cached_scan(&self, sv: &[(u32, Vec<u8>)]) -> Result<Decoded, String> {
+        let cached = keys::load();
+        if cached.is_empty() {
+            return Err(format!("{}\nкэш ключей keys.txt пуст", HANDSHAKE));
         }
+        // Сначала ключи с тем же соединением, затем ключи других соединений
+        // (переход с сервера на сервер / новые ключи могут добавляться).
+        let mine: Vec<&CachedKey> = cached.iter().filter(|k| k.conn == self.conn).collect();
+        let others: Vec<&CachedKey> = cached.iter().filter(|k| k.conn != self.conn).collect();
+
         let mut best: Option<Decoded> = None;
         let mut errors = Vec::new();
-        for key in keys::load() {
-            match self.decode_cached(&sv, &key) {
-                Ok(d) => {
-                    if best.as_ref().map_or(true, |b| d.s2c.len() > b.s2c.len()) {
-                        best = Some(d);
+        for key in mine.iter().chain(others.iter()) {
+            // Режим A: та же сессия, продолжение записи — выравнивание по TCP seq.
+            // Режим B: новое соединение (другой сервер), ключ тот же — поток с нуля.
+            for align in [Align::Seq, Align::Fresh] {
+                match self.decode_cached(sv, key, align) {
+                    Ok(d) => {
+                        if best.as_ref().map_or(true, |b| d.s2c.len() > b.s2c.len()) {
+                            best = Some(d);
+                        }
                     }
+                    Err(e) => errors.push(e),
                 }
-                Err(e) => errors.push(e),
             }
         }
         best.ok_or_else(|| {
-            if errors.is_empty() {
-                HANDSHAKE.into()
-            } else {
-                format!("{}\nключи из кэша не подошли: {}", HANDSHAKE, errors.join("; "))
-            }
+            format!(
+                "{}\nключи из кэша не подошли: {}",
+                HANDSHAKE,
+                errors.join("; ")
+            )
         })
     }
 
     fn decode_handshake(&self, sv: &[(u32, Vec<u8>)]) -> Result<Decoded, String> {
-        if self.cli.len() < 2 || sv.len() < 2 {
+        let cli = self.client_chunks();
+        if cli.len() < 2 || sv.len() < 2 {
             return Err(HANDSHAKE.into());
         }
-        let first = &self.cli[0].1;
+        let first = &cli[0].1;
         if first.len() < 13 {
             return Err(HANDSHAKE.into());
         }
@@ -118,6 +170,8 @@ impl Session {
         if sv[1].1.len() < 19 {
             return Err(HANDSHAKE.into());
         }
+        // srand лежит в служебной сообщении `02 12 10 <srand>` (conn-style login),
+        // либо в начале зашифрованного потока. Пробуем классический вариант.
         let srand = &sv[1].1[3..19];
 
         let mut msg = Vec::with_capacity(resp.len() + srand.len());
@@ -126,7 +180,7 @@ impl Session {
         let key_c = hmac_md5(ident, &msg);
         let mut c2s = Vec::new();
         let mut rc = Rc4::new(&key_c);
-        for (_, p) in &self.cli[1..] {
+        for (_, p) in &cli[1..] {
             c2s.extend_from_slice(&rc.crypt(p));
         }
         if c2s.len() < 19 {
@@ -149,13 +203,17 @@ impl Session {
             bad += bd;
         }
 
-        let mut extra = format!("источник ключей рукопожатие\nident       {}\n", String::from_utf8_lossy(ident));
+        let mut extra = format!(
+            "источник ключей рукопожатие\nident       {}\n",
+            String::from_utf8_lossy(ident)
+        );
+        // Сохраняем ключи соединения. RC4-client начинается с cli[1], RC4-server со sv[2].
         if sv.len() >= 3 {
             let key = CachedKey {
                 conn: self.conn,
                 key_c,
                 key_s,
-                cli_seq: self.cli[1].0,
+                cli_seq: cli[1].0,
                 srv_seq: sv[2].0,
             };
             match keys::save(&key) {
@@ -166,45 +224,93 @@ impl Session {
         Ok(self.result(c2s, s2c, key_c, key_s, blocks, bad, &extra))
     }
 
-    // Запись начата с середины соединения: подматываем RC4 по разнице TCP seq.
-    fn decode_cached(&self, sv: &[(u32, Vec<u8>)], key: &CachedKey) -> Result<Decoded, String> {
-        let Some((base, _)) = sv.first() else { return Err("нет данных от сервера".into()) };
-        let Some((cli_base, _)) = self.cli.first() else { return Err("нет данных от клиента".into()) };
-        let skip_s = base.wrapping_sub(key.srv_seq) as usize;
-        let skip_c = cli_base.wrapping_sub(key.cli_seq) as usize;
-        if skip_s > MAX_SKIP || skip_c > MAX_SKIP {
-            return Err("ключ от другого сеанса".into());
+    // Запись начата с середины соединения ИЛИ это новое соединение с тем же ключом.
+    fn decode_cached(
+        &self,
+        sv: &[(u32, Vec<u8>)],
+        key: &CachedKey,
+        align: Align,
+    ) -> Result<Decoded, String> {
+        let cli = self.client_chunks();
+        if sv.is_empty() {
+            return Err("нет данных от сервера".into());
         }
+        if cli.is_empty() {
+            return Err("нет данных от клиента".into());
+        }
+
+        // Где начинается зашифрованный поток сервера:
+        // sv[0] = открытый hello(62); дальше возможна открытая `02 12 10 srand`;
+        // зашифрованное — после. conn-style login: sv[2]; игровой сервер: sv[1].
+        let enc_srv = enc_server_start(sv);
+        let srv_enc = &sv[enc_srv..];
+        let Some((srv_base, _)) = srv_enc.first() else {
+            return Err("нет зашифрованных данных от сервера".into());
+        };
+
+        // Клиентский зашифрованный поток начинается после открытой первой посылки.
+        let enc_cli = enc_client_start(&cli);
+        let cli_enc = &cli[enc_cli..];
+        let Some((cli_base, _)) = cli_enc.first() else {
+            return Err("нет зашифрованных данных от клиента".into());
+        };
+
+        let (skip_s, skip_c) = match align {
+            Align::Seq => {
+                let skip_s = srv_base.wrapping_sub(key.srv_seq) as usize;
+                let skip_c = cli_base.wrapping_sub(key.cli_seq) as usize;
+                if skip_s > MAX_SKIP || skip_c > MAX_SKIP {
+                    return Err("ключ от другого сеанса".into());
+                }
+                (skip_s, skip_c)
+            }
+            Align::Fresh => (0, 0),
+        };
+
         let mut rc = Rc4::new(&key.key_s);
         rc.skip(skip_s);
         let mut s2c = Vec::new();
         let mut blocks = 0usize;
         let mut bad = 0usize;
-        for (_, c) in sv {
+        for (_, c) in srv_enc {
             let d = rc.crypt(c);
             let (b, bd) = decode_chunk(&d, &mut s2c);
             blocks += b;
             bad += bd;
         }
-        if s2c.len() < 4096 {
+        if s2c.len() < MIN_CACHED_S2C {
             return Err("ключ из кэша не подошёл".into());
+        }
+        // Поток должен быть разборчивым GNET; bad>0 почти всегда = неверный ключ/выравнивание.
+        if bad > blocks / 4 + 1 {
+            return Err("ключ из кэша не подошёл (MPPC bad)".into());
         }
         let mut rc = Rc4::new(&key.key_c);
         rc.skip(skip_c);
         let mut c2s = Vec::new();
-        for (_, p) in &self.cli {
+        for (_, p) in cli_enc {
             c2s.extend_from_slice(&rc.crypt(p));
         }
+        let mode = match align {
+            Align::Seq => "та же сессия",
+            Align::Fresh => "новое соединение",
+        };
         let extra = format!(
-            "источник ключей кэш keys.txt (без рукопожатия)\nпропущено байт: сервер {}, клиент {}\n",
-            skip_s, skip_c
+            "источник ключей кэш keys.txt (без рукопожатия, {})\nпропущено байт: сервер {}, клиент {}\n",
+            mode, skip_s, skip_c
         );
         Ok(self.result(c2s, s2c, key.key_c, key.key_s, blocks, bad, &extra))
     }
 
     fn result(
-        &self, c2s: Vec<u8>, s2c: Vec<u8>, key_c: [u8; 16], key_s: [u8; 16],
-        blocks: usize, bad: usize, extra: &str,
+        &self,
+        c2s: Vec<u8>,
+        s2c: Vec<u8>,
+        key_c: [u8; 16],
+        key_s: [u8; 16],
+        blocks: usize,
+        bad: usize,
+        extra: &str,
     ) -> Decoded {
         let mut info = String::new();
         info.push_str(extra);
@@ -225,6 +331,48 @@ impl Session {
             info.push_str(&format!("  {:>5}  {}\n", t, n));
         }
         Decoded { c2s, s2c, info }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Align {
+    Seq,
+    Fresh,
+}
+
+/// Индекс первого зашифрованного серверного чанка.
+fn enc_server_start(sv: &[(u32, Vec<u8>)]) -> usize {
+    if sv.is_empty() {
+        return 0;
+    }
+    let hello = &sv[0].1;
+    let is_hello = hello.len() >= 4 && hello[0] == 1 && hello[1] == 0x3c;
+    if !is_hello {
+        return 0;
+    }
+    if sv.len() >= 2 {
+        let s = &sv[1].1;
+        // открытая служебная `02 12 10 <srand16>`
+        if s.len() >= 4 && s[0] == 2 && s[2] == 0x10 {
+            return 2;
+        }
+    }
+    1
+}
+
+/// Индекс первого зашифрованного клиентского чанка.
+///
+/// Если первая посылка открытая — её не считаем: рукопожатие `03 41...` /
+/// `02...` (login) либо токен `0x451` (игровой сервер). Если запись начата
+/// посреди соединения, первый чанк уже зашифрован → 0.
+fn enc_client_start(cli: &[(u32, Vec<u8>)]) -> usize {
+    let Some((_, f)) = cli.first() else { return 0 };
+    let plaintext_token = f.len() >= 2 && f[0] == 0x84 && f[1] == 0x51; // `0x451` игровой сервер
+    let plaintext_handshake = !f.is_empty() && (f[0] == 0x03 || f[0] == 0x02); // login `03 41` / `02`
+    if plaintext_token || plaintext_handshake {
+        1
+    } else {
+        0
     }
 }
 

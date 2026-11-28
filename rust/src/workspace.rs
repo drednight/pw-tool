@@ -2,21 +2,31 @@
 //
 // Структура:
 //
-//   PWtool\
-//     Записи\                       <- записи трафика, по папкам на сессию
-//       2026-11-27_18-30-00\
-//         запись.pcap               <- исходная запись
-//         s2c.bin, c2s.bin          <- расшифрованные потоки
-//         session.txt               <- ключи и статистика
-//         clan.csv, guilds.csv      <- таблицы
-//         описание.txt              <- что это за запись
-//     История гильдии\              <- выгрузки CSV по истории
-//     Разбор боя\                   <- выгрузки CSV по бою
-//     Снимки\                       <- сохранённые снимки таблиц
+//   <корень проекта>\
+//     keys.txt                          <- ключи сеансов GNET (один файл, копится)
+//     PWtool\
+//       Записи\                         <- записи трафика, по папкам на сессию
+//         2026-11-27_18-30-00\
+//           запись.pcap                 <- исходная запись
+//           s2c.bin, c2s.bin            <- расшифрованные потоки (основная сессия)
+//           session.txt                 <- ключи и статистика
+//           clan.csv, guilds.csv        <- таблицы
+//           описание.txt                <- что это за запись
+//           connections\...             <- каждое TCP-соединение отдельно
+//       История гильдии\                <- выгрузки CSV по истории
+//       Разбор боя\                     <- выгрузки CSV по бою
+//       Снимки\                         <- сохранённые снимки таблиц
 //
-// Папка создаётся рядом с программой (или в текущей папке, если там
-// лежат файлы проекта) — так программа не разбрасывает файлы по диску.
+// Важно: папка создаётся в КОРНЕ ПРОЕКТА, а не рядом с pwtool.exe и уж тем
+// более не внутри `rust\target\debug`. Если программу собрали через cargo,
+// .exe лежит глубоко в `rust\target\debug`, но файлы всё равно кладутся в
+// корень проекта. Корень проекта ищется вверх по папкам от .exe и текущей
+// папки по маркерам (`.git`, `tables.ini`, `keys.txt`, папка `rust`, `PWtool`).
+//
+// Переопределение: переменная окружения `PWTOOL_HOME` — туда класть файлы
+// вместо автодетекта корня.
 
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -26,12 +36,79 @@ use crate::time;
 /// Имя корневой папки.
 pub const DIR_NAME: &str = "PWtool";
 
+/// Имя файла ключей.
+pub const KEYS_NAME: &str = "keys.txt";
+
+/// Переменная окружения для переопределения расположения файлов.
+pub const HOME_ENV: &str = "PWTOOL_HOME";
+
+/// Корень проекта: куда класть файлы программы.
+///
+/// Порядок:
+/// 1. `PWTOOL_HOME`, если задана;
+/// 2. ближайший вверх по папкам от .exe и от текущей папки каталог с маркером
+///    проекта (`.git`, `tables.ini`, `keys.txt`, `rust`, `PWtool`, `pwtool.exe`);
+/// 3. `actions::data_dir()` (текущая папка или папка программы).
+pub fn project_root() -> PathBuf {
+    if let Some(p) = env::var_os(HOME_ENV) {
+        let p = PathBuf::from(p);
+        if !p.as_os_str().is_empty() {
+            return p;
+        }
+    }
+    let mut starts: Vec<PathBuf> = Vec::new();
+    starts.push(actions::app_dir());
+    if let Ok(cwd) = env::current_dir() {
+        starts.push(cwd);
+    }
+    // 1) `.git` — самый надёжный маркер корня репозитория; не внутри target/.
+    for start in &starts {
+        for anc in start.ancestors() {
+            if !is_build_dir(anc) && anc.join(".git").exists() {
+                return anc.to_path_buf();
+            }
+        }
+    }
+    // 2) остальные маркеры проекта, но не внутри папок сборки.
+    for start in &starts {
+        for anc in start.ancestors() {
+            if !is_build_dir(anc) && is_project_root_weak(anc) {
+                return anc.to_path_buf();
+            }
+        }
+    }
+    actions::app_dir()
+}
+
+/// Папка сборки (`target`, `debug`, `release`, ...) — не может быть корнем.
+fn is_build_dir(p: &Path) -> bool {
+    let name = p
+        .file_name()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    if matches!(
+        name.as_str(),
+        "target" | "debug" | "release" | "deps" | "build" | ".fingerprint" | "incremental" | "out"
+    ) {
+        return true;
+    }
+    // внутри `target/` на любой глубине
+    p.ancestors().skip(1).any(|a| {
+        a.file_name()
+            .map(|s| s.to_string_lossy().to_lowercase() == "target")
+            .unwrap_or(false)
+    })
+}
+
+fn is_project_root_weak(p: &Path) -> bool {
+    p.join("tables.ini").exists() || p.join("rust").is_dir() || p.join(DIR_NAME).is_dir()
+}
+
 /// Корневая папка программы. Сама по себе ничего не создаёт.
 ///
-/// Всегда рядом с программой (`pwtool.exe`), а не в текущей папке —
-/// чтобы файлы не терялись, куда бы ни запустили программу.
+/// Всегда `<корень проекта>\PWtool`, а не внутри `rust\target\debug`.
 pub fn root() -> PathBuf {
-    actions::app_dir().join(DIR_NAME)
+    project_root().join(DIR_NAME)
 }
 
 /// Корневая папка, создана если её ещё нет.
@@ -39,6 +116,14 @@ pub fn ensure_root() -> PathBuf {
     let p = root();
     let _ = fs::create_dir_all(&p);
     p
+}
+
+/// Канонический файл ключей: `<корень проекта>\keys.txt`.
+///
+/// Один файл на всё; старые копии рядом с программой и в `PWtool\`
+/// читаются дополнительно при загрузке и сливаются в него при сохранении.
+pub fn keys_file() -> PathBuf {
+    project_root().join(KEYS_NAME)
 }
 
 /// Папка с записями трафика.
@@ -84,12 +169,21 @@ pub fn new_session() -> PathBuf {
     let stamp = session_stamp();
     let mut dir = base.join(&stamp);
     let mut n = 1;
-    while dir.exists() {
-        dir = base.join(format!("{}_{}", stamp, n));
-        n += 1;
+    loop {
+        // АТОМАРНО: `create_dir` (не `create_dir_all`) — если два окна/процесса
+        // берут одну папку, второй получит AlreadyExists и возьмёт номер.
+        match fs::create_dir(&dir) {
+            Ok(()) => return dir,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                dir = base.join(format!("{}_{}", stamp, n));
+                n += 1;
+            }
+            Err(_) => {
+                let _ = fs::create_dir_all(&dir);
+                return dir;
+            }
+        }
     }
-    let _ = fs::create_dir_all(&dir);
-    dir
 }
 
 /// Создать папку (и родителей), если её ещё нет.
@@ -103,7 +197,10 @@ pub fn describe(dir: &Path, source: &str, note: &str) {
     let mut s = String::new();
     s.push_str("PWtool — запись сессии\n");
     s.push_str("=====================\n\n");
-    s.push_str(&format!("Создано:   {}\n", time::format_stamp(time::now_unix())));
+    s.push_str(&format!(
+        "Создано:   {}\n",
+        time::format_stamp(time::now_unix())
+    ));
     s.push_str(&format!("Источник:  {}\n", source));
     if !note.is_empty() {
         s.push_str(&format!("Заметка:   {}\n", note));
@@ -111,9 +208,10 @@ pub fn describe(dir: &Path, source: &str, note: &str) {
     s.push_str("\nЧто здесь\n");
     s.push_str("----------\n");
     s.push_str("запись.pcap   исходная запись трафика (порт 29000)\n");
-    s.push_str("s2c.bin       расшифрованный поток от сервера к клиенту\n");
-    s.push_str("c2s.bin       расшифрованный поток от клиента к серверу\n");
+    s.push_str("s2c.bin       расшифрованный поток от сервера к клиенту (основная сессия)\n");
+    s.push_str("c2s.bin       расшифрованный поток от клиента к серверу (основная сессия)\n");
     s.push_str("session.txt   ключи сеанса и статистика пакетов\n");
+    s.push_str("connections\\  каждое TCP-соединение отдельно (новые ключи на новых серверах)\n");
     s.push_str("*.csv         таблицы, собранные из этого потока\n");
     let _ = fs::write(dir.join("описание.txt"), s);
 }

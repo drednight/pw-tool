@@ -217,7 +217,11 @@ pub fn event_of(kind: Kind, r: &Record) -> Event {
             ),
         ),
     };
-    let extra = if kind == Kind::Storage { r.params[0] + 1 } else { 0 };
+    let extra = if kind == Kind::Storage {
+        r.params[0] + 1
+    } else {
+        0
+    };
     Event {
         kind,
         id: r.id,
@@ -784,7 +788,11 @@ pub fn read_dir(dir: &Path) -> (Vec<HistoryFile>, Vec<String>) {
             Err(e) => errors.push(e),
         }
     }
-    files.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.name().cmp(&b.name())));
+    files.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| a.name().cmp(&b.name()))
+    });
     (files, errors)
 }
 

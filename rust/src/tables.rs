@@ -71,7 +71,11 @@ impl Expr {
             Expr::T(d) => t as i64 + d,
             Expr::P(d) => p as i64 + d,
         };
-        if v < 0 { 0 } else { v as usize }
+        if v < 0 {
+            0
+        } else {
+            v as usize
+        }
     }
 }
 
@@ -164,7 +168,12 @@ impl Table {
             Kind::Utf16Next | Kind::Utf16At(_) => Expr::P(0),
             _ => Expr::parse(at).ok_or_else(|| format!("плохое смещение: {}", spec))?,
         };
-        self.fields.push(Field { name: key.into(), kind, at: expr, map });
+        self.fields.push(Field {
+            name: key.into(),
+            kind,
+            at: expr,
+            map,
+        });
         Ok(())
     }
 }
@@ -201,7 +210,9 @@ pub fn load(path: &Path) -> Result<Vec<Table>, String> {
             cur = Some(Table::new(l[1..l.len() - 1].trim().to_string()));
             continue;
         }
-        let (k, v) = l.split_once('=').ok_or_else(|| format!("строка без '=': {}", l))?;
+        let (k, v) = l
+            .split_once('=')
+            .ok_or_else(|| format!("строка без '=': {}", l))?;
         let (k, v) = (k.trim(), v.trim());
         let t = cur.as_mut().ok_or_else(|| "поле вне секции".to_string())?;
         match k {
@@ -209,12 +220,17 @@ pub fn load(path: &Path) -> Result<Vec<Table>, String> {
             "min_rows" => t.min_rows = v.parse().map_err(|e| format!("min_rows: {}", e))?,
             "sort" => {
                 let mut it = v.split_whitespace();
-                let name = it.next().ok_or_else(|| "пустой sort".to_string())?.to_string();
+                let name = it
+                    .next()
+                    .ok_or_else(|| "пустой sort".to_string())?
+                    .to_string();
                 let desc = it.next().unwrap_or("desc") != "asc";
                 t.sort = Some((name, desc));
             }
             "magic" => {
-                let (hex, at) = v.split_once('@').ok_or_else(|| format!("плохой magic: {}", v))?;
+                let (hex, at) = v
+                    .split_once('@')
+                    .ok_or_else(|| format!("плохой magic: {}", v))?;
                 let bytes = hex_bytes(hex.trim()).ok_or_else(|| format!("плохой magic: {}", v))?;
                 let at = Expr::parse(at).ok_or_else(|| format!("плохой magic: {}", v))?;
                 t.magic = Some((at, bytes));
@@ -380,7 +396,10 @@ pub fn extract(d: &[u8], t: &Table) -> Vec<Vec<Cell>> {
             let i = k.checked_sub(off);
             if let Some(i) = i {
                 if let Some((cells, _)) = parse_record(d, i, t) {
-                    if !cells.iter().any(|c| matches!(c, Cell::Text(s) if s.is_empty())) {
+                    if !cells
+                        .iter()
+                        .any(|c| matches!(c, Cell::Text(s) if s.is_empty()))
+                    {
                         rows.push(cells);
                     }
                 }
@@ -420,7 +439,11 @@ fn sort_rows(rows: &mut [Vec<Cell>], t: &Table) {
         if let Some(idx) = t.fields.iter().position(|f| &f.name == name) {
             rows.sort_by(|a, b| {
                 let ord = a[idx].cmp_cell(&b[idx]);
-                if *desc { ord.reverse() } else { ord }
+                if *desc {
+                    ord.reverse()
+                } else {
+                    ord
+                }
             });
         }
     }

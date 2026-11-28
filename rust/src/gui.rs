@@ -23,6 +23,7 @@ const BAD: Color32 = Color32::from_rgb(240, 120, 120);
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Capture,
+    Live,
     Analyze,
     Table,
     History,
@@ -45,6 +46,7 @@ enum Job {
     Damage {
         analysis: damage::Analysis,
     },
+    Live(actions::LiveEvent),
     Blocks {
         blocks: Vec<faction::Block>,
     },
@@ -76,18 +78,12 @@ pub fn run() -> Result<(), String> {
             visuals.hyperlink_color = ACCENT;
             cc.egui_ctx.set_visuals(visuals);
             cc.egui_ctx.style_mut_of(egui::Theme::Dark, |s| {
-                s.text_styles.insert(
-                    egui::TextStyle::Body,
-                    egui::FontId::proportional(14.0),
-                );
-                s.text_styles.insert(
-                    egui::TextStyle::Heading,
-                    egui::FontId::proportional(20.0),
-                );
-                s.text_styles.insert(
-                    egui::TextStyle::Small,
-                    egui::FontId::proportional(12.5),
-                );
+                s.text_styles
+                    .insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
+                s.text_styles
+                    .insert(egui::TextStyle::Heading, egui::FontId::proportional(20.0));
+                s.text_styles
+                    .insert(egui::TextStyle::Small, egui::FontId::proportional(12.5));
                 s.spacing.item_spacing = Vec2::new(8.0, 6.0);
                 s.spacing.button_padding = Vec2::new(12.0, 6.0);
             });
@@ -175,7 +171,9 @@ impl App {
             tab: Tab::Capture,
             devices,
             dev_idx,
-            capture_file: workspace::planned_capture_path().to_string_lossy().into_owned(),
+            capture_file: workspace::planned_capture_path()
+                .to_string_lossy()
+                .into_owned(),
             pcap_file: String::new(),
             out_dir: workspace::planned_session().to_string_lossy().into_owned(),
             stop: None,
@@ -250,7 +248,9 @@ impl App {
                 self.busy = false;
                 // Следующая запись не должна перезаписать предыдущий .pcap:
                 // для неё создаётся своя папка сессии.
-                self.capture_file = workspace::planned_capture_path().to_string_lossy().into_owned();
+                self.capture_file = workspace::planned_capture_path()
+                    .to_string_lossy()
+                    .into_owned();
                 let verdict = if s.syn > 0 {
                     "SYN есть — рукопожатие поймано"
                 } else {
@@ -258,7 +258,12 @@ impl App {
                 };
                 self.say(format!(
                     "готово: {} пакетов (GNET {}, SYN {}, {} КБ) -> {}. {}",
-                    s.packets, s.gnet, s.syn, s.bytes / 1024, path, verdict
+                    s.packets,
+                    s.gnet,
+                    s.syn,
+                    s.bytes / 1024,
+                    path,
+                    verdict
                 ));
                 // Описание папки: чтобы было понятно, что к чему относится.
                 if let Some(dir) = Path::new(&path).parent() {
@@ -269,12 +274,22 @@ impl App {
                             "пакетов: {}, GNET: {}, рукопожатие: {}",
                             s.packets,
                             s.gnet,
-                            if s.syn > 0 { "поймано" } else { "нет" }
+                            if s.syn > 0 {
+                                "поймано"
+                            } else {
+                                "нет"
+                            }
                         ),
                     );
                 }
             }
-            Ok(Job::Analyze { lines, info, dir, saved, saved_src }) => {
+            Ok(Job::Analyze {
+                lines,
+                info,
+                dir,
+                saved,
+                saved_src,
+            }) => {
                 self.busy = false;
                 for l in lines {
                     self.say(l);
@@ -324,6 +339,16 @@ impl App {
                 self.fill_damage_grid(&analysis);
                 self.dmg = Some(analysis);
             }
+            Ok(Job::Live(ev)) => {
+                let line = live_event_line(&ev);
+                if !line.is_empty() {
+                    self.say(line);
+                }
+                if let actions::LiveEvent::Done(_) = ev {
+                    self.busy = false;
+                    self.stop = None;
+                }
+            }
             Ok(Job::Blocks { blocks }) => {
                 self.busy = false;
                 let count = blocks.len();
@@ -365,14 +390,12 @@ impl App {
         self.rx = Some(rx);
         self.busy = true;
         self.say(format!("запись в {} ...", path.display()));
-        std::thread::spawn(move || {
-            match actions::capture(&path, Some(dev), worker) {
-                Ok(n) => {
-                    let _ = tx.send(Job::Capture(n, label));
-                }
-                Err(e) => {
-                    let _ = tx.send(Job::Error(e));
-                }
+        std::thread::spawn(move || match actions::capture(&path, Some(dev), worker) {
+            Ok(n) => {
+                let _ = tx.send(Job::Capture(n, label));
+            }
+            Err(e) => {
+                let _ = tx.send(Job::Error(e));
             }
         });
     }
@@ -392,7 +415,13 @@ impl App {
                 lines.extend(actions::make_tables(&dir, &cfg, &dec)?);
                 let saved = history::save_dir(&pcap, &dir).ok().flatten();
                 let saved_src = pcap.to_string_lossy().into_owned();
-                Ok(Job::Analyze { lines, info: dec.info, dir, saved, saved_src })
+                Ok(Job::Analyze {
+                    lines,
+                    info: dec.info,
+                    dir,
+                    saved,
+                    saved_src,
+                })
             })();
             let _ = tx.send(job.unwrap_or_else(Job::Error));
         });
@@ -551,9 +580,10 @@ impl App {
             .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("csv"))
             .collect();
         files.sort();
-        if let Some(i) = files.iter().position(|p| {
-            p.file_name().and_then(|x| x.to_str()) == Some(prefer)
-        }) {
+        if let Some(i) = files
+            .iter()
+            .position(|p| p.file_name().and_then(|x| x.to_str()) == Some(prefer))
+        {
             let p = files.remove(i);
             files.insert(0, p);
         }
@@ -599,6 +629,50 @@ impl App {
 }
 
 /// Цвет полоски слева по типу действия.
+fn live_event_line(ev: &actions::LiveEvent) -> String {
+    match ev {
+        actions::LiveEvent::Packet {
+            conn,
+            to_server,
+            len,
+            syn,
+            total,
+        } => {
+            if *syn {
+                format!("[syn] {}", conn)
+            } else {
+                format!(
+                    "[pkt #{}] {} {} {}B",
+                    total,
+                    conn,
+                    if *to_server { "->" } else { "<-" },
+                    len
+                )
+            }
+        }
+        actions::LiveEvent::NewConn { conn } => format!("[conn] {}", conn),
+        actions::LiveEvent::KeyLearned { conn, source } => format!("[key] {} <- {}", conn, source),
+        actions::LiveEvent::Decoded {
+            conn,
+            s2c,
+            c2s,
+            blocks,
+            bad,
+            matched_known,
+        } => format!(
+            "[decoded] {} s2c={} c2s={} blk={} bad={} known={}",
+            conn, s2c, c2s, blocks, bad, matched_known
+        ),
+        actions::LiveEvent::LiveLog(s) => s.clone(),
+        actions::LiveEvent::Done(s) => format!(
+            "[done] conns={} handshakes={} keys={} decoded={} raw={}",
+            s.connections, s.handshakes, s.keys_known, s.decoded, s.raw_pcap
+        ),
+        actions::LiveEvent::Error(e) => format!("[error] {}", e),
+        _ => String::new(),
+    }
+}
+
 fn action_color(code: &str) -> Option<Color32> {
     let c = match code {
         "board:0" => Color32::from_rgb(167, 139, 250),
@@ -627,12 +701,18 @@ impl eframe::App for App {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("PWtool").heading().color(ACCENT));
                 ui.label(
-                    RichText::new("перехват, таблицы и история гильдии Perfect World")
-                        .color(MUTED),
+                    RichText::new("перехват, таблицы и история гильдии Perfect World").color(MUTED),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let dot = if self.busy { WARN } else { GOOD };
-                    ui.colored_label(dot, if self.busy { "работает" } else { "готов" });
+                    ui.colored_label(
+                        dot,
+                        if self.busy {
+                            "работает"
+                        } else {
+                            "готов"
+                        },
+                    );
                 });
             });
             ui.add_space(12.0);
@@ -644,10 +724,11 @@ impl eframe::App for App {
             ui.add_space(8.0);
             for (n, tab, text) in [
                 (1, Tab::Capture, "Перехват"),
-                (2, Tab::Analyze, "Расшифровка"),
-                (3, Tab::Table, "Таблицы"),
-                (4, Tab::History, "История гильдии"),
-                (5, Tab::Damage, "Разбор боя"),
+                (2, Tab::Live, "Live-захват"),
+                (3, Tab::Analyze, "Расшифровка"),
+                (4, Tab::Table, "Таблицы"),
+                (5, Tab::History, "История гильдии"),
+                (6, Tab::Damage, "Разбор боя"),
             ] {
                 let active = self.tab == tab;
                 let btn = egui::Button::new(RichText::new(format!("{}   {}", n, text)).strong())
@@ -677,23 +758,34 @@ impl eframe::App for App {
 
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.add_space(6.0);
-            let last = self.log.last().map(String::as_str).unwrap_or("готов к работе");
-            ui.label(RichText::new(last).small().color(Color32::from_rgb(180, 190, 205)));
+            let last = self
+                .log
+                .last()
+                .map(String::as_str)
+                .unwrap_or("готов к работе");
+            ui.label(
+                RichText::new(last)
+                    .small()
+                    .color(Color32::from_rgb(180, 190, 205)),
+            );
             ui.add_space(6.0);
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.add_space(14.0);
-                match self.tab {
-                    Tab::Capture => self.capture_ui(ui),
-                    Tab::Analyze => self.analyze_ui(ui),
-                    Tab::Table => self.table_ui(ui),
-                    Tab::History => self.history_ui(ui),
-                    Tab::Damage => self.damage_ui(ui),
-                }
-                ui.add_space(20.0);
-            });
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add_space(14.0);
+                    match self.tab {
+                        Tab::Capture => self.capture_ui(ui),
+                        Tab::Live => self.live_ui(ui),
+                        Tab::Analyze => self.analyze_ui(ui),
+                        Tab::Table => self.table_ui(ui),
+                        Tab::History => self.history_ui(ui),
+                        Tab::Damage => self.damage_ui(ui),
+                    }
+                    ui.add_space(20.0);
+                });
         });
     }
 }
@@ -706,7 +798,11 @@ impl App {
             .inner_margin(18.0)
             .stroke(Stroke::new(1.0, CARD_BORDER))
             .show(ui, |ui| {
-                ui.label(RichText::new(title).heading().color(Color32::from_rgb(235, 240, 250)));
+                ui.label(
+                    RichText::new(title)
+                        .heading()
+                        .color(Color32::from_rgb(235, 240, 250)),
+                );
                 ui.add_space(12.0);
                 body(ui);
             });
@@ -764,11 +860,15 @@ impl App {
                     .color(MUTED),
             );
             ui.add_space(8.0);
-            ui.label(RichText::new("Активность адаптеров прямо сейчас (обновляется само):").small());
             ui.label(
-                RichText::new("GNET — пакеты игры, SYN — рукопожатие. Нужен адаптер, у которого растёт GNET.")
-                    .small()
-                    .color(MUTED),
+                RichText::new("Активность адаптеров прямо сейчас (обновляется само):").small(),
+            );
+            ui.label(
+                RichText::new(
+                    "GNET — пакеты игры, SYN — рукопожатие. Нужен адаптер, у которого растёт GNET.",
+                )
+                .small()
+                .color(MUTED),
             );
             egui::Grid::new("dev_stats").striped(true).show(ui, |ui| {
                 ui.label(RichText::new("адаптер").small());
@@ -779,7 +879,11 @@ impl App {
                 ui.end_row();
                 for (i, d) in self.devices.iter().enumerate() {
                     let st = self.dev_stats.get(i).cloned().unwrap_or_default();
-                    let mut name = if d.len() > 52 { format!("{}...", &d[..52]) } else { d.clone() };
+                    let mut name = if d.len() > 52 {
+                        format!("{}...", &d[..52])
+                    } else {
+                        d.clone()
+                    };
                     if !st.error.is_empty() {
                         name.push_str(" (нет доступа)");
                     }
@@ -792,8 +896,16 @@ impl App {
                     };
                     ui.label(RichText::new(name).small().color(color));
                     ui.label(RichText::new(st.total.to_string()).small());
-                    ui.label(RichText::new(st.gnet.to_string()).small().color(if st.gnet > 0 { GOOD } else { MUTED }));
-                    ui.label(RichText::new(st.syn.to_string()).small().color(if st.syn > 0 { GOOD } else { MUTED }));
+                    ui.label(
+                        RichText::new(st.gnet.to_string())
+                            .small()
+                            .color(if st.gnet > 0 { GOOD } else { MUTED }),
+                    );
+                    ui.label(
+                        RichText::new(st.syn.to_string())
+                            .small()
+                            .color(if st.syn > 0 { GOOD } else { MUTED }),
+                    );
                     ui.label(RichText::new(format!("{} КБ", st.bytes / 1024)).small());
                     ui.end_row();
                 }
@@ -801,7 +913,10 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label("Файл:");
-                ui.add_sized([380.0, 24.0], egui::TextEdit::singleline(&mut self.capture_file));
+                ui.add_sized(
+                    [380.0, 24.0],
+                    egui::TextEdit::singleline(&mut self.capture_file),
+                );
             });
             ui.add_space(14.0);
             ui.horizontal(|ui| {
@@ -821,7 +936,11 @@ impl App {
                         self.say("остановка записи ...");
                     }
                 }
-                ui.label(RichText::new("затем откройте окно клана в игре (G)").small().color(MUTED));
+                ui.label(
+                    RichText::new("затем откройте окно клана в игре (G)")
+                        .small()
+                        .color(MUTED),
+                );
             });
             ui.add_space(12.0);
             ui.label(
@@ -832,9 +951,11 @@ impl App {
         });
         Self::card(ui, "Папка PWtool", |ui| {
             ui.label(
-                RichText::new("Сюда программа складывает все файлы — записи, расшифровку и таблицы.")
-                    .small()
-                    .color(MUTED),
+                RichText::new(
+                    "Сюда программа складывает все файлы — записи, расшифровку и таблицы.",
+                )
+                .small()
+                .color(MUTED),
             );
             ui.add_space(4.0);
             ui.label(RichText::new(workspace::root_text()).small().color(ACCENT));
@@ -870,76 +991,49 @@ impl App {
                 .color(MUTED),
             );
         });
-        Self::card(ui, "Npcap и wpcap.dll", |ui| {
-            // Копируем нужные значения: дальше self используется изменяемо.
-            let local = self.pcap.local.clone();
-            let system = self.pcap.system.clone();
-            let dev_count = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
-            let dev_error = self.pcap.devices.as_ref().err().cloned();
-            let good = self.pcap.ok();
-            let (color, status) = if good {
-                (GOOD, "Npcap работает")
-            } else if local.is_some() || system.is_some() {
-                (WARN, "Npcap установлен, но адаптеры недоступны")
+        Self::card(ui, "Захват (свой pwcap)", |ui| {
+            let devices = self.pcap.devices.clone();
+            let admin = self.pcap.admin;
+            let (color, status) = if !admin {
+                (WARN, "нужны права администратора")
+            } else if self.pcap.ok() {
+                (GOOD, "pwcap работает")
             } else {
-                (BAD, "Npcap не установлен")
+                (BAD, "адаптеры недоступны")
             };
             ui.horizontal(|ui| {
                 ui.label(RichText::new("●").color(color));
                 ui.label(RichText::new(status).color(color));
                 ui.label(
-                    RichText::new(format!("адаптеров: {}", dev_count))
-                        .small()
-                        .color(MUTED),
+                    RichText::new(format!(
+                        "адаптеров: {}",
+                        devices.as_ref().map(|d| d.len()).unwrap_or(0)
+                    ))
+                    .small()
+                    .color(MUTED),
                 );
             });
             ui.add_space(6.0);
-            if let Some(p) = &local {
-                ui.label(
-                    RichText::new(format!("wpcap.dll рядом с программой: {}", p.display()))
-                        .small()
-                        .color(GOOD),
-                );
-            }
-            if let Some(p) = &system {
-                ui.label(
-                    RichText::new(format!("wpcap.dll в системе: {}", p.display()))
-                        .small()
-                        .color(MUTED),
-                );
-            }
-            if let Some(e) = &dev_error {
-                ui.label(RichText::new(e.as_str()).small().color(BAD));
+            match &devices {
+                Ok(list) => {
+                    for d in list {
+                        ui.label(RichText::new(d.as_str()).small().color(MUTED));
+                    }
+                }
+                Err(e) => {
+                    ui.label(RichText::new(e.as_str()).small().color(BAD));
+                }
             }
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                let b = egui::Button::new(RichText::new("установить Npcap").strong())
-                    .fill(Color32::from_rgb(46, 100, 160));
-                if ui.add_enabled(!self.busy, b).clicked() {
-                    match actions::install_npcap(false) {
-                        Ok(()) => self.say(
-                            "запущен установщик Npcap (с запросом прав администратора). \
-                             После установки нажмите «проверить заново».",
-                        ),
-                        Err(e) => self.say(format!("установка Npcap: {}", e)),
-                    }
-                }
-                if ui.button("проверить заново").clicked() {
-                    self.pcap = actions::pcap_status();
-                    self.say("проверка окружения обновлена");
-                }
-                if ui.button("папка tools").clicked() {
-                    match actions::open_tools_dir() {
-                        Ok(()) => self.say("открыта папка tools"),
-                        Err(e) => self.say(format!("не удалось открыть папку tools: {}", e)),
-                    }
-                }
-            });
+            if ui.button("проверить заново").clicked() {
+                self.pcap = actions::pcap_status();
+                self.say("проверка окружения обновлена");
+            }
             ui.add_space(4.0);
             ui.label(
                 RichText::new(
-                    "install-npcap.cmd ставит Npcap с включённым «WinPcap API compatible mode» (/winpcap_mode=yes) \
-                     и копирует wpcap.dll и Packet.dll рядом с программой.",
+                    "Свой pwcap: raw-сокет SIO_RCVALL на ВСЕХ локальных IPv4 (LAN + TUN прокси) \
+                     + свой pcap/pcapng. Слушаем оба направления. Запуск ОТ ИМЕНИ АДМИНИСТРАТОРА.",
                 )
                 .small()
                 .color(MUTED),
@@ -953,7 +1047,10 @@ impl App {
             ui.label("Укажите сохранённый .pcap/.pcapng и папку для результата.");
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                ui.add_sized([220.0, 24.0], egui::TextEdit::singleline(&mut self.pcap_file).hint_text("файл записи"));
+                ui.add_sized(
+                    [220.0, 24.0],
+                    egui::TextEdit::singleline(&mut self.pcap_file).hint_text("файл записи"),
+                );
                 if ui.button("выбрать ...").clicked() {
                     if let Some(p) = rfd::FileDialog::new()
                         .add_filter("Захват", &["pcap", "pcapng"])
@@ -970,9 +1067,7 @@ impl App {
                                 d.set_extension("");
                                 self.out_dir = d
                                     .file_name()
-                                    .map(|n| {
-                                        format!("{}_result", n.to_string_lossy())
-                                    })
+                                    .map(|n| format!("{}_result", n.to_string_lossy()))
                                     .unwrap_or_else(|| "result".into());
                             }
                         }
@@ -981,7 +1076,10 @@ impl App {
             });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.add_sized([220.0, 24.0], egui::TextEdit::singleline(&mut self.out_dir).hint_text("папка результата"));
+                ui.add_sized(
+                    [220.0, 24.0],
+                    egui::TextEdit::singleline(&mut self.out_dir).hint_text("папка результата"),
+                );
                 if ui.button("папка ...").clicked() {
                     if let Some(d) = rfd::FileDialog::new().pick_folder() {
                         self.out_dir = d.to_string_lossy().into_owned();
@@ -991,7 +1089,10 @@ impl App {
             ui.add_space(14.0);
             let b = egui::Button::new(RichText::new("Расшифровать и собрать таблицы").strong())
                 .fill(Color32::from_rgb(46, 100, 160));
-            if ui.add_enabled(!self.busy && !self.pcap_file.is_empty(), b).clicked() {
+            if ui
+                .add_enabled(!self.busy && !self.pcap_file.is_empty(), b)
+                .clicked()
+            {
                 self.start_analyze();
             }
         });
@@ -1113,11 +1214,13 @@ impl App {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label("Поиск:");
-                ui.add_sized([260.0, 24.0], egui::TextEdit::singleline(&mut self.grid.filter).hint_text("ник, титул ..."));
+                ui.add_sized(
+                    [260.0, 24.0],
+                    egui::TextEdit::singleline(&mut self.grid.filter).hint_text("ник, титул ..."),
+                );
                 let shown = self.grid.view().len();
                 ui.label(
-                    RichText::new(format!("строк: {} из {}", shown, self.rows.len()))
-                        .color(MUTED),
+                    RichText::new(format!("строк: {} из {}", shown, self.rows.len())).color(MUTED),
                 );
                 if ui.button("копировать").clicked() {
                     let text = String::from_utf8_lossy(&self.grid.to_csv()).into_owned();
@@ -1169,7 +1272,8 @@ impl App {
             ui.horizontal(|ui| {
                 ui.add_sized(
                     [430.0, 24.0],
-                    egui::TextEdit::singleline(&mut self.hist_dir).hint_text("папка с файлами истории"),
+                    egui::TextEdit::singleline(&mut self.hist_dir)
+                        .hint_text("папка с файлами истории"),
                 );
                 if ui.button("обзор ...").clicked() {
                     if let Some(d) = rfd::FileDialog::new().pick_folder() {
@@ -1210,42 +1314,47 @@ impl App {
 
         if !self.hist_files.is_empty() {
             Self::card(ui, "Файлы истории", |ui| {
-                egui::Grid::new("hist_files").striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
-                    ui.label(RichText::new("").small());
-                    ui.label(RichText::new("файл").small());
-                    ui.label(RichText::new("тип").small());
-                    ui.label(RichText::new("записей").small());
-                    ui.label(RichText::new("период").small());
-                    ui.label(RichText::new("ID записей").small());
-                    ui.label(RichText::new("размер").small());
-                    ui.end_row();
-                    for i in 0..self.hist_files.len() {
-                        let f = self.hist_files[i].clone();
-                        let mut checked = self.hist_checked.get(i).copied().unwrap_or(false);
-                        if ui.checkbox(&mut checked, "").changed() {
-                            self.hist_checked[i] = checked;
-                            self.rebuild_history();
-                        }
-                        ui.label(f.name());
-                        ui.label(RichText::new(f.kind.title()).small().color(ACCENT));
-                        ui.label(f.records.len().to_string());
-                        let period = match (f.records.first(), f.records.last()) {
-                            (Some(a), Some(b)) => time::period(a.timestamp as i64, b.timestamp as i64),
-                            _ => "—".into(),
-                        };
-                        ui.label(period);
-                        // Диапазон идентификаторов записей: по нему видно,
-                        // какие куски истории уже есть, а какие потеряны.
-                        let ids = if f.from_id <= 0 && f.to_id <= 0 {
-                            "—".to_string()
-                        } else {
-                            format!("{} … {}", f.from_id, f.to_id)
-                        };
-                        ui.label(RichText::new(ids).small().color(MUTED));
-                        ui.label(fmt::bytes(f.size));
+                egui::Grid::new("hist_files")
+                    .striped(true)
+                    .spacing([14.0, 5.0])
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("").small());
+                        ui.label(RichText::new("файл").small());
+                        ui.label(RichText::new("тип").small());
+                        ui.label(RichText::new("записей").small());
+                        ui.label(RichText::new("период").small());
+                        ui.label(RichText::new("ID записей").small());
+                        ui.label(RichText::new("размер").small());
                         ui.end_row();
-                    }
-                });
+                        for i in 0..self.hist_files.len() {
+                            let f = self.hist_files[i].clone();
+                            let mut checked = self.hist_checked.get(i).copied().unwrap_or(false);
+                            if ui.checkbox(&mut checked, "").changed() {
+                                self.hist_checked[i] = checked;
+                                self.rebuild_history();
+                            }
+                            ui.label(f.name());
+                            ui.label(RichText::new(f.kind.title()).small().color(ACCENT));
+                            ui.label(f.records.len().to_string());
+                            let period = match (f.records.first(), f.records.last()) {
+                                (Some(a), Some(b)) => {
+                                    time::period(a.timestamp as i64, b.timestamp as i64)
+                                }
+                                _ => "—".into(),
+                            };
+                            ui.label(period);
+                            // Диапазон идентификаторов записей: по нему видно,
+                            // какие куски истории уже есть, а какие потеряны.
+                            let ids = if f.from_id <= 0 && f.to_id <= 0 {
+                                "—".to_string()
+                            } else {
+                                format!("{} … {}", f.from_id, f.to_id)
+                            };
+                            ui.label(RichText::new(ids).small().color(MUTED));
+                            ui.label(fmt::bytes(f.size));
+                            ui.end_row();
+                        }
+                    });
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui.button("выбрать все").clicked() {
@@ -1300,7 +1409,9 @@ impl App {
                     .iter()
                     .map(|b| {
                         let period = match (b.records.first(), b.records.last()) {
-                            (Some(a), Some(z)) => time::period(a.timestamp as i64, z.timestamp as i64),
+                            (Some(a), Some(z)) => {
+                                time::period(a.timestamp as i64, z.timestamp as i64)
+                            }
                             _ => "—".into(),
                         };
                         (b.offset, b.count, period)
@@ -1364,11 +1475,31 @@ impl App {
             let st = faction::stats(&self.hist_events);
             Self::card(ui, "Сводка", |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    Self::tile(ui, &time::plural(st.events as usize, "событие", "события", "событий"), "всего записей", ACCENT);
+                    Self::tile(
+                        ui,
+                        &time::plural(st.events as usize, "событие", "события", "событий"),
+                        "всего записей",
+                        ACCENT,
+                    );
                     Self::tile(ui, &st.players.to_string(), "участников", GOOD);
-                    Self::tile(ui, &fmt::num(st.merit as u64), "доблести", Color32::from_rgb(250, 204, 21));
-                    Self::tile(ui, &fmt::num(st.gold as u64), "золота гильдии", Color32::from_rgb(251, 191, 36));
-                    Self::tile(ui, &fmt::num(st.items as u64), "предметов", Color32::from_rgb(45, 212, 191));
+                    Self::tile(
+                        ui,
+                        &fmt::num(st.merit as u64),
+                        "доблести",
+                        Color32::from_rgb(250, 204, 21),
+                    );
+                    Self::tile(
+                        ui,
+                        &fmt::num(st.gold as u64),
+                        "золота гильдии",
+                        Color32::from_rgb(251, 191, 36),
+                    );
+                    Self::tile(
+                        ui,
+                        &fmt::num(st.items as u64),
+                        "предметов",
+                        Color32::from_rgb(45, 212, 191),
+                    );
                     if self.hist_dropped > 0 {
                         // Клиент иногда сбрасывает счётчик записей — такие
                         // записи не читаются, и это стоит показать.
@@ -1426,7 +1557,8 @@ impl App {
                     ui.label("Поиск:");
                     ui.add_sized(
                         [220.0, 24.0],
-                        egui::TextEdit::singleline(&mut self.hist_grid.filter).hint_text("ник, действие ..."),
+                        egui::TextEdit::singleline(&mut self.hist_grid.filter)
+                            .hint_text("ник, действие ..."),
                     );
                     let shown = self.hist_grid.view().len();
                     ui.label(RichText::new(format!("строк: {}", shown)).color(MUTED));
@@ -1477,11 +1609,8 @@ impl App {
                     }
                     if ui.button("сохранить снимок").clicked() {
                         let header = faction::merged_header();
-                        let rows: Vec<Vec<String>> = self
-                            .hist_events
-                            .iter()
-                            .map(faction::merged_row)
-                            .collect();
+                        let rows: Vec<Vec<String>> =
+                            self.hist_events.iter().map(faction::merged_row).collect();
                         let src = PathBuf::from(&self.hist_dir);
                         match history::save_rows(&src, "FactionHistory", &header, &rows, None) {
                             Ok(s) => {
@@ -1506,8 +1635,78 @@ impl App {
         self.log_ui(ui);
     }
 
+    /// Live-захват + параллельная расшифровка + живой лог.
+    fn live_ui(&mut self, ui: &mut egui::Ui) {
+        Self::card(
+            ui,
+            "Live-захват и расшифровка на лету",
+            |ui| {
+                ui.label("Пишет raw .pcap И одновременно расшифровывает параллельно: ловит рукопожатия, учит ключи (keys.txt), сопоставляет с известными, пишет live.log.");
+                ui.add_space(8.0);
+                ui.label(format!("Корень PWtool: {}", workspace::root_text()));
+                ui.label(format!("keys.txt: {}", crate::keys::path().display()));
+                ui.add_space(10.0);
+                let running = self.busy && self.stop.is_some();
+                if !running {
+                    if ui.button("Начать live-захват").clicked() {
+                        self.start_live();
+                    }
+                } else if ui.button("Остановить").clicked() {
+                    if let Some(flag) = &self.stop {
+                        flag.store(false, Ordering::SeqCst);
+                    }
+                }
+                ui.add_space(8.0);
+                ui.label("Живой лог ниже + в журнале. Открой `PWtool\\Записи\\<сессия>` для s2c/c2s/dump.");
+            },
+        );
+        ui.separator();
+        ui.label(RichText::new("Живой лог").strong());
+        egui::ScrollArea::vertical()
+            .max_height(360.0)
+            .show(ui, |ui| {
+                for line in self.log.iter().rev().take(200) {
+                    ui.label(
+                        RichText::new(line)
+                            .small()
+                            .color(Color32::from_rgb(200, 210, 225)),
+                    );
+                }
+            });
+    }
+
+    fn start_live(&mut self) {
+        let session = workspace::new_session();
+        let pcap = session.join("запись.pcap");
+        let flag = Arc::new(AtomicBool::new(true));
+        let stop = flag.clone();
+        let (jobtx, jobrx) = mpsc::channel::<Job>();
+        self.stop = Some(flag);
+        self.rx = Some(jobrx);
+        self.busy = true;
+        self.say(format!("live-захват -> {}", session.display()));
+        let (etx, erx) = mpsc::channel();
+        let dev = self.dev_idx;
+        let session2 = session.clone();
+        let pcap2 = pcap.clone();
+        let flag2 = stop.clone();
+        let jobtx_err = jobtx.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = actions::capture_live(&pcap2, &session2, Some(dev), flag2, etx) {
+                let _ = jobtx_err.send(Job::Error(e));
+            }
+        });
+        std::thread::spawn(move || {
+            while let Ok(ev) = erx.recv() {
+                if jobtx.send(Job::Live(ev)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
     fn damage_ui(&mut self, ui: &mut egui::Ui) {
-        Self::card(ui, "5. Разбор боя", |ui| {
+        Self::card(ui, "Разбор боя", |ui| {
             ui.label("Берёт расшифрованные потоки s2c.bin и c2s.bin из папки результата и собирает статистику по урону.");
             ui.add_space(10.0);
             ui.horizontal(|ui| {
@@ -1525,15 +1724,20 @@ impl App {
                 }
                 let b = egui::Button::new(RichText::new("Разобрать").strong())
                     .fill(Color32::from_rgb(46, 100, 160));
-                if ui.add_enabled(!self.busy && !self.dmg_dir.is_empty(), b).clicked() {
+                if ui
+                    .add_enabled(!self.busy && !self.dmg_dir.is_empty(), b)
+                    .clicked()
+                {
                     self.start_damage();
                 }
             });
             ui.add_space(8.0);
             ui.label(
-                RichText::new("Сначала расшифруйте запись на шаге 2 — тогда появится папка с s2c.bin.")
-                    .small()
-                    .color(MUTED),
+                RichText::new(
+                    "Сначала расшифруйте запись на шаге 2 — тогда появится папка с s2c.bin.",
+                )
+                .small()
+                .color(MUTED),
             );
         });
 
@@ -1545,13 +1749,38 @@ impl App {
                 ui.horizontal_wrapped(|ui| {
                     // Урон может быть на миллиарды — показываем коротко,
                     // точное число есть в таблице и в журнале.
-                    Self::tile(ui, &fmt::compact(total), "всего урона", Color32::from_rgb(248, 113, 113));
+                    Self::tile(
+                        ui,
+                        &fmt::compact(total),
+                        "всего урона",
+                        Color32::from_rgb(248, 113, 113),
+                    );
                     Self::tile(ui, &hits.to_string(), "ударов", ACCENT);
-                    Self::tile(ui, &a.skills.len().to_string(), "навыков", Color32::from_rgb(167, 139, 250));
+                    Self::tile(
+                        ui,
+                        &a.skills.len().to_string(),
+                        "навыков",
+                        Color32::from_rgb(167, 139, 250),
+                    );
                     Self::tile(ui, &a.targets.len().to_string(), "целей", GOOD);
-                    Self::tile(ui, &fmt::num(avg), "средний удар", Color32::from_rgb(250, 204, 21));
-                    Self::tile(ui, &fmt::num(a.max_hit), "сильнейший удар", Color32::from_rgb(251, 146, 60));
-                    Self::tile(ui, &a.skill_uses.to_string(), "применений навыка (c2s)", Color32::from_rgb(45, 212, 191));
+                    Self::tile(
+                        ui,
+                        &fmt::num(avg),
+                        "средний удар",
+                        Color32::from_rgb(250, 204, 21),
+                    );
+                    Self::tile(
+                        ui,
+                        &fmt::num(a.max_hit),
+                        "сильнейший удар",
+                        Color32::from_rgb(251, 146, 60),
+                    );
+                    Self::tile(
+                        ui,
+                        &a.skill_uses.to_string(),
+                        "применений навыка (c2s)",
+                        Color32::from_rgb(45, 212, 191),
+                    );
                 });
                 ui.add_space(10.0);
                 ui.label(
@@ -1579,7 +1808,11 @@ impl App {
                         .width(160.0)
                         .selected_text(&picked)
                         .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut picked, "по навыкам".to_string(), "по навыкам");
+                            ui.selectable_value(
+                                &mut picked,
+                                "по навыкам".to_string(),
+                                "по навыкам",
+                            );
                             ui.selectable_value(&mut picked, "по целям".to_string(), "по целям");
                             ui.selectable_value(&mut picked, "все удары".to_string(), "все удары");
                         });
@@ -1595,7 +1828,8 @@ impl App {
                     ui.label("Поиск:");
                     ui.add_sized(
                         [220.0, 24.0],
-                        egui::TextEdit::singleline(&mut self.dmg_grid.filter).hint_text("навык, цель ..."),
+                        egui::TextEdit::singleline(&mut self.dmg_grid.filter)
+                            .hint_text("навык, цель ..."),
                     );
                     let shown = self.dmg_grid.view().len();
                     ui.label(RichText::new(format!("строк: {}", shown)).color(MUTED));
@@ -1613,9 +1847,8 @@ impl App {
                         }
                     }
                     if ui.button("выгрузить в ...").clicked() {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .set_file_name("бой.csv")
-                            .save_file()
+                        if let Some(path) =
+                            rfd::FileDialog::new().set_file_name("бой.csv").save_file()
                         {
                             match fs::write(&path, self.dmg_grid.to_csv()) {
                                 Ok(()) => self.say(format!("сохранено: {}", path.display())),
@@ -1625,7 +1858,10 @@ impl App {
                     }
                     if ui.button("сохранить снимок").clicked() {
                         let header = self.dmg_grid.header.clone();
-                        let rows: Vec<Vec<String>> = self.dmg_grid.view().iter()
+                        let rows: Vec<Vec<String>> = self
+                            .dmg_grid
+                            .view()
+                            .iter()
                             .map(|i| self.dmg_grid.rows[*i].clone())
                             .collect();
                         let src = PathBuf::from(&self.dmg_dir);
