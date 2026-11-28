@@ -7,34 +7,42 @@
 
 #[cfg(windows)]
 mod imp {
-    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
     use std::sync::{mpsc, Arc, Mutex};
     use std::thread::{self, JoinHandle};
 
     use eframe::egui;
     use windows_sys::Win32::Foundation::{HWND, POINT};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_P,
+    };
     use windows_sys::Win32::UI::Shell::{
         Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE,
         NIM_MODIFY, NOTIFYICONDATAW,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-        DispatchMessageW, GetCursorPos, GetMessageW, GetWindowLongPtrW, LoadIconW, PostMessageW,
-        PostQuitMessage, RegisterClassW, SetForegroundWindow, SetWindowLongPtrW, TrackPopupMenu,
-        TranslateMessage, GWLP_USERDATA, HWND_MESSAGE, IDI_APPLICATION, MF_STRING, MSG,
-        TPM_RIGHTBUTTON, WM_APP, WM_COMMAND, WM_LBUTTONDBLCLK, WM_RBUTTONUP, WM_USER, WNDCLASSW,
+        DispatchMessageW, FindWindowExW, GetCursorPos, GetMessageW, GetWindowLongPtrW, LoadIconW,
+        PostMessageW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetWindowLongPtrW,
+        TrackPopupMenu, TranslateMessage, GWLP_USERDATA, HWND_MESSAGE, IDI_APPLICATION, MF_STRING,
+        MSG, TPM_RIGHTBUTTON, WM_APP, WM_COMMAND, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_RBUTTONUP,
+        WM_USER, WNDCLASSW,
     };
 
     const CLASS: &str = "PWtool_Tray_Icon_Window";
     const WM_TRAY: u32 = WM_USER + 17;
     const WM_EXIT: u32 = WM_APP + 17;
+    const WM_RESTORE: u32 = WM_APP + 18;
+    const HOTKEY_ID: i32 = 1;
     const ID_OPEN: usize = 1;
     const ID_EXIT: usize = 2;
 
     struct State {
         restore: Arc<AtomicBool>,
         quit: Arc<AtomicBool>,
+        /// 0 — не зарегистрирована, 1 — Ctrl+Alt+P, 2 — Ctrl+Shift+P.
+        hotkey: Arc<AtomicU8>,
         ctx: Arc<Mutex<Option<egui::Context>>>,
     }
 
@@ -61,6 +69,7 @@ mod imp {
             let state = Arc::new(State {
                 restore: Arc::new(AtomicBool::new(false)),
                 quit: Arc::new(AtomicBool::new(false)),
+                hotkey: Arc::new(AtomicU8::new(0)),
                 ctx: Arc::new(Mutex::new(None)),
             });
             let (tx, rx) = mpsc::sync_channel(1);
@@ -90,6 +99,15 @@ mod imp {
 
         pub fn quit_requested(&self) -> bool {
             self.state.quit.load(Ordering::SeqCst)
+        }
+
+        /// Комбинация, реально зарегистрированная в системе — для подсказки в GUI.
+        pub fn hotkey_text(&self) -> &'static str {
+            match self.state.hotkey.load(Ordering::SeqCst) {
+                1 => "Ctrl+Alt+P",
+                2 => "Ctrl+Shift+P",
+                _ => "горячая клавиша недоступна",
+            }
         }
 
         pub fn notify(&self, text: &str) {
@@ -124,6 +142,23 @@ mod imp {
             }
             if let Some(thread) = self.thread.take() {
                 let _ = thread.join();
+            }
+        }
+    }
+
+    /// Попросить уже запущенный PWtool показать окно. Повторный запуск
+    /// pwtool.exe работает даже если значок в трее спрятан Windows 11.
+    pub fn request_restore_external() {
+        unsafe {
+            let class: Vec<u16> = CLASS.encode_utf16().chain(std::iter::once(0)).collect();
+            let hwnd = FindWindowExW(
+                HWND_MESSAGE,
+                std::ptr::null_mut(),
+                class.as_ptr(),
+                std::ptr::null(),
+            );
+            if !hwnd.is_null() {
+                PostMessageW(hwnd, WM_RESTORE, 0, 0);
             }
         }
     }
@@ -201,6 +236,15 @@ mod imp {
             }
             return 0;
         }
+        if msg == WM_HOTKEY || msg == WM_RESTORE {
+            let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const State;
+            if !state.is_null() {
+                let state = &*state;
+                state.restore.store(true, Ordering::SeqCst);
+                state.wake();
+            }
+            return 0;
+        }
         if msg == WM_EXIT {
             PostQuitMessage(0);
             return 0;
@@ -239,10 +283,33 @@ mod imp {
             hwnd_out.store(hwnd as isize, Ordering::SeqCst);
             if !hwnd.is_null() {
                 SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
+                // Горячая клавиша — надёжный путь к окну, когда Windows 11
+                // спрятала значок за «^». Если комбинация занята, пробуем запасную.
+                if RegisterHotKey(
+                    hwnd,
+                    HOTKEY_ID,
+                    MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                    VK_P as u32,
+                ) != 0
+                {
+                    state.hotkey.store(1, Ordering::SeqCst);
+                } else if RegisterHotKey(
+                    hwnd,
+                    HOTKEY_ID,
+                    MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
+                    VK_P as u32,
+                ) != 0
+                {
+                    state.hotkey.store(2, Ordering::SeqCst);
+                }
                 let mut data: NOTIFYICONDATAW = std::mem::zeroed();
                 fill_head(&mut data, hwnd);
                 data.hIcon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
-                let tip = "PWtool — двойной клик, чтобы открыть\0";
+                let tip = match state.hotkey.load(Ordering::SeqCst) {
+                    1 => "PWtool — Ctrl+Alt+P открывает окно\0",
+                    2 => "PWtool — Ctrl+Shift+P открывает окно\0",
+                    _ => "PWtool — двойной клик открывает окно\0",
+                };
                 copy_wide(&mut data.szTip, tip);
                 Shell_NotifyIconW(NIM_ADD, &data);
             }
@@ -255,6 +322,7 @@ mod imp {
             }
 
             if !hwnd.is_null() {
+                UnregisterHotKey(hwnd, HOTKEY_ID);
                 let mut data: NOTIFYICONDATAW = std::mem::zeroed();
                 fill_head(&mut data, hwnd);
                 Shell_NotifyIconW(NIM_DELETE, &data);
@@ -265,7 +333,7 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::Tray;
+pub use imp::{request_restore_external, Tray};
 
 #[cfg(not(windows))]
 pub struct Tray;
@@ -282,6 +350,12 @@ impl Tray {
     pub fn quit_requested(&self) -> bool {
         false
     }
+    pub fn hotkey_text(&self) -> &'static str {
+        "горячая клавиша недоступна"
+    }
     pub fn notify(&self, _text: &str) {}
     pub fn request_restore(&self) {}
 }
+
+#[cfg(not(windows))]
+pub fn request_restore_external() {}

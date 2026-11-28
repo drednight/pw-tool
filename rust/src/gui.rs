@@ -143,6 +143,9 @@ pub fn run() -> Result<(), String> {
     let _single = match acquire_single_instance() {
         Some(guard) => guard,
         None => {
+            // Если окно спрятано в трей, одного ShowWindow мало: eframe держит
+            // viewport скрытым. Просим саму копию показать окно через общий путь.
+            crate::tray::request_restore_external();
             focus_existing_window();
             return Ok(());
         }
@@ -846,8 +849,11 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                 if !self.hidden {
                     self.hidden = true;
-                    self.tray
-                        .notify("PWtool в трее. Двойной клик по иконке — открыть окно.");
+                    self.tray.notify(&format!(
+                        "PWtool в трее. {} — открыть окно. Если значок не виден, \
+                         он может быть за кнопкой «^» на панели задач.",
+                        self.tray.hotkey_text()
+                    ));
                 }
             } else {
                 self.hidden = false;
@@ -1525,9 +1531,33 @@ impl App {
             ui.label(
                 RichText::new(
                     "По умолчанию крестик сворачивает PWtool в трей: запись, расшифровка \
-                     и журнал продолжают работать. Вернуть окно можно двойным кликом по иконке \
-                     в трее или через её контекстное меню («Открыть PWtool» / «Выйти»). \
-                     Снимите флаг, если крестик должен завершать программу.",
+                     и журнал продолжают работать. Снимите флаг, если крестик должен \
+                     завершать программу.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new("Вернуть окно можно тремя способами:")
+                    .small()
+                    .color(MUTED),
+            );
+            ui.label(
+                RichText::new(format!(
+                    "• горячая клавиша {} — самый надёжный способ;\n\
+                     • повторный запуск pwtool.exe поднимет уже открытое окно;\n\
+                     • двойной клик по иконке в трее или меню «Открыть PWtool» / «Выйти».",
+                    self.tray.hotkey_text()
+                ))
+                .small(),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(
+                    "Windows 11 часто прячет новые значки за кнопкой «^» у часов. \
+                     Нажмите «^», найдите PWtool и перетащите значок на панель задач, \
+                     чтобы он всегда был виден. Это решение Windows, а не PWtool.",
                 )
                 .small()
                 .color(MUTED),
@@ -1562,8 +1592,11 @@ impl App {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
                     self.hidden = true;
-                    self.tray
-                        .notify("PWtool в трее. Двойной клик по иконке — открыть окно.");
+                    self.tray.notify(&format!(
+                        "PWtool в трее. {} — открыть окно. Если значок не виден, \
+                         он может быть за кнопкой «^» на панели задач.",
+                        self.tray.hotkey_text()
+                    ));
                 }
                 if ui.button("Вернуть окно").clicked() {
                     self.tray.request_restore();
