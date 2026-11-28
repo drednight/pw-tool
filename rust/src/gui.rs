@@ -12,9 +12,11 @@ use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 use crate::{actions, damage, datagrid, faction, fmt, history, monitor, time, workspace};
 
 const ACCENT: Color32 = Color32::from_rgb(96, 165, 250);
-const CARD: Color32 = Color32::from_rgb(24, 27, 35);
+const BG: Color32 = Color32::from_rgb(13, 15, 21);
+const CARD: Color32 = Color32::from_rgb(22, 26, 35);
 const CARD_BORDER: Color32 = Color32::from_rgb(48, 54, 68);
-const TILE: Color32 = Color32::from_rgb(30, 34, 45);
+const TILE: Color32 = Color32::from_rgb(30, 35, 47);
+const HEADING: Color32 = Color32::from_rgb(238, 243, 252);
 const MUTED: Color32 = Color32::from_rgb(150, 160, 178);
 const GOOD: Color32 = Color32::from_rgb(90, 200, 130);
 const WARN: Color32 = Color32::from_rgb(255, 190, 80);
@@ -22,6 +24,8 @@ const BAD: Color32 = Color32::from_rgb(240, 120, 120);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
+    /// Стартовый экран: все возможности приложения сразу.
+    Overview,
     Capture,
     Live,
     Analyze,
@@ -56,9 +60,9 @@ enum Job {
 pub fn run() -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1280.0, 860.0])
-            .with_min_inner_size([960.0, 640.0])
-            .with_title("PWtool — Perfect World"),
+            .with_inner_size([1440.0, 900.0])
+            .with_min_inner_size([900.0, 620.0])
+            .with_title("PWtool — перехват и разбор Perfect World"),
         ..Default::default()
     };
     eframe::run_native(
@@ -66,9 +70,9 @@ pub fn run() -> Result<(), String> {
         options,
         Box::new(|cc| {
             let mut visuals = egui::Visuals::dark();
-            visuals.panel_fill = Color32::from_rgb(17, 19, 25);
-            visuals.window_fill = Color32::from_rgb(24, 27, 35);
-            visuals.extreme_bg_color = Color32::from_rgb(12, 14, 19);
+            visuals.panel_fill = BG;
+            visuals.window_fill = CARD;
+            visuals.extreme_bg_color = Color32::from_rgb(10, 12, 17);
             visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(25, 28, 36);
             visuals.widgets.inactive.bg_fill = Color32::from_rgb(39, 44, 56);
             visuals.widgets.hovered.bg_fill = Color32::from_rgb(53, 61, 77);
@@ -76,16 +80,19 @@ pub fn run() -> Result<(), String> {
             visuals.selection.bg_fill = Color32::from_rgb(45, 90, 150);
             visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(65, 73, 90));
             visuals.hyperlink_color = ACCENT;
+            visuals.faint_bg_color = TILE;
             cc.egui_ctx.set_visuals(visuals);
             cc.egui_ctx.style_mut_of(egui::Theme::Dark, |s| {
                 s.text_styles
-                    .insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
+                    .insert(egui::TextStyle::Body, egui::FontId::proportional(14.5));
                 s.text_styles
-                    .insert(egui::TextStyle::Heading, egui::FontId::proportional(20.0));
+                    .insert(egui::TextStyle::Heading, egui::FontId::proportional(22.0));
                 s.text_styles
                     .insert(egui::TextStyle::Small, egui::FontId::proportional(12.5));
-                s.spacing.item_spacing = Vec2::new(8.0, 6.0);
-                s.spacing.button_padding = Vec2::new(12.0, 6.0);
+                s.text_styles
+                    .insert(egui::TextStyle::Monospace, egui::FontId::monospace(12.5));
+                s.spacing.item_spacing = Vec2::new(10.0, 8.0);
+                s.spacing.button_padding = Vec2::new(14.0, 7.0);
             });
             Ok(Box::new(App::new()) as Box<dyn eframe::App>)
         }),
@@ -128,7 +135,7 @@ struct App {
     traffic_blocks: Vec<faction::Block>,
     // как трактовать каждый найденный блок (тип истории)
     traffic_kind: Vec<faction::Kind>,
-    // состояние библиотеки захвата (Npcap / wpcap.dll)
+    // состояние своего захвата (права администратора, адаптеры)
     pcap: actions::PcapStatus,
     // разбор боя
     dmg_dir: String,
@@ -168,7 +175,7 @@ impl App {
             .unwrap_or_default();
         let first_dir = saved.first().map(|s| s.dir.clone());
         let mut app = Self {
-            tab: Tab::Capture,
+            tab: Tab::Overview,
             devices,
             dev_idx,
             capture_file: workspace::planned_capture_path()
@@ -693,57 +700,129 @@ fn action_color(code: &str) -> Option<Color32> {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx();
-        self.poll(ctx);
+        let ctx = ui.ctx().clone();
+        self.poll(&ctx);
 
+        // Шапка: бренд, текущая папка и быстрый возврат на обзор.
         egui::Panel::top("head").show(ui, |ui| {
-            ui.add_space(12.0);
+            ui.add_space(9.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("PWtool").heading().color(ACCENT));
-                ui.label(
-                    RichText::new("перехват, таблицы и история гильдии Perfect World").color(MUTED),
-                );
+                ui.add_space(14.0);
+                ui.label(RichText::new("◈").size(25.0).color(ACCENT));
+                ui.add_space(2.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("PWtool").size(18.0).strong().color(HEADING));
+                    ui.label(
+                        RichText::new("перехват и разбор Perfect World")
+                            .small()
+                            .color(MUTED),
+                    );
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let dot = if self.busy { WARN } else { GOOD };
-                    ui.colored_label(
-                        dot,
+                    ui.add_space(12.0);
+                    if ui.button("⌂  Обзор").clicked() {
+                        self.tab = Tab::Overview;
+                    }
+                    Self::pill(
+                        ui,
                         if self.busy {
                             "работает"
                         } else {
                             "готов"
                         },
+                        if self.busy { WARN } else { GOOD },
                     );
+                    ui.label(RichText::new(workspace::root_text()).small().color(MUTED));
                 });
             });
-            ui.add_space(12.0);
+            ui.add_space(9.0);
         });
 
-        egui::Panel::left("nav").exact_size(208.0).show(ui, |ui| {
-            ui.add_space(18.0);
-            ui.label(RichText::new("ШАГИ").small().color(MUTED));
-            ui.add_space(8.0);
-            for (n, tab, text) in [
-                (1, Tab::Capture, "Перехват"),
-                (2, Tab::Live, "Live-захват"),
-                (3, Tab::Analyze, "Расшифровка"),
-                (4, Tab::Table, "Таблицы"),
-                (5, Tab::History, "История гильдии"),
-                (6, Tab::Damage, "Разбор боя"),
+        // Боковая панель: обзор, путь из 6 шагов и состояние окружения.
+        let nav_w = if ctx.content_rect().width() < 1100.0 {
+            196.0
+        } else {
+            236.0
+        };
+        egui::Panel::left("nav").exact_size(nav_w).show(ui, |ui| {
+            ui.add_space(16.0);
+            ui.label(RichText::new("РАБОЧЕЕ ПРОСТРАНСТВО").small().color(MUTED));
+            ui.add_space(6.0);
+            let overview = egui::Button::new(RichText::new("⌂   Обзор возможностей").strong())
+                .fill(if self.tab == Tab::Overview {
+                    Color32::from_rgb(36, 72, 124)
+                } else {
+                    Color32::from_rgb(28, 32, 42)
+                })
+                .min_size(Vec2::new(nav_w - 28.0, 42.0));
+            if ui.add(overview).clicked() {
+                self.tab = Tab::Overview;
+            }
+            ui.add_space(16.0);
+            ui.label(RichText::new("ПУТЬ: ОТ ЗАХВАТА К ТАБЛИЦЕ").small().color(MUTED));
+            ui.add_space(4.0);
+            for (n, tab, icon, title, hint) in [
+                (1, Tab::Capture, "◉", "Перехват", "записать порт 29000"),
+                (2, Tab::Live, "≋", "Live-захват", "писать и расшифровывать сразу"),
+                (3, Tab::Analyze, "✧", "Расшифровка", "ключи, RC4/MPPC, pcap/pcapng"),
+                (4, Tab::Table, "▦", "Таблицы", "CSV, поиск, экспорт"),
+                (5, Tab::History, "♜", "История гильдии", "файлы и поиск в трафике"),
+                (6, Tab::Damage, "⚔", "Разбор боя", "урон, навыки, цели"),
             ] {
                 let active = self.tab == tab;
-                let btn = egui::Button::new(RichText::new(format!("{}   {}", n, text)).strong())
+                let btn = egui::Button::new(RichText::new(format!("{}  {}", icon, title)).strong())
                     .fill(if active {
-                        Color32::from_rgb(45, 90, 150)
+                        Color32::from_rgb(36, 72, 124)
                     } else {
-                        Color32::from_rgb(32, 36, 46)
+                        Color32::from_rgb(28, 32, 42)
                     })
-                    .min_size(Vec2::new(184.0, 42.0));
+                    .min_size(Vec2::new(nav_w - 28.0, 40.0))
+                    .stroke(Stroke::new(
+                        1.0,
+                        if active { ACCENT } else { CARD_BORDER },
+                    ));
                 if ui.add(btn).clicked() {
                     self.tab = tab;
                 }
-                ui.add_space(6.0);
+                if nav_w > 200.0 {
+                    ui.label(RichText::new(format!("{}    {}", n, hint)).small().color(MUTED));
+                }
+                ui.add_space(3.0);
             }
-            ui.add_space(20.0);
+
+            ui.add_space(14.0);
+            ui.separator();
+            ui.add_space(10.0);
+            ui.label(RichText::new("СОСТОЯНИЕ").small().color(MUTED));
+            let admin = self.pcap.admin;
+            let adapters = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
+            Self::status_row(
+                ui,
+                "права администратора",
+                if admin { "есть" } else { "нет" },
+                if admin { GOOD } else { WARN },
+            );
+            Self::status_row(
+                ui,
+                "адаптеры",
+                &adapters.to_string(),
+                if adapters > 0 { GOOD } else { WARN },
+            );
+            Self::status_row(
+                ui,
+                "keys.txt",
+                if crate::keys::path().exists() {
+                    "есть"
+                } else {
+                    "создастся"
+                },
+                if crate::keys::path().exists() {
+                    GOOD
+                } else {
+                    MUTED
+                },
+            );
+            ui.add_space(14.0);
             ui.separator();
             ui.add_space(10.0);
             ui.label(RichText::new("Совет").strong().color(ACCENT));
@@ -757,26 +836,31 @@ impl eframe::App for App {
         });
 
         egui::Panel::bottom("status").show(ui, |ui| {
-            ui.add_space(6.0);
-            let last = self
-                .log
-                .last()
-                .map(String::as_str)
-                .unwrap_or("готов к работе");
-            ui.label(
-                RichText::new(last)
-                    .small()
-                    .color(Color32::from_rgb(180, 190, 205)),
-            );
-            ui.add_space(6.0);
+            ui.add_space(7.0);
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                ui.label(RichText::new("●").color(if self.busy { WARN } else { GOOD }));
+                let last = self
+                    .log
+                    .last()
+                    .map(String::as_str)
+                    .unwrap_or("готов к работе");
+                ui.label(RichText::new(last).small().color(HEADING));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new("свой pwcap · без Npcap").small().color(MUTED));
+                    ui.add_space(12.0);
+                });
+            });
+            ui.add_space(7.0);
         });
 
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    ui.add_space(14.0);
+                    ui.add_space(18.0);
                     match self.tab {
+                        Tab::Overview => self.overview_ui(ui),
                         Tab::Capture => self.capture_ui(ui),
                         Tab::Live => self.live_ui(ui),
                         Tab::Analyze => self.analyze_ui(ui),
@@ -784,45 +868,286 @@ impl eframe::App for App {
                         Tab::History => self.history_ui(ui),
                         Tab::Damage => self.damage_ui(ui),
                     }
-                    ui.add_space(20.0);
+                    ui.add_space(24.0);
                 });
         });
     }
 }
 
 impl App {
+    /// Заголовок экрана: крупный смысл + одна строка пояснения.
+    fn screen_header(ui: &mut egui::Ui, icon: &str, title: &str, subtitle: &str) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(icon).size(27.0).color(ACCENT));
+            ui.add_space(2.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new(title).size(22.0).strong().color(HEADING));
+                ui.label(RichText::new(subtitle).small().color(MUTED));
+            });
+        });
+        ui.add_space(16.0);
+    }
+
+    /// Компактная плашка статуса с точкой.
+    fn pill(ui: &mut egui::Ui, text: &str, color: Color32) {
+        egui::Frame::new()
+            .fill(TILE)
+            .corner_radius(999.0)
+            .inner_margin(egui::Margin::symmetric(10, 3))
+            .stroke(Stroke::new(1.0, color))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("●").size(9.0).color(color));
+                    ui.label(RichText::new(text).small().strong().color(color));
+                });
+            });
+    }
+
+    /// Строка «параметр — значение» для боковой панели.
+    fn status_row(ui: &mut egui::Ui, name: &str, value: &str, color: Color32) {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(name).small().color(MUTED));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(value).small().strong().color(color));
+            });
+        });
+        ui.add_space(2.0);
+    }
+
+    /// Кликабельная карточка возможности на стартовом экране.
+    fn feature_card(
+        ui: &mut egui::Ui,
+        icon: &str,
+        title: &str,
+        desc: &str,
+        target: Tab,
+        current: &mut Tab,
+    ) {
+        let b = egui::Button::new(
+            RichText::new(format!("{}    {}", icon, title))
+                .strong()
+                .size(15.0),
+        )
+        .min_size(Vec2::new(232.0, 46.0))
+        .fill(CARD)
+        .stroke(Stroke::new(1.0, CARD_BORDER));
+        if ui.add(b).clicked() {
+            *current = target;
+        }
+        ui.label(RichText::new(desc).small().color(MUTED));
+    }
+
     fn card(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
         egui::Frame::new()
             .fill(CARD)
             .corner_radius(12.0)
-            .inner_margin(18.0)
+            .inner_margin(20.0)
             .stroke(Stroke::new(1.0, CARD_BORDER))
             .show(ui, |ui| {
-                ui.label(
-                    RichText::new(title)
-                        .heading()
-                        .color(Color32::from_rgb(235, 240, 250)),
-                );
+                ui.label(RichText::new(title).size(17.0).strong().color(HEADING));
                 ui.add_space(12.0);
                 body(ui);
             });
         ui.add_space(16.0);
     }
 
-    /// Плитка с числом.
+    /// Плитка с числом/коротким значением.
     fn tile(ui: &mut egui::Ui, value: &str, caption: &str, color: Color32) {
         egui::Frame::new()
             .fill(TILE)
             .corner_radius(10.0)
-            .inner_margin(egui::Margin::symmetric(14, 10))
+            .inner_margin(egui::Margin::symmetric(16, 12))
             .stroke(Stroke::new(1.0, CARD_BORDER))
             .show(ui, |ui| {
                 ui.label(RichText::new(value).size(21.0).strong().color(color));
+                ui.add_space(2.0);
                 ui.label(RichText::new(caption).small().color(MUTED));
             });
     }
 
+    /// Стартовый экран: все возможности приложения видны сразу.
+    fn overview_ui(&mut self, ui: &mut egui::Ui) {
+        Self::screen_header(
+            ui,
+            "◈",
+            "PWtool — все возможности в одном окне",
+            "От захвата трафика до таблиц, истории гильдии и разбора боя. Выберите задачу или пройдите шаги по порядку.",
+        );
+
+        Self::card(ui, "Главное", |ui| {
+            ui.horizontal(|ui| {
+                Self::tile(ui, "PWtool\\", "все файлы в одной папке", ACCENT);
+                ui.add_space(8.0);
+                Self::tile(ui, "keys.txt", "ключи всех сеансов и серверов", GOOD);
+                ui.add_space(8.0);
+                Self::tile(ui, "pwcap", "свой захват, Npcap не нужен", WARN);
+            });
+            ui.add_space(12.0);
+            ui.horizontal_wrapped(|ui| {
+                for (n, title, tab) in [
+                    (1, "Записать", Tab::Capture),
+                    (2, "Live", Tab::Live),
+                    (3, "Расшифровать", Tab::Analyze),
+                    (4, "Таблицы", Tab::Table),
+                    (5, "История", Tab::History),
+                    (6, "Бой", Tab::Damage),
+                ] {
+                    if ui.button(format!("{}. {}", n, title)).clicked() {
+                        self.tab = tab;
+                    }
+                    if n < 6 {
+                        ui.label(RichText::new("→").color(MUTED));
+                    }
+                }
+            });
+        });
+
+        Self::card(
+            ui,
+            "Возможности — нажмите, чтобы открыть",
+            |ui| {
+                egui::Grid::new("overview_features")
+                .num_columns(2)
+                .spacing([18.0, 14.0])
+                .show(ui, |ui| {
+                    Self::feature_card(
+                        ui,
+                        "≋",
+                        "Live-захват",
+                        "Пишет raw .pcap и сразу расшифровывает: рукопожатия, ключи, live.log.",
+                        Tab::Live,
+                        &mut self.tab,
+                    );
+                    Self::feature_card(
+                        ui,
+                        "◉",
+                        "Перехват в файл",
+                        "Запись порта 29000 с выбранного адаптера, затем разбор офлайн.",
+                        Tab::Capture,
+                        &mut self.tab,
+                    );
+                    ui.end_row();
+                    Self::feature_card(
+                        ui,
+                        "✧",
+                        "Расшифровка",
+                        "Свой pwcap: TCP-сборка, RC4/MPPC, .pcap и .pcapng, s2c.bin/c2s.bin.",
+                        Tab::Analyze,
+                        &mut self.tab,
+                    );
+                    Self::feature_card(
+                        ui,
+                        "⚿",
+                        "Ключи сеансов",
+                        "keys.txt для каждого соединения/сервера; новые сеансы без повторного логина.",
+                        Tab::Analyze,
+                        &mut self.tab,
+                    );
+                    ui.end_row();
+                    Self::feature_card(
+                        ui,
+                        "▦",
+                        "Таблицы и CSV",
+                        "Готовые и свои таблицы по tables.ini: поиск, сортировка, экспорт.",
+                        Tab::Table,
+                        &mut self.tab,
+                    );
+                    Self::feature_card(
+                        ui,
+                        "♜",
+                        "История гильдии",
+                        "Выгрузка FactionHistoryData из файлов и поиск истории прямо в s2c.bin.",
+                        Tab::History,
+                        &mut self.tab,
+                    );
+                    ui.end_row();
+                    Self::feature_card(
+                        ui,
+                        "⚔",
+                        "Разбор боя",
+                        "Урон, навыки, цели и попадания по расшифрованному потоку.",
+                        Tab::Damage,
+                        &mut self.tab,
+                    );
+                    Self::feature_card(
+                        ui,
+                        "▤",
+                        "Полный дамп",
+                        "gnet_packets.csv, типы пакетов, строки, сырьё — неизвестное не выбрасывается.",
+                        Tab::Analyze,
+                        &mut self.tab,
+                    );
+                    ui.end_row();
+                    Self::feature_card(
+                        ui,
+                        "◫",
+                        "База навыков",
+                        "skills.db из configs.pck: названия и иконки .sgc, 282 записи.",
+                        Tab::Analyze,
+                        &mut self.tab,
+                    );
+                    Self::feature_card(
+                        ui,
+                        "⌁",
+                        "Папки и справка",
+                        "Записи, История гильдии, Разбор боя, Снимки — всё в PWtool\\.",
+                        Tab::Capture,
+                        &mut self.tab,
+                    );
+                    ui.end_row();
+                });
+            },
+        );
+
+        Self::card(ui, "Состояние и папки", |ui| {
+            Self::status_row(
+                ui,
+                "права администратора",
+                if self.pcap.admin {
+                    "есть"
+                } else {
+                    "нужны"
+                },
+                if self.pcap.admin { GOOD } else { WARN },
+            );
+            let adapters = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
+            Self::status_row(
+                ui,
+                "адаптеров",
+                &adapters.to_string(),
+                if adapters > 0 { GOOD } else { WARN },
+            );
+            ui.add_space(10.0);
+            ui.label(RichText::new(workspace::root_text()).small().color(ACCENT));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("открыть PWtool").clicked() {
+                    match actions::open_folder(&workspace::ensure_root()) {
+                        Ok(()) => self.say("открыта папка PWtool"),
+                        Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                    }
+                }
+                if ui.button("открыть Записи").clicked() {
+                    match actions::open_folder(&workspace::ensure_dir(&workspace::recordings())) {
+                        Ok(()) => self.say("открыта папка с записями"),
+                        Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                    }
+                }
+                if ui.button("проверить окружение").clicked() {
+                    self.pcap = actions::pcap_status();
+                    self.say("проверка окружения обновлена");
+                }
+            });
+        });
+    }
+
     fn capture_ui(&mut self, ui: &mut egui::Ui) {
+        Self::screen_header(
+            ui,
+            "◉",
+            "Перехват трафика",
+            "Шаг 1: слушаем порт 29000 и сохраняем запись, чтобы потом получить ключи и таблицы.",
+        );
         Self::card(ui, "1. Перехват трафика", |ui| {
             ui.label("Выберите сетевой адаптер и имя файла. Запись захватывает только порт 29000.");
             ui.add_space(10.0);
@@ -923,7 +1248,10 @@ impl App {
                 if self.stop.is_none() {
                     let b = egui::Button::new(RichText::new("● Начать запись").strong())
                         .fill(Color32::from_rgb(46, 120, 90));
-                    if ui.add_enabled(!self.busy, b).clicked() {
+                    let r = ui.add_enabled(!self.busy, b).on_hover_text(
+                        "Начните запись до входа в игру — так поймается рукопожатие и ключи сохранятся в keys.txt",
+                    );
+                    if r.clicked() {
                         self.start_capture();
                     }
                 } else {
@@ -943,11 +1271,28 @@ impl App {
                 );
             });
             ui.add_space(12.0);
-            ui.label(
-                RichText::new("Первый раз запускайте запись на экране входа, ДО нажатия «Войти в игру». После удачной расшифровки ключ сохраняется в keys.txt: новые записи того же сеанса расшифровываются без рукопожатия. Если вы вышли и вошли заново — нужна новая запись с рукопожатием.")
-                    .small()
-                    .color(WARN),
-            );
+            egui::Frame::new()
+                .fill(Color32::from_rgb(44, 36, 26))
+                .corner_radius(8.0)
+                .inner_margin(12.0)
+                .stroke(Stroke::new(1.0, WARN))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("⚠").size(16.0).color(WARN));
+                        ui.vertical(|ui| {
+                            ui.label(
+                                RichText::new("Главное правило: первая запись — до входа в игру")
+                                    .strong()
+                                    .color(WARN),
+                            );
+                            ui.label(
+                                RichText::new("Запустите запись на экране входа, ДО нажатия «Войти в игру». После удачной расшифровки ключ сохраняется в keys.txt: новые записи того же сеанса расшифровываются без рукопожатия. Если вы вышли и вошли заново — нужна новая запись с рукопожатием.")
+                                    .small()
+                                    .color(Color32::from_rgb(215, 205, 190)),
+                            );
+                        });
+                    });
+                });
         });
         Self::card(ui, "Папка PWtool", |ui| {
             ui.label(
@@ -1043,6 +1388,12 @@ impl App {
     }
 
     fn analyze_ui(&mut self, ui: &mut egui::Ui) {
+        Self::screen_header(
+            ui,
+            "✧",
+            "Расшифровка записи",
+            "Шаг 3: ключи из рукопожатия или из keys.txt, RC4/MPPC и готовые файлы результата.",
+        );
         Self::card(ui, "2. Расшифровка", |ui| {
             ui.label("Укажите сохранённый .pcap/.pcapng и папку для результата.");
             ui.add_space(10.0);
@@ -1087,12 +1438,12 @@ impl App {
                 }
             });
             ui.add_space(14.0);
-            let b = egui::Button::new(RichText::new("Расшифровать и собрать таблицы").strong())
+            let b = egui::Button::new(RichText::new("✧  Расшифровать и собрать таблицы").strong())
                 .fill(Color32::from_rgb(46, 100, 160));
-            if ui
+            let r = ui
                 .add_enabled(!self.busy && !self.pcap_file.is_empty(), b)
-                .clicked()
-            {
+                .on_hover_text("Ключи берутся из рукопожатия или из keys.txt; результат — s2c.bin, c2s.bin, CSV и dump");
+            if r.clicked() {
                 self.start_analyze();
             }
         });
@@ -1100,6 +1451,12 @@ impl App {
     }
 
     fn table_ui(&mut self, ui: &mut egui::Ui) {
+        Self::screen_header(
+            ui,
+            "▦",
+            "Таблицы",
+            "Шаг 4: готовые и пользовательские CSV — поиск, сортировка и экспорт.",
+        );
         Self::card(ui, "Сохранённые таблицы", |ui| {
             let labels: Vec<String> = self.saved.iter().map(|s| s.label.clone()).collect();
             if labels.is_empty() {
@@ -1259,6 +1616,12 @@ impl App {
     }
 
     fn history_ui(&mut self, ui: &mut egui::Ui) {
+        Self::screen_header(
+            ui,
+            "♜",
+            "История гильдии",
+            "Шаг 5: прочитать файлы истории или найти её прямо в расшифрованном трафике.",
+        );
         Self::card(ui, "4. История гильдии", |ui| {
             ui.label("Файлы истории лежат в папке игры: element\\userdata\\FactionData\\FactionHistoryData");
             ui.label(
@@ -1637,6 +2000,12 @@ impl App {
 
     /// Live-захват + параллельная расшифровка + живой лог.
     fn live_ui(&mut self, ui: &mut egui::Ui) {
+        Self::screen_header(
+            ui,
+            "≋",
+            "Live-захват",
+            "Шаг 2: запись и расшифровка идут одновременно — ключи и live.log видны сразу.",
+        );
         Self::card(
             ui,
             "Live-захват и расшифровка на лету",
@@ -1648,10 +2017,15 @@ impl App {
                 ui.add_space(10.0);
                 let running = self.busy && self.stop.is_some();
                 if !running {
-                    if ui.button("Начать live-захват").clicked() {
+                    let b = egui::Button::new(RichText::new("≋  Начать live-захват").strong())
+                        .fill(Color32::from_rgb(46, 120, 90));
+                    let r = ui.add(b).on_hover_text(
+                        "Одновременно пишет raw .pcap и расшифровывает поток, обновляя live.log",
+                    );
+                    if r.clicked() {
                         self.start_live();
                     }
-                } else if ui.button("Остановить").clicked() {
+                } else if ui.button("■  Остановить").clicked() {
                     if let Some(flag) = &self.stop {
                         flag.store(false, Ordering::SeqCst);
                     }
@@ -1660,19 +2034,49 @@ impl App {
                 ui.label("Живой лог ниже + в журнале. Открой `PWtool\\Записи\\<сессия>` для s2c/c2s/dump.");
             },
         );
-        ui.separator();
-        ui.label(RichText::new("Живой лог").strong());
-        egui::ScrollArea::vertical()
-            .max_height(360.0)
-            .show(ui, |ui| {
-                for line in self.log.iter().rev().take(200) {
-                    ui.label(
-                        RichText::new(line)
-                            .small()
-                            .color(Color32::from_rgb(200, 210, 225)),
-                    );
-                }
-            });
+        Self::card(ui, "Живой лог", |ui| {
+            ui.label(
+                RichText::new(
+                    "События захвата и расшифровки; тот же лог пишется в live.log папки сессии.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            ui.add_space(8.0);
+            if self.log.is_empty() {
+                ui.label(
+                    RichText::new("Лог пуст. Нажмите «Начать live-захват», чтобы увидеть пакеты, ключи и ошибки.")
+                        .small()
+                        .color(MUTED),
+                );
+                return;
+            }
+            egui::ScrollArea::vertical()
+                .max_height(360.0)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    for line in self.log.iter().skip(self.log.len().saturating_sub(200)) {
+                        let low = line.to_lowercase();
+                        let color = if low.contains("ошиб") || low.contains("не удалось")
+                        {
+                            BAD
+                        } else if low.contains("ключ")
+                            || low.contains("рукопож")
+                            || low.contains("готово")
+                        {
+                            GOOD
+                        } else if low.contains("внимание") || low.contains("ожид") {
+                            WARN
+                        } else {
+                            Color32::from_rgb(200, 210, 225)
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("›").color(MUTED));
+                            ui.label(RichText::new(line).small().monospace().color(color));
+                        });
+                    }
+                });
+        });
     }
 
     fn start_live(&mut self) {
@@ -1706,6 +2110,12 @@ impl App {
     }
 
     fn damage_ui(&mut self, ui: &mut egui::Ui) {
+        Self::screen_header(
+            ui,
+            "⚔",
+            "Разбор боя",
+            "Шаг 6: урон по целям, навыки и попадания из готового s2c.bin/c2s.bin.",
+        );
         Self::card(ui, "Разбор боя", |ui| {
             ui.label("Берёт расшифрованные потоки s2c.bin и c2s.bin из папки результата и собирает статистику по урону.");
             ui.add_space(10.0);
@@ -1925,16 +2335,40 @@ impl App {
     }
 
     fn log_ui(&mut self, ui: &mut egui::Ui) {
-        if self.log.is_empty() {
-            return;
-        }
         Self::card(ui, "Журнал", |ui| {
+            if self.log.is_empty() {
+                ui.label(
+                    RichText::new(
+                        "Пока пусто — запустите запись или расшифровку, здесь появятся события.",
+                    )
+                    .small()
+                    .color(MUTED),
+                );
+                return;
+            }
             egui::ScrollArea::vertical()
-                .max_height(150.0)
+                .max_height(220.0)
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     for l in &self.log {
-                        ui.label(RichText::new(l).small().monospace());
+                        let low = l.to_lowercase();
+                        let color = if low.contains("ошиб") || low.contains("не удалось")
+                        {
+                            BAD
+                        } else if low.contains("ключ")
+                            || low.contains("готово")
+                            || low.contains("сохран")
+                        {
+                            GOOD
+                        } else if low.contains("внимание") || low.contains("нужен") {
+                            WARN
+                        } else {
+                            Color32::from_rgb(200, 210, 225)
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("›").color(MUTED));
+                            ui.label(RichText::new(l).small().monospace().color(color));
+                        });
                     }
                 });
         });
