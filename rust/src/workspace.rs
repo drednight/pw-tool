@@ -146,6 +146,12 @@ pub fn snapshots() -> PathBuf {
     root().join("Снимки")
 }
 
+/// Файл настроек вида таблиц (порядок/ширина колонок, высота строк, шрифт).
+/// Лежит рядом с другими пользовательскими файлами — в `PWtool\`.
+pub fn table_layout_file() -> PathBuf {
+    root().join("table_layout.ini")
+}
+
 /// Имя папки сессии: дата и время, чтобы записи не путались.
 pub fn session_stamp() -> String {
     let (y, mo, d, h, mi, s) = time::parts(time::now_unix());
