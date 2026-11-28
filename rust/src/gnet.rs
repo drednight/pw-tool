@@ -22,6 +22,10 @@ pub struct Decoded {
     pub c2s: Vec<u8>,
     pub s2c: Vec<u8>,
     pub info: String,
+    /// Блоков MPPC и испорченных блоков: чтобы выбрать ключ по качеству,
+    /// а не по длине мусора от неподходящего ключа.
+    pub blocks: usize,
+    pub bad: usize,
 }
 
 impl Session {
@@ -135,7 +139,9 @@ impl Session {
             for align in [Align::Seq, Align::Fresh] {
                 match self.decode_cached(sv, key, align) {
                     Ok(d) => {
-                        if best.as_ref().map_or(true, |b| d.s2c.len() > b.s2c.len()) {
+                        // Неправильный ключ часто даёт БОЛЬШЕ байт мусора.
+                        // Сначала качество MPPC (bad==0), только потом длина.
+                        if best.as_ref().map_or(true, |b| quality(&d) < quality(b)) {
                             best = Some(d);
                         }
                     }
@@ -282,7 +288,7 @@ impl Session {
             return Err("ключ из кэша не подошёл".into());
         }
         // Поток должен быть разборчивым GNET; bad>0 почти всегда = неверный ключ/выравнивание.
-        if bad > blocks / 4 + 1 {
+        if bad > blocks / 100 + 1 {
             return Err("ключ из кэша не подошёл (MPPC bad)".into());
         }
         let mut rc = Rc4::new(&key.key_c);
@@ -330,8 +336,25 @@ impl Session {
         for (t, n) in top.into_iter().take(40) {
             info.push_str(&format!("  {:>5}  {}\n", t, n));
         }
-        Decoded { c2s, s2c, info }
+        Decoded {
+            c2s,
+            s2c,
+            info,
+            blocks,
+            bad,
+        }
     }
+}
+
+/// Чем меньше кортеж, тем лучше расшифровка. `usize::MAX - len` ставит
+/// более длинный поток позади более чистого.
+fn quality(d: &Decoded) -> (usize, usize, usize) {
+    let ratio = if d.blocks > 0 {
+        d.bad.saturating_mul(1000) / d.blocks
+    } else {
+        1000
+    };
+    (ratio, d.bad, usize::MAX - d.s2c.len())
 }
 
 #[derive(Clone, Copy)]

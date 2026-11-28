@@ -163,6 +163,8 @@ fn console(a: &[String]) -> Result<(), String> {
                 c2s: fs::read(dir.join("c2s.bin")).map_err(|e| e.to_string())?,
                 s2c: fs::read(dir.join("s2c.bin")).map_err(|e| e.to_string())?,
                 info: String::new(),
+                blocks: 0,
+                bad: 0,
             };
             for line in actions::make_tables(&dir, &cfg, &dec)? {
                 println!("{}", line);
