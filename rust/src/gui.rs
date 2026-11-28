@@ -370,9 +370,32 @@ impl App {
                 Err(TryRecvError::Empty) => {}
             }
         }
-        let Some(rx) = &self.rx else { return };
-        match rx.try_recv() {
-            Ok(Job::Capture(s, path)) => {
+        // Разбираем накопившуюся очередь за кадр: Done не должен застревать
+        // за сотнями событий, иначе кнопка «Остановить» кажется неработающей.
+        for _ in 0..4096 {
+            let job = match self.rx.as_ref() {
+                Some(rx) => match rx.try_recv() {
+                    Ok(job) => job,
+                    Err(TryRecvError::Empty) => {
+                        ctx.request_repaint_after(Duration::from_millis(120));
+                        break;
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        self.busy = false;
+                        self.stop = None;
+                        self.rx = None;
+                        break;
+                    }
+                },
+                None => break,
+            };
+            self.handle_job(job);
+        }
+    }
+
+    fn handle_job(&mut self, job: Job) {
+        match job {
+            Job::Capture(s, path) => {
                 self.stop = None;
                 self.busy = false;
                 // Следующая запись не должна перезаписать предыдущий .pcap:
@@ -412,13 +435,13 @@ impl App {
                     );
                 }
             }
-            Ok(Job::Analyze {
+            Job::Analyze {
                 lines,
                 info,
                 dir,
                 saved,
                 saved_src,
-            }) => {
+            } => {
                 self.busy = false;
                 for l in lines {
                     self.say(l);
@@ -445,7 +468,7 @@ impl App {
                     self.tab = Tab::Table;
                 }
             }
-            Ok(Job::History { files, errors }) => {
+            Job::History { files, errors } => {
                 self.busy = false;
                 let count = files.len();
                 self.hist_files = files;
@@ -456,7 +479,7 @@ impl App {
                 self.say(format!("прочитано файлов истории: {}", count));
                 self.rebuild_history();
             }
-            Ok(Job::Damage { analysis }) => {
+            Job::Damage { analysis } => {
                 self.busy = false;
                 let hits = analysis.hits.len();
                 let total = analysis.total;
@@ -468,7 +491,7 @@ impl App {
                 self.fill_damage_grid(&analysis);
                 self.dmg = Some(analysis);
             }
-            Ok(Job::Live(ev)) => {
+            Job::Live(ev) => {
                 let line = live_event_line(&ev);
                 if !line.is_empty() {
                     self.say(line);
@@ -478,7 +501,7 @@ impl App {
                     self.stop = None;
                 }
             }
-            Ok(Job::Blocks { blocks }) => {
+            Job::Blocks { blocks } => {
                 self.busy = false;
                 let count = blocks.len();
                 self.traffic_kind = blocks.iter().map(|b| b.kind).collect();
@@ -489,17 +512,10 @@ impl App {
                     self.say(format!("в трафике найдено блоков истории: {}", count));
                 }
             }
-            Ok(Job::Error(e)) => {
+            Job::Error(e) => {
                 self.busy = false;
                 self.stop = None;
                 self.say(format!("ошибка: {}", e));
-            }
-            Err(TryRecvError::Empty) => {
-                ctx.request_repaint_after(Duration::from_millis(120));
-            }
-            Err(TryRecvError::Disconnected) => {
-                self.busy = false;
-                self.rx = None;
             }
         }
     }
@@ -2551,9 +2567,13 @@ impl App {
                     if r.clicked() {
                         self.start_live();
                     }
-                } else if ui.button("■  Остановить").clicked() {
-                    if let Some(flag) = &self.stop {
-                        flag.store(false, Ordering::SeqCst);
+                } else {
+                    let r = ui.button("■  Остановить");
+                    if r.clicked() {
+                        if let Some(flag) = &self.stop {
+                            flag.store(false, Ordering::SeqCst);
+                            self.say("остановка live-захвата... ожидание завершения записи");
+                        }
                     }
                 }
                 ui.add_space(8.0);

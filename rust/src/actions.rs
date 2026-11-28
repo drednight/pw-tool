@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use pwcap;
 
@@ -94,7 +95,7 @@ fn ipv4(u: u32) -> String {
 }
 
 /// Все локальные IPv4, на которых можно слушать (кроме loopback).
-fn capture_ips() -> Vec<[u8; 4]> {
+pub fn capture_ips() -> Vec<[u8; 4]> {
     let mut ips: Vec<[u8; 4]> = pwcap::capture::local_ipv4s()
         .into_iter()
         .filter(|ip| *ip != [127, 0, 0, 1])
@@ -612,7 +613,6 @@ pub fn capture_live(
         std::sync::mpsc::channel::<(net::ConnKey, bool, u32, bool, bool, Vec<u8>)>();
     let ev = events.clone();
     let session_dir_w = session_dir.to_path_buf();
-    let log_path2 = live_log_path.clone();
     let known0 = crate::keys::load().len();
     let worker = std::thread::spawn(move || -> LiveSummary {
         let mut sessions: HashMap<net::ConnKey, Session> = HashMap::new();
@@ -623,7 +623,7 @@ pub fn capture_live(
         let mut conn_seen: std::collections::HashSet<net::ConnKey> =
             std::collections::HashSet::new();
         let mut last_try: HashMap<net::ConnKey, usize> = HashMap::new();
-        let mut wlog = String::new();
+        let mut last_report = std::time::Instant::now();
         while let Ok((conn, to_server, seq, psh, syn, payload)) = seg_rx.recv() {
             let s = sessions.entry(conn).or_insert_with(|| {
                 let s = Session::new(conn);
@@ -647,9 +647,11 @@ pub fn capture_live(
             let total_bytes = s_cli_srv_len(s);
             if total_bytes >= n + 4096 || psh {
                 *last_try.entry(conn).or_insert(0) = total_bytes;
+                // Важно: замерить ключи ДО расшифровки — иначе новый ключ
+                // уже окажется в keys.txt и событие никогда не сработает.
+                let keys_before = crate::keys::load().len();
                 match s.decode() {
                     Ok(d) => {
-                        let known_before = crate::keys::load().len();
                         let info = d.info.clone();
                         let handshake = info.contains("источник ключей рукопожатие");
                         if handshake {
@@ -675,16 +677,22 @@ pub fn capture_live(
                         }
                         summary.decoded += 1;
                         summary.keys_known = crate::keys::load().len();
-                        let _ = ev.send(LiveEvent::Decoded {
-                            conn: conn_str(&conn),
-                            s2c: d.s2c.len(),
-                            c2s: d.c2s.len(),
-                            blocks: parse_blocks(&info),
-                            bad: parse_bad(&info),
-                            matched_known: info.contains("кэш keys.txt")
-                                || !crate::keys::load().is_empty(),
-                        });
-                        if summary.keys_known > known_before {
+                        let key_new = summary.keys_known > keys_before;
+                        // Не засыпаем GUI событием на каждый PSH: иначе очередь
+                        // разрастается быстрее отрисовки и «Стоп» не доходит.
+                        if handshake || key_new || last_report.elapsed() >= Duration::from_secs(2) {
+                            last_report = std::time::Instant::now();
+                            let _ = ev.send(LiveEvent::Decoded {
+                                conn: conn_str(&conn),
+                                s2c: d.s2c.len(),
+                                c2s: d.c2s.len(),
+                                blocks: parse_blocks(&info),
+                                bad: parse_bad(&info),
+                                matched_known: info.contains("кэш keys.txt")
+                                    || !crate::keys::load().is_empty(),
+                            });
+                        }
+                        if key_new {
                             let _ = ev.send(LiveEvent::KeyLearned {
                                 conn: conn_str(&conn),
                                 source: "рукопожатие".into(),
@@ -705,17 +713,18 @@ pub fn capture_live(
                     let _ = std::fs::write(session_dir_w.join("s2c.bin"), &d.s2c);
                     let _ = std::fs::write(session_dir_w.join("c2s.bin"), &d.c2s);
                     let _ = std::fs::write(session_dir_w.join("session.txt"), &d.info);
-                    wlog.push_str(&format!(
-                        "FINAL {} s2c={} c2s={}\n",
+                    // Строки финала идут в тот же живой лог через события,
+                    // иначе запись файла перетирала накопленные заметки.
+                    let _ = ev.send(LiveEvent::LiveLog(format!(
+                        "FINAL {} s2c={} c2s={}",
                         conn_str(conn),
                         d.s2c.len(),
                         d.c2s.len()
-                    ));
+                    )));
                 }
                 Err(_) => {}
             }
         }
-        let _ = std::fs::write(&log_path2, wlog);
         summary
     });
 
@@ -746,13 +755,18 @@ pub fn capture_live(
                     if seg.syn {
                         stats.syn += 1;
                     }
-                    let _ = events.send(LiveEvent::Packet {
-                        conn: conn_str(&seg.conn),
-                        to_server: seg.to_server,
-                        len: seg.payload.len(),
-                        syn: seg.syn,
-                        total: stats.gnet,
-                    });
+                    // Не шлём событие на каждый пакет: при живом трафике очередь
+                    // разрасталась быстрее GUI, и кнопка «Остановить» не дожидалась
+                    // события Done. Сводка каждые 3 секунды ниже + SYN как редкое событие.
+                    if seg.syn {
+                        let _ = events.send(LiveEvent::Packet {
+                            conn: conn_str(&seg.conn),
+                            to_server: seg.to_server,
+                            len: seg.payload.len(),
+                            syn: true,
+                            total: stats.gnet,
+                        });
+                    }
                     let _ = seg_tx.send((
                         seg.conn,
                         seg.to_server,
