@@ -16,6 +16,7 @@ mod keys;
 mod monitor;
 mod mppc;
 mod net;
+mod reports;
 mod skill_names;
 mod tables;
 mod time;
@@ -79,6 +80,7 @@ fn help() {
   pwtool faction <папка> [out.csv]  история гильдии -> CSV
   pwtool traffic <папка> [out.csv]  история гильдии прямо в s2c.bin -> CSV
   pwtool damage <папка> [out.csv]   разбор боя по s2c.bin -> CSV
+  pwtool reports                   все разборы в PWtool\ одним списком
   pwtool check                     проверка окружения (pwcap, права, адаптеры, брандмауэр)
 
 Первый раз запись нужно начать ДО входа в игру: ключ берётся из рукопожатия
@@ -194,6 +196,23 @@ fn console(a: &[String]) -> Result<(), String> {
             }
             if let Some(s) = history::save_dir(Path::new(pcap), &dir)? {
                 println!("сохранено: {} ({})", s.dir.display(), s.saved);
+            }
+        }
+        Some("reports") => {
+            let list = reports::discover();
+            if list.is_empty() {
+                println!("в PWtool\\ пока нет готовых разборов");
+            } else {
+                println!("разборов: {}", list.len());
+                for r in &list {
+                    println!(
+                        "{} | {} | {} | {}",
+                        time::format_datetime(r.modified),
+                        r.kind.label(),
+                        r.source,
+                        r.path.display()
+                    );
+                }
             }
         }
         Some("check") => {
@@ -338,16 +357,18 @@ fn console(a: &[String]) -> Result<(), String> {
                     s.total
                 );
             }
+            let header = damage::skills_header();
+            let rows: Vec<Vec<String>> = an
+                .skills
+                .iter()
+                .map(|s| damage::skills_row(s, an.total, &names))
+                .collect();
             if let Some(out) = a.get(2) {
-                let header = damage::skills_header();
-                let rows: Vec<Vec<String>> = an
-                    .skills
-                    .iter()
-                    .map(|s| damage::skills_row(s, an.total, &names))
-                    .collect();
                 csv::write(Path::new(out), &header, &rows)?;
                 println!("сохранено: {}", out);
             }
+            let p = reports::save_table("навыки_боя", &header, &rows)?;
+            println!("добавлено в общий список разборов: {}", p.display());
         }
         Some("dump") => {
             let dir = PathBuf::from(a.get(1).ok_or("нужна папка сессии с s2c.bin/c2s.bin")?);
