@@ -10,7 +10,8 @@ use std::time::Duration;
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 
 use crate::{
-    actions, chat, csv, damage, datagrid, faction, fmt, history, monitor, time, workspace,
+    actions, chat, csv, damage, datagrid, faction, fmt, history, monitor, skill_names, time,
+    workspace,
 };
 
 const ACCENT: Color32 = Color32::from_rgb(96, 165, 250);
@@ -240,6 +241,8 @@ struct App {
     dmg: Option<damage::Analysis>,
     dmg_grid: datagrid::DataGrid,
     dmg_view: DmgView,
+    /// Подписи навыков: загружаются один раз из `PWtool\skills\`.
+    skill_names: skill_names::Book,
     // просмотр чата из готового разбора
     chat_path: String,
     chat: Option<chat::Log>,
@@ -335,6 +338,7 @@ impl App {
             dmg: None,
             dmg_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
             dmg_view: DmgView::Skills,
+            skill_names: skill_names::Book::load(),
             chat_path: chat::default_path().to_string_lossy().into_owned(),
             chat: None,
             chat_aliases: chat::load_aliases(),
@@ -731,19 +735,22 @@ impl App {
                 damage::skills_header(),
                 a.skills
                     .iter()
-                    .map(|s| damage::skills_row(s, a.total))
+                    .map(|s| damage::skills_row(s, a.total, &self.skill_names))
                     .collect(),
             ),
             DmgView::Targets => (
                 damage::targets_header(),
                 a.targets
                     .iter()
-                    .map(|t| damage::targets_row(t, a.total))
+                    .map(|t| damage::targets_row(t, a.total, &self.skill_names))
                     .collect(),
             ),
             DmgView::Hits => (
                 damage::hits_header(),
-                a.hits.iter().map(damage::hits_row).collect(),
+                a.hits
+                    .iter()
+                    .map(|h| damage::hits_row(h, &self.skill_names))
+                    .collect(),
             ),
         };
         self.dmg_grid.set_rows(header, rows);
@@ -2906,8 +2913,25 @@ impl App {
                     .small()
                     .color(MUTED),
                 );
+                if self.skill_names.is_empty() {
+                    ui.label(
+                        RichText::new(
+                            "справочники навыков не найдены в PWtool\\skills\\ — подписей не будет",
+                        )
+                        .small()
+                        .color(WARN),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new(
+                            "подписи навыков: PWtool\\skills\\skill_names*.csv; источник и статус — в колонке «ИСТОЧНИК»",
+                        )
+                        .small()
+                        .color(MUTED),
+                    );
+                }
                 ui.add_space(6.0);
-                Self::damage_bars(ui, &a);
+                Self::damage_bars(ui, &a, &self.skill_names);
             });
 
             Self::card(ui, "Детали", |ui| {
@@ -3320,7 +3344,7 @@ impl App {
     }
 
     /// Полоски урона по навыкам.
-    fn damage_bars(ui: &mut egui::Ui, a: &damage::Analysis) {
+    fn damage_bars(ui: &mut egui::Ui, a: &damage::Analysis, names: &skill_names::Book) {
         let top: Vec<&damage::SkillStat> = a.skills.iter().take(8).collect();
         if top.is_empty() {
             ui.label(RichText::new("ударов не найдено").color(MUTED));
@@ -3337,7 +3361,11 @@ impl App {
         let bar_w = (rect.width() - label_w - value_w).max(40.0);
         for (i, s) in top.iter().enumerate() {
             let y = rect.min.y + 6.0 + i as f32 * row_h;
-            let label = format!("0x{:04X}  ×{}", s.skill, s.hits);
+            let mut name = names.label(s.skill);
+            if name.chars().count() > 20 {
+                name = name.chars().take(19).collect::<String>() + "…";
+            }
+            let label = format!("{}  ×{}", name, s.hits);
             ui.painter().text(
                 egui::Pos2::new(rect.min.x, y + 3.0),
                 egui::Align2::LEFT_TOP,

@@ -299,11 +299,15 @@ pub fn dump(dir: &Path, s2c: &[u8], c2s: &[u8]) -> Result<std::path::PathBuf, St
 
     // бой
     let an = damage::analyze(s2c, c2s);
-    let mut dmg = String::from("skill;hits;min;max;total;targets\n");
+    let names = crate::skill_names::Book::load();
+    let mut dmg = String::from("skill;name;source;hits;min;max;total;targets\n");
     for s in &an.skills {
+        let (name, source) = names.fields(s.skill);
         dmg.push_str(&format!(
-            "{};{};{};{};{};{}\n",
+            "{};{};{};{};{};{};{};{}\n",
             s.skill,
+            name,
+            source,
             s.hits,
             s.min,
             s.max,
@@ -332,7 +336,7 @@ s2c.bin={S2C} байт, c2s.bin={C2S} байт.
 ## Что УЖЕ извлекается в программе
 - **клан / клановый список**: `clan.csv` (id, ник, титул, уровень, класс, должность, доблесть), `source=s2c`, маркер `0x7b60e130`
 - **гильдии**: `guilds.csv` (id, название, участников), маркер `0x7b60e130`
-- **бой / урон / скилы**: `damage.csv`, `pwtool damage`, маркеры `22 19 18 8e 00` (s2c), `22 0d 0c cb 7b` (c2s); см. `damage.txt`
+- **бой / урон / скилы**: `damage.csv`, `pwtool damage`, маркеры `22 19 18 8e 00` (s2c), `22 0d 0c cb 7b` (c2s); подписи навыков из `PWtool\skills\skill_names*.csv` с указанием источника и статуса; см. `damage.txt`
 - **история гильдии**: `pwtool faction`, `pwtool traffic`
 - **свои таблицы**: `tables.ini`
 

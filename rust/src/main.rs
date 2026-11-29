@@ -16,6 +16,7 @@ mod keys;
 mod monitor;
 mod mppc;
 mod net;
+mod skill_names;
 mod tables;
 mod time;
 mod tray;
@@ -324,10 +325,17 @@ fn console(a: &[String]) -> Result<(), String> {
                 an.skills.len(),
                 an.targets.len()
             );
+            let names = skill_names::Book::load();
             for s in &an.skills {
                 println!(
-                    "  навык {} (0x{:04X}) — ударов {}, от {} до {}, сумма {}",
-                    s.skill, s.skill, s.hits, s.min, s.max, s.total
+                    "  навык {} (0x{:04X}), {} — ударов {}, от {} до {}, сумма {}",
+                    s.skill,
+                    s.skill,
+                    names.label(s.skill),
+                    s.hits,
+                    s.min,
+                    s.max,
+                    s.total
                 );
             }
             if let Some(out) = a.get(2) {
@@ -335,7 +343,7 @@ fn console(a: &[String]) -> Result<(), String> {
                 let rows: Vec<Vec<String>> = an
                     .skills
                     .iter()
-                    .map(|s| damage::skills_row(s, an.total))
+                    .map(|s| damage::skills_row(s, an.total, &names))
                     .collect();
                 csv::write(Path::new(out), &header, &rows)?;
                 println!("сохранено: {}", out);

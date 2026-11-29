@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use crate::fmt;
+use crate::skill_names::Book;
 
 pub const DAMAGE_MARKER: [u8; 5] = [0x22, 0x19, 0x18, 0x8e, 0x00];
 pub const SKILL_MARKER: [u8; 5] = [0x22, 0x0d, 0x0c, 0xcb, 0x7b];
@@ -170,6 +171,8 @@ pub fn analyze(s2c: &[u8], c2s: &[u8]) -> Analysis {
 pub fn skills_header() -> Vec<String> {
     vec![
         "НАВЫК".into(),
+        "НАЗВАНИЕ".into(),
+        "ИСТОЧНИК".into(),
         "УДАРОВ".into(),
         "МИН".into(),
         "МАКС".into(),
@@ -180,14 +183,17 @@ pub fn skills_header() -> Vec<String> {
 }
 
 /// Строка таблицы «по навыкам».
-pub fn skills_row(s: &SkillStat, total: u64) -> Vec<String> {
+pub fn skills_row(s: &SkillStat, total: u64, names: &Book) -> Vec<String> {
     let share = if total > 0 {
         s.total as f64 / total as f64 * 100.0
     } else {
         0.0
     };
+    let (name, source) = names.fields(s.skill);
     vec![
         format!("0x{:04X} ({})", s.skill, s.skill),
+        name,
+        source,
         s.hits.to_string(),
         s.min.to_string(),
         s.max.to_string(),
@@ -213,7 +219,7 @@ pub fn targets_header() -> Vec<String> {
 }
 
 /// Строка таблицы «по целям».
-pub fn targets_row(t: &TargetStat, total: u64) -> Vec<String> {
+pub fn targets_row(t: &TargetStat, total: u64, names: &Book) -> Vec<String> {
     let share = if total > 0 {
         t.total as f64 / total as f64 * 100.0
     } else {
@@ -226,7 +232,7 @@ pub fn targets_row(t: &TargetStat, total: u64) -> Vec<String> {
         fmt::pct(share),
         t.skills
             .iter()
-            .map(|s| format!("{}", s))
+            .map(|s| format!("{} — {}", s, names.label(*s)))
             .collect::<Vec<_>>()
             .join(", "),
     ]
@@ -237,6 +243,8 @@ pub fn hits_header() -> Vec<String> {
     vec![
         "СМЕЩЕНИЕ".into(),
         "НАВЫК".into(),
+        "НАЗВАНИЕ".into(),
+        "ИСТОЧНИК".into(),
         "ЦЕЛЬ".into(),
         "УРОН".into(),
         "ВАРИАНТ".into(),
@@ -246,10 +254,13 @@ pub fn hits_header() -> Vec<String> {
 }
 
 /// Строка таблицы «все удары».
-pub fn hits_row(h: &Hit) -> Vec<String> {
+pub fn hits_row(h: &Hit, names: &Book) -> Vec<String> {
+    let (name, source) = names.fields(h.skill);
     vec![
         h.offset.to_string(),
         format!("0x{:04X} ({})", h.skill, h.skill),
+        name,
+        source,
         format!("0x{:08X}", h.target),
         h.damage.to_string(),
         h.variant.to_string(),
