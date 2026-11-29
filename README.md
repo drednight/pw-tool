@@ -25,7 +25,7 @@
     pwcap\                <- свой захват: raw-сокет SIO_RCVALL, свой pcap/pcapNG,
                              TCP-сборка, RC4/MPPC, keys.txt, sinks — только std
     src\                  <- GUI, CLI, таблицы, damage, faction, datagrid
-  tools\                  <- сборка и проверки
+  tools\                  <- сборка, проверки и make_skill_names.py (ручная генерация подписей)
   .vscode\                <- задачи/отладка VS Code
 ```
 
