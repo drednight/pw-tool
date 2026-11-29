@@ -427,23 +427,244 @@ pub fn cuint(buf: &[u8], p: usize) -> Option<(u32, usize)> {
     }
 }
 
-pub fn packets(buf: &[u8]) -> Vec<(u32, &[u8])> {
-    let mut p = 0usize;
-    let mut out = Vec::new();
-    while p < buf.len() {
-        let (t, q) = match cuint(buf, p) {
-            Some(v) => v,
-            None => break,
-        };
-        let (s, q) = match cuint(buf, q) {
-            Some(v) => v,
-            None => break,
-        };
-        if q + s as usize > buf.len() {
-            break;
+/// Один разобранный пакет GNET.
+#[derive(Clone, Copy, Debug)]
+pub struct Packet {
+    /// Смещение заголовка пакета в потоке.
+    pub offset: usize,
+    /// Тип пакета.
+    pub kind: u32,
+    /// Смещение тела (сразу после заголовка).
+    pub body: usize,
+    /// Длина тела.
+    pub len: usize,
+}
+
+/// Потерянный участок: парсер не смог продолжить и пересканировал вперёд.
+#[derive(Clone, Copy, Debug)]
+pub struct Gap {
+    pub offset: usize,
+    pub len: usize,
+}
+
+/// Результат разбора потока: пакеты, потери и покрытие.
+///
+/// `covered` — сколько байт заняли разобранные пакеты; `total` — размер потока.
+/// Если `covered` заметно меньше `total`, разбор неполный и это видно в отчёте.
+#[derive(Clone, Debug, Default)]
+pub struct Scan {
+    pub packets: Vec<Packet>,
+    pub gaps: Vec<Gap>,
+    pub covered: usize,
+    pub total: usize,
+}
+
+impl Scan {
+    /// Доля разобранных байт в процентах.
+    pub fn coverage(&self) -> f64 {
+        if self.total == 0 {
+            return 0.0;
         }
-        out.push((t, &buf[q..q + s as usize]));
-        p = q + s as usize;
+        self.covered as f64 * 100.0 / self.total as f64
+    }
+
+    pub fn lost(&self) -> usize {
+        self.gaps.iter().map(|g| g.len).sum()
+    }
+}
+
+/// Типы выше этого значения считаются мусором при поиске синхронизации.
+/// Наблюдаемые реальные типы — до 30513; запас берём с большим округлением.
+const MAX_TYPE: u32 = 0x000F_FFFF;
+/// Сколько байт вперёд ищем следующий корректный пакет.
+const RESYNC_WINDOW: usize = 64 * 1024;
+
+/// Разобрать заголовок пакета по смещению `p`.
+/// Возвращает (тип, смещение тела, конец пакета).
+fn parse_at(buf: &[u8], p: usize) -> Option<(u32, usize, usize)> {
+    let (t, q) = cuint(buf, p)?;
+    if t > MAX_TYPE {
+        return None;
+    }
+    let (s, q) = cuint(buf, q)?;
+    let end = q.checked_add(s as usize)?;
+    if end > buf.len() {
+        return None;
+    }
+    Some((t, q, end))
+}
+
+/// Проверить, что по смещению `p` подряд идут `n` корректных пакетов.
+/// Конец буфера считается корректным завершением, чтобы не терять последний пакет.
+fn chain_ok(buf: &[u8], p: usize, n: usize) -> bool {
+    let mut cur = p;
+    for _ in 0..n {
+        match parse_at(buf, cur) {
+            Some((_, _, end)) => {
+                if end == buf.len() {
+                    return true;
+                }
+                cur = end;
+            }
+            None => return false,
+        }
+    }
+    true
+}
+
+/// Разобрать поток с восстановлением синхронизации.
+///
+/// Раньше парсер просто останавливался на первом же сбое и терял весь остаток
+/// потока (в реальной записи — до 98% s2c). Теперь при сбое ищем ближайшее
+/// место, где снова идут подряд корректные пакеты, а потерянный участок
+/// записываем в `gaps` и учитываем в покрытии.
+pub fn scan(buf: &[u8]) -> Scan {
+    let mut out = Scan {
+        total: buf.len(),
+        ..Default::default()
+    };
+    let mut p = 0usize;
+    // После потери синхронизации одиночный пакет доверяем без проверки соседа:
+    // иначе первый корректный пакет перед мусором тоже считался бы потерей.
+    let mut after_gap = true;
+    while p < buf.len() {
+        if let Some((t, body, end)) = parse_at(buf, p) {
+            if end == buf.len() || after_gap || chain_ok(buf, end, 1) {
+                out.packets.push(Packet {
+                    offset: p,
+                    kind: t,
+                    body,
+                    len: end - body,
+                });
+                out.covered += end - p;
+                p = end;
+                after_gap = false;
+                continue;
+            }
+        }
+        // Сбой: ищем ближайшую точку, где снова минимум два пакета подряд.
+        let limit = (p + RESYNC_WINDOW).min(buf.len());
+        let mut q = p + 1;
+        let mut found = None;
+        while q < limit {
+            if chain_ok(buf, q, 2) {
+                found = Some(q);
+                break;
+            }
+            q += 1;
+        }
+        let end = found.unwrap_or(limit).max(p + 1);
+        out.gaps.push(Gap {
+            offset: p,
+            len: end - p,
+        });
+        p = end;
+        after_gap = true;
     }
     out
+}
+
+/// Совместимая обёртка: только пакеты, без потерь.
+pub fn packets(buf: &[u8]) -> Vec<(u32, &[u8])> {
+    scan(buf)
+        .packets
+        .into_iter()
+        .map(|p| (p.kind, &buf[p.body..p.body + p.len]))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cu(v: u32) -> Vec<u8> {
+        if v < 0x80 {
+            vec![v as u8]
+        } else if v < 0x4000 {
+            vec![0x80 | (v >> 8) as u8, v as u8]
+        } else if v < 0x2000_0000 {
+            vec![
+                0xC0 | (v >> 24) as u8,
+                (v >> 16) as u8,
+                (v >> 8) as u8,
+                v as u8,
+            ]
+        } else {
+            vec![
+                0xE0,
+                (v >> 24) as u8,
+                (v >> 16) as u8,
+                (v >> 8) as u8,
+                v as u8,
+            ]
+        }
+    }
+
+    fn packet(kind: u32, body: &[u8]) -> Vec<u8> {
+        let mut v = cu(kind);
+        v.extend(cu(body.len() as u32));
+        v.extend_from_slice(body);
+        v
+    }
+
+    #[test]
+    fn scan_reads_clean_stream_with_full_coverage() {
+        let mut buf = Vec::new();
+        buf.extend(packet(100, &[1, 2, 3]));
+        buf.extend(packet(200, &[]));
+        buf.extend(packet(0x451, &[9; 10]));
+        let s = scan(&buf);
+        assert_eq!(s.packets.len(), 3);
+        assert_eq!(s.gaps.len(), 0);
+        assert_eq!(s.covered, buf.len());
+        assert!((s.coverage() - 100.0).abs() < 1e-9);
+        assert_eq!(packets(&buf).len(), 3);
+    }
+
+    #[test]
+    fn scan_resyncs_after_garbage_and_reports_gap() {
+        let mut buf = Vec::new();
+        buf.extend(packet(100, &[1, 2, 3]));
+        let first_len = buf.len();
+        // Мусор, который раньше останавливал парсер навсегда.
+        buf.extend([0xFF; 7]);
+        let second = packet(200, &[7; 4]);
+        let third = packet(201, &[8; 4]);
+        buf.extend(&second);
+        buf.extend(&third);
+        let s = scan(&buf);
+        assert_eq!(s.packets.len(), 3);
+        assert_eq!(s.packets[0].kind, 100);
+        assert_eq!(s.packets[1].kind, 200);
+        assert_eq!(s.packets[2].kind, 201);
+        assert_eq!(s.gaps.len(), 1);
+        assert_eq!(s.gaps[0].offset, first_len);
+        assert_eq!(s.gaps[0].len, 7);
+        assert_eq!(s.covered, buf.len() - 7);
+        assert!(s.coverage() < 100.0);
+    }
+
+    #[test]
+    fn scan_rejects_absurd_type() {
+        // 0x09020002 раньше принимался за тип и ломал весь дальнейший разбор.
+        let mut buf = vec![0xC9, 0xFF, 0xFF, 0xFF, 0xFF];
+        buf.extend(packet(300, &[1]));
+        buf.extend(packet(301, &[2]));
+        let s = scan(&buf);
+        assert_eq!(s.packets.len(), 2);
+        assert_eq!(s.gaps[0].offset, 0);
+        assert_eq!(s.gaps[0].len, 5);
+        assert!(s.packets.iter().all(|p| p.kind < MAX_TYPE));
+    }
+
+    #[test]
+    fn scan_handles_empty_and_truncated() {
+        assert_eq!(scan(&[]).packets.len(), 0);
+        let mut buf = cu(100);
+        buf.extend(cu(50));
+        buf.extend([1, 2, 3]); // тело обещано длиннее, чем есть
+        let s = scan(&buf);
+        assert_eq!(s.packets.len(), 0);
+        assert_eq!(s.gaps.len(), 1);
+    }
 }

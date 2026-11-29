@@ -65,6 +65,22 @@ pub struct Analysis {
     pub first_offset: usize,
     pub last_offset: usize,
     pub s2c_len: usize,
+    /// Покрытие разбора s2c: сколько байт заняли корректные GNET-пакеты.
+    /// Если покрытие низкое, разбор боя неполный — это видно в отчёте.
+    pub s2c_covered: usize,
+    pub s2c_packets: usize,
+    pub s2c_gaps: usize,
+    pub s2c_lost: usize,
+}
+
+impl Analysis {
+    /// Доля разобранных байт s2c в процентах.
+    pub fn coverage(&self) -> f64 {
+        if self.s2c_len == 0 {
+            return 0.0;
+        }
+        self.s2c_covered as f64 * 100.0 / self.s2c_len as f64
+    }
 }
 
 fn read_u32(d: &[u8], at: usize) -> u32 {
@@ -95,6 +111,11 @@ pub fn analyze(s2c: &[u8], c2s: &[u8]) -> Analysis {
         s2c_len: s2c.len(),
         ..Default::default()
     };
+    let scan = crate::gnet::scan(s2c);
+    a.s2c_covered = scan.covered;
+    a.s2c_packets = scan.packets.len();
+    a.s2c_gaps = scan.gaps.len();
+    a.s2c_lost = scan.lost();
     let mut by_skill: BTreeMap<u32, SkillStat> = BTreeMap::new();
     let mut by_target: BTreeMap<u32, TargetStat> = BTreeMap::new();
 

@@ -145,26 +145,37 @@ pub fn dump_stream(
     markers_csv: &mut String,
 ) {
     for (stream, buf) in [("s2c", s2c), ("c2s", c2s)] {
+        let scan = gnet::scan(buf);
         // GNET packets
         let mut tmap = types
             .entry(format!("{}|{}", stream_name, stream))
             .or_default()
             .clone();
-        for (t, _) in gnet::packets(buf) {
-            *tmap.entry(t).or_insert(0) += 1;
+        for p in &scan.packets {
+            *tmap.entry(p.kind).or_insert(0) += 1;
         }
         types.insert(format!("{}|{}", stream_name, stream), tmap);
-        for (offset, t, len, head) in iter_packets(buf) {
-            let known = if known_type(t) { 1 } else { 0 };
+        for p in &scan.packets {
+            let known = if known_type(p.kind) { 1 } else { 0 };
             packets_csv.push_str(&format!(
                 "{};{};{};{};{};{};{}\n",
                 csv(stream_name),
                 stream,
-                offset,
-                t,
-                len,
+                p.offset,
+                p.kind,
+                p.len,
                 known,
-                head
+                hex_head(&buf[p.body..p.body + p.len], 16)
+            ));
+        }
+        // Потерянные участки: где парсер потерял синхронизацию и сколько байт.
+        for g in &scan.gaps {
+            out.push_str(&format!(
+                "потеря синхронизации: {} {} по смещению {} ({} байт)\n",
+                csv(stream_name),
+                stream,
+                g.offset,
+                g.len
             ));
         }
         // markers
@@ -182,27 +193,6 @@ pub fn dump_stream(
         }
         let _ = out;
     }
-}
-
-fn iter_packets(buf: &[u8]) -> Vec<(usize, u32, usize, String)> {
-    let mut out = Vec::new();
-    let mut p = 0usize;
-    while p < buf.len() {
-        let start = p;
-        let Some((t, q)) = gnet::cuint(buf, p) else {
-            break;
-        };
-        let Some((s, q)) = gnet::cuint(buf, q) else {
-            break;
-        };
-        if q + s as usize > buf.len() {
-            break;
-        }
-        let body = &buf[q..q + s as usize];
-        out.push((start, t, s as usize, hex_head(body, 16)));
-        p = q + s as usize;
-    }
-    out
 }
 
 pub fn dump(dir: &Path, s2c: &[u8], c2s: &[u8]) -> Result<std::path::PathBuf, String> {
@@ -321,9 +311,60 @@ pub fn dump(dir: &Path, s2c: &[u8], c2s: &[u8]) -> Result<std::path::PathBuf, St
     }
     fs::write(out.join("damage.csv"), dmg).map_err(|e| e.to_string())?;
 
+    // Покрытие разбора: сколько байт потока реально разобрано.
+    let mut cov = String::from("connection;stream;bytes;covered;percent;packets;gaps;lost_bytes\n");
+    let mut notes_cov = String::new();
+    let mut add_cov = |label: &str, stream: &str, buf: &[u8]| {
+        let s = gnet::scan(buf);
+        cov.push_str(&format!(
+            "{};{};{};{};{:.2};{};{};{}\n",
+            label,
+            stream,
+            buf.len(),
+            s.covered,
+            s.coverage(),
+            s.packets.len(),
+            s.gaps.len(),
+            s.lost()
+        ));
+        notes_cov.push_str(&format!(
+            "- `{}` {}: {:.2}% ({} из {} байт, пакетов {}, потерь {} — {} байт)\n",
+            stream,
+            label,
+            s.coverage(),
+            s.covered,
+            buf.len(),
+            s.packets.len(),
+            s.gaps.len(),
+            s.lost()
+        ));
+    };
+    add_cov("main", "s2c", s2c);
+    add_cov("main", "c2s", c2s);
+    let conns = dir.join("connections");
+    if let Ok(rd) = fs::read_dir(&conns) {
+        let mut names: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+        names.sort();
+        for cdir in names {
+            if !cdir.is_dir() {
+                continue;
+            }
+            let name = cdir
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let cs2c = fs::read(cdir.join("s2c.bin")).unwrap_or_default();
+            let cc2s = fs::read(cdir.join("c2s.bin")).unwrap_or_default();
+            add_cov(&name, "s2c", &cs2c);
+            add_cov(&name, "c2s", &cc2s);
+        }
+    }
+    fs::write(out.join("coverage.csv"), cov).map_err(|e| e.to_string())?;
+
     let notes = NOTES
         .replace("{S2C}", &s2c.len().to_string())
-        .replace("{C2S}", &c2s.len().to_string());
+        .replace("{C2S}", &c2s.len().to_string())
+        .replace("{COVERAGE}", &notes_cov);
     fs::write(out.join("NOTES.md"), notes).map_err(|e| e.to_string())?;
 
     Ok(out)
@@ -333,6 +374,13 @@ const NOTES: &str = r#"# pwtool dump — всё, что есть, без пот�
 
 s2c.bin={S2C} байт, c2s.bin={C2S} байт.
 
+## Покрытие разбора (честно)
+
+Доля байт потока, для которых найден корректный заголовок GNET-пакета.
+Если покрытие низкое, разбор неполный: парсер восстановил синхронизацию, но
+участки между пакетами не разобраны (см. `coverage.csv`, `gaps`).
+
+{COVERAGE}
 ## Что УЖЕ извлекается в программе
 - **клан / клановый список**: `clan.csv` (id, ник, титул, уровень, класс, должность, доблесть), `source=s2c`, маркер `0x7b60e130`
 - **гильдии**: `guilds.csv` (id, название, участников), маркер `0x7b60e130`

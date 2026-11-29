@@ -16,6 +16,7 @@ mod keys;
 mod monitor;
 mod mppc;
 mod net;
+mod probe;
 mod reports;
 mod skill_names;
 mod tables;
@@ -81,6 +82,8 @@ fn help() {
   pwtool traffic <папка> [out.csv]  история гильдии прямо в s2c.bin -> CSV
   pwtool damage <папка> [out.csv]   разбор боя по s2c.bin -> CSV
   pwtool reports                   все разборы в PWtool\ одним списком
+  pwtool probe [процесс] [N]       снимок памяти клиента ТОЛЬКО ЧТЕНИЕ: ID, имена,
+                                   тип, уровень, HP; N — сколько снимков подряд
   pwtool check                     проверка окружения (pwcap, права, адаптеры, брандмауэр)
 
 Первый раз запись нужно начать ДО входа в игру: ключ берётся из рукопожатия
@@ -215,6 +218,11 @@ fn console(a: &[String]) -> Result<(), String> {
                 }
             }
         }
+        Some("probe") => {
+            let process = a.get(1).map(|s| s.as_str()).unwrap_or("elementclient.exe");
+            let count = a.get(2).and_then(|s| s.parse::<usize>().ok()).unwrap_or(1);
+            probe::run(process, count)?;
+        }
         Some("check") => {
             println!("Проверка окружения PWtool");
             println!(
@@ -249,6 +257,15 @@ fn console(a: &[String]) -> Result<(), String> {
             }
             println!("  папка программы: {}", actions::app_dir().display());
             println!("  папка PWtool:    {}", workspace::root_text());
+            let p = probe::self_check();
+            println!(
+                "  probe: пресет {} · цепочки игроков {} / мобов {} · счётчик {}",
+                p["base"], p["players_chain"], p["mobs_chain"], p["count"]
+            );
+            println!(
+                "  probe: настройки {} (только чтение; адреса — под конкретную сборку клиента)",
+                probe::Offsets::path().display()
+            );
         }
         Some("faction") => {
             let dir = PathBuf::from(a.get(1).map(|s| s.as_str()).unwrap_or("."));
@@ -343,6 +360,15 @@ fn console(a: &[String]) -> Result<(), String> {
                 an.total,
                 an.skills.len(),
                 an.targets.len()
+            );
+            println!(
+                "покрытие s2c: {:.2}% ({} из {} байт, пакетов {}, потерь {} — {} байт)",
+                an.coverage(),
+                an.s2c_covered,
+                an.s2c_len,
+                an.s2c_packets,
+                an.s2c_gaps,
+                an.s2c_lost
             );
             let names = skill_names::Book::load();
             for s in &an.skills {

@@ -61,6 +61,11 @@ enum Job {
     Blocks {
         blocks: Vec<faction::Block>,
     },
+    Probe {
+        dir: PathBuf,
+        summary: String,
+        errors: Vec<String>,
+    },
     Error(String),
 }
 
@@ -264,6 +269,9 @@ struct App {
     /// Открытый файл вместе с загруженным содержимым (или ошибкой чтения).
     report_preview: Option<(PathBuf, Result<reports::Preview, String>)>,
     report_grid: datagrid::DataGrid,
+    // снимок памяти клиента игры (только чтение)
+    probe_process: String,
+    probe_note: String,
     /// Панели настройки вида открываются независимо для каждой таблицы.
     grid_settings: bool,
     hist_grid_settings: bool,
@@ -368,6 +376,8 @@ impl App {
             report_kind: "все".into(),
             report_preview: None,
             report_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
+            probe_process: "elementclient.exe".into(),
+            probe_note: String::new(),
             grid_settings: false,
             hist_grid_settings: false,
             dmg_grid_settings: false,
@@ -605,7 +615,7 @@ impl App {
                     Err(e) => self.say(format!("не удалось сохранить разбор боя: {}", e)),
                 }
                 let body = format!(
-                    "Источник: `{}`\n\n## Сводка\n\n| Показатель | Значение |\n|---|---:|\n| Ударов | {} |\n| Суммарный урон | {} |\n| Навыков | {} |\n| Целей | {} |\n| Применений навыков | {} |\n| Диапазон смещений | {} — {} |\n\n## По навыкам\n\n{}\n",
+                    "Источник: `{}`\n\n## Сводка\n\n| Показатель | Значение |\n|---|---:|\n| Ударов | {} |\n| Суммарный урон | {} |\n| Навыков | {} |\n| Целей | {} |\n| Применений навыков | {} |\n| Диапазон смещений | {} — {} |\n| Покрытие s2c | {:.2}% ({} из {} байт) |\n| Пакетов / потерь | {} / {} |\n\n## По навыкам\n\n{}\n",
                     source,
                     hits,
                     total,
@@ -614,6 +624,11 @@ impl App {
                     analysis.skill_uses,
                     analysis.first_offset,
                     analysis.last_offset,
+                    analysis.coverage(),
+                    analysis.s2c_covered,
+                    analysis.s2c_len,
+                    analysis.s2c_packets,
+                    analysis.s2c_lost,
                     skill_rows.join("\n")
                 );
                 match reports::save_text("разбор_боя", &body) {
@@ -669,6 +684,21 @@ impl App {
                         }
                     }
                 }
+            }
+            Job::Probe {
+                dir,
+                summary,
+                errors,
+            } => {
+                self.busy = false;
+                for line in summary.lines() {
+                    self.say(line.to_string());
+                }
+                for e in &errors {
+                    self.say(format!("probe: {}", e));
+                }
+                self.probe_note = format!("снимок: {}", dir.display());
+                self.saved_report(&dir.join("client_snapshot.md"), "снимок клиента");
             }
             Job::Error(e) => {
                 self.busy = false;
@@ -781,6 +811,36 @@ impl App {
                     .ok_or_else(|| format!("в папке {} нет s2c.bin", dir.display()))?;
                 let blocks = faction::find_blocks(&s2c, time::now_unix() as u32);
                 Ok(Job::Blocks { blocks })
+            })();
+            let _ = tx.send(job.unwrap_or_else(Job::Error));
+        });
+    }
+
+    /// Снять структуры локального клиента игры. Только чтение.
+    fn start_probe(&mut self) {
+        let process = self.probe_process.trim().to_string();
+        if process.is_empty() {
+            self.say("укажите имя процесса игры, например elementclient.exe");
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.busy = true;
+        self.say(format!(
+            "снимок клиента {} (только чтение памяти) ...",
+            process
+        ));
+        std::thread::spawn(move || {
+            let job = (|| -> Result<Job, String> {
+                let snap = crate::probe::snapshot(&process)?;
+                let summary = snap.summary();
+                let errors = snap.errors.clone();
+                let dir = crate::probe::save(&snap)?;
+                Ok(Job::Probe {
+                    dir,
+                    summary,
+                    errors,
+                })
             })();
             let _ = tx.send(job.unwrap_or_else(Job::Error));
         });
@@ -2927,6 +2987,55 @@ impl App {
                 ui.label("Живой лог ниже + в журнале. Открой `PWtool\\Записи\\<сессия>` для s2c/c2s/dump.");
             },
         );
+        Self::card(
+            ui,
+            "Клиент игры: ID, имена, HP (только чтение)",
+            |ui| {
+                ui.label(
+                    "Снимок памяти связывает сетевые ID с именем, типом, уровнем и HP. \
+                 Это проверка «кто есть кто», а не замена разбору трафика.",
+                );
+                ui.label(
+                RichText::new(
+                    "Только OpenProcess(PROCESS_VM_READ) + ReadProcessMemory: без записи, DLL и хуков. \
+                     Если игра запущена от администратора, PWtool тоже нужен запуск от администратора.",
+                )
+                .small()
+                .color(MUTED),
+            );
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label("Процесс игры:");
+                    ui.add_sized(
+                        [220.0, 24.0],
+                        egui::TextEdit::singleline(&mut self.probe_process)
+                            .hint_text("elementclient.exe"),
+                    );
+                    let b = egui::Button::new(RichText::new("сделать снимок").strong())
+                        .fill(Color32::from_rgb(46, 120, 90));
+                    if ui.add(b).clicked() {
+                        self.start_probe();
+                    }
+                    if ui.button("папка Снимки").clicked() {
+                        match actions::open_folder(&workspace::ensure_dir(&workspace::snapshots()))
+                        {
+                            Ok(()) => self.say("открыта папка Снимки"),
+                            Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                        }
+                    }
+                });
+                if !self.probe_note.is_empty() {
+                    ui.label(RichText::new(&self.probe_note).small().color(ACCENT));
+                }
+                ui.label(
+                RichText::new(
+                    "Адреса — в PWtool\\client_offsets.ini; пресет помечен как кандидат под конкретную 32-битную сборку.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            },
+        );
         Self::card(ui, "Живой лог", |ui| {
             ui.label(
                 RichText::new(
@@ -3105,6 +3214,31 @@ impl App {
                     .small()
                     .color(MUTED),
                 );
+                let cov = a.coverage();
+                let cov_color = if cov >= 99.0 {
+                    GOOD
+                } else if cov >= 80.0 {
+                    WARN
+                } else {
+                    BAD
+                };
+                ui.label(
+                    RichText::new(format!(
+                        "покрытие разбора s2c: {:.2}% · пакетов {} · потерь {} ({} байт)",
+                        cov, a.s2c_packets, a.s2c_gaps, a.s2c_lost
+                    ))
+                    .small()
+                    .color(cov_color),
+                );
+                if cov < 99.0 {
+                    ui.label(
+                        RichText::new(
+                            "Разбор неполный: часть потока не удалось разобрать. Полный список потерь — `dump\\coverage.csv`.",
+                        )
+                        .small()
+                        .color(WARN),
+                    );
+                }
                 if self.skill_names.is_empty() {
                     ui.label(
                         RichText::new(
