@@ -317,8 +317,8 @@ pub fn channel_info(kind: &str, id: &str, aliases: &[Alias]) -> String {
     }
 }
 
-/// 33 элемента панели смайлов/эмоций из `interfaces.pck` (actionpop.xml).
-/// Названия подтверждены localization, значок — условная подстановка PWtool.
+/// 33 действия персонажа из `interfaces.pck` (actionpop.xml), НЕ чат-смайлы.
+/// Названия подтверждены локализацией, значок — условная подстановка PWtool.
 pub fn default_emotes() -> Vec<Emote> {
     const ITEMS: [(&str, &str, &str); 33] = [
         ("FaceCmd_01", "Помахать", "🙋"),
@@ -361,15 +361,15 @@ pub fn default_emotes() -> Vec<Emote> {
             marker: (*marker).into(),
             name: (*name).into(),
             glyph: (*glyph).into(),
-            status: "подтверждено: панель, значок условный".into(),
+            status: "подтверждено: действие персонажа, значок условный".into(),
             source: "interfaces.pck / actionpop.xml + configs_ru_strings.txt".into(),
         })
         .collect()
 }
 
-/// Таблица смайлов: пользователь может править её сам.
+/// Действия персонажа для подстановки по явным маркерам: файл правит пользователь.
 pub fn load_emotes() -> Vec<Emote> {
-    let path = workspace::root().join("chat_emotes.csv");
+    let path = workspace::root().join("character_actions.csv");
     let Ok(bytes) = fs::read(&path) else {
         return default_emotes();
     };

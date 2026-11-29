@@ -764,7 +764,7 @@ impl App {
                 self.chat_sel = None;
                 self.fill_chat_grid();
                 self.say(format!(
-                    "чат загружен: {} записей из {} (смайлов: {})",
+                    "чат загружен: {} записей из {} (действий: {})",
                     n,
                     loaded_from,
                     self.chat_emotes.len()
@@ -1084,7 +1084,7 @@ impl eframe::App for App {
                 (4, Tab::Table, "▦", "Таблицы", "CSV, поиск, экспорт"),
                 (5, Tab::History, "♜", "История гильдии", "файлы и поиск в трафике"),
                 (6, Tab::Damage, "⚔", "Разбор боя", "урон, навыки, цели"),
-                (7, Tab::Chat, "☷", "Чат", "каналы, смайлы, лента"),
+                (7, Tab::Chat, "☷", "Чат", "каналы, действия, лента"),
             ] {
                 let active = self.tab == tab;
                 let btn = egui::Button::new(RichText::new(format!("{}  {}", icon, title)).strong())
@@ -1583,7 +1583,7 @@ impl App {
                 (
                     "☷",
                     "Чат",
-                    "Лента из Разбора боя: каналы, поиск, смайлы панели и честные ID.",
+                    "Лента из Разбора боя: каналы, поиск, действия персонажа и честные ID.",
                     Tab::Chat,
                 ),
                 (
@@ -3012,7 +3012,7 @@ impl App {
             ui,
             "☷",
             "Чат",
-            "Шаг 7: лента сообщений из разбора, каналы с честными ID и смайлы панели Perfect World.",
+            "Шаг 7: лента сообщений из разбора, каналы с честными ID и действия персонажа Perfect World.",
         );
 
         Self::card(ui, "Отчёт чата", |ui| {
@@ -3054,7 +3054,7 @@ impl App {
             Self::card(ui, "Отчёт не загружен", |ui| {
                 ui.label(
                     RichText::new(
-                        "Запустите разбор чата или укажите готовый чат_весь.csv. Каналы и смайлы хранятся в PWtool\\chat_channels.csv и PWtool\\chat_emotes.csv.",
+                        "Запустите разбор чата или укажите готовый чат_весь.csv. Каналы — PWtool\\chat_channels.csv, действия персонажа — PWtool\\character_actions.csv.",
                     )
                     .color(MUTED),
                 );
@@ -3280,17 +3280,17 @@ impl App {
             }
         }
 
-        Self::card(ui, "Смайлы и каналы", |ui| {
+        Self::card(ui, "Действия и каналы", |ui| {
             ui.label(
                 RichText::new(
-                    "Подстановка только по явным маркерам FaceCmd_NN / [Название]. PUA и <теги> смайлами не объявляются.",
+                    "FaceCmd_NN — действия персонажа, не чат-смайлы. PUA и <теги> смайлами не объявляются.",
                 )
                 .small()
                 .color(MUTED),
             );
             ui.collapsing(
                 format!(
-                    "Смайлы панели: {} (названия из игры)",
+                    "Действия персонажа: {} (названия из игры)",
                     self.chat_emotes.len()
                 ),
                 |ui| {
