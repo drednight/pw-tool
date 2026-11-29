@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 
-use crate::{actions, damage, datagrid, faction, fmt, history, monitor, time, workspace};
+use crate::{
+    actions, chat, csv, damage, datagrid, faction, fmt, history, monitor, time, workspace,
+};
 
 const ACCENT: Color32 = Color32::from_rgb(96, 165, 250);
 const BG: Color32 = Color32::from_rgb(13, 15, 21);
@@ -32,6 +34,7 @@ enum Tab {
     Table,
     History,
     Damage,
+    Chat,
     Settings,
 }
 
@@ -237,10 +240,22 @@ struct App {
     dmg: Option<damage::Analysis>,
     dmg_grid: datagrid::DataGrid,
     dmg_view: DmgView,
+    // просмотр чата из готового разбора
+    chat_path: String,
+    chat: Option<chat::Log>,
+    chat_aliases: Vec<chat::Alias>,
+    chat_emotes: Vec<chat::Emote>,
+    chat_kind: String,
+    chat_channel: String,
+    chat_show_markup: bool,
+    chat_table: bool,
+    chat_sel: Option<usize>,
+    chat_grid: datagrid::DataGrid,
     /// Панели настройки вида открываются независимо для каждой таблицы.
     grid_settings: bool,
     hist_grid_settings: bool,
     dmg_grid_settings: bool,
+    chat_grid_settings: bool,
     /// Иконка в трее: приложение может оставаться в памяти после закрытия окна.
     tray: crate::tray::Tray,
     /// Закрытие окна сворачивает приложение в трей, а не завершает его.
@@ -320,9 +335,20 @@ impl App {
             dmg: None,
             dmg_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
             dmg_view: DmgView::Skills,
+            chat_path: chat::default_path().to_string_lossy().into_owned(),
+            chat: None,
+            chat_aliases: chat::load_aliases(),
+            chat_emotes: chat::load_emotes(),
+            chat_kind: "все".into(),
+            chat_channel: "все".into(),
+            chat_show_markup: false,
+            chat_table: false,
+            chat_sel: None,
+            chat_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
             grid_settings: false,
             hist_grid_settings: false,
             dmg_grid_settings: false,
+            chat_grid_settings: false,
             tray: crate::tray::Tray::new(),
             close_to_tray: workspace::read_setting("window", "close_to_tray", true),
             hidden: false,
@@ -338,6 +364,11 @@ impl App {
         app.grid.load_layout(&layout, "grid_tables");
         app.hist_grid.load_layout(&layout, "grid_history");
         app.dmg_grid.load_layout(&layout, "grid_damage");
+        app.chat_grid.load_layout(&layout, "grid_chat");
+        if chat::default_path().exists() {
+            let path = chat::default_path();
+            app.load_chat(&path);
+        }
         app.start_monitor();
         app
     }
@@ -459,6 +490,10 @@ impl App {
                 }
                 self.load_table_files(&dir, "clan.csv");
                 self.dmg_dir = dir.to_string_lossy().into_owned();
+                let chat_path = chat::default_path();
+                if chat_path.exists() {
+                    self.load_chat(&chat_path);
+                }
                 workspace::describe(
                     &dir,
                     &format!("расшифровка {}", saved_src),
@@ -714,6 +749,91 @@ impl App {
         self.dmg_grid.set_rows(header, rows);
     }
 
+    /// Загрузить готовый отчёт чата. Парсится быстро, без фоновой задачи.
+    fn load_chat(&mut self, path: &Path) {
+        match chat::Log::load(path) {
+            Ok(log) => {
+                let n = log.messages.len();
+                let loaded_from = log.path.display().to_string();
+                self.chat_path = path.to_string_lossy().into_owned();
+                self.chat_aliases = chat::load_aliases();
+                self.chat_emotes = chat::load_emotes();
+                self.chat = Some(log);
+                self.chat_kind = "все".into();
+                self.chat_channel = "все".into();
+                self.chat_sel = None;
+                self.fill_chat_grid();
+                self.say(format!(
+                    "чат загружен: {} записей из {} (смайлов: {})",
+                    n,
+                    loaded_from,
+                    self.chat_emotes.len()
+                ));
+            }
+            Err(e) => self.say(format!("ошибка чата: {}", e)),
+        }
+    }
+
+    /// Индексы сообщений после фильтра по типу, каналу и поиску.
+    fn chat_indices(&self) -> Vec<usize> {
+        let Some(log) = &self.chat else {
+            return Vec::new();
+        };
+        let q = self.chat_grid.filter.trim().to_lowercase();
+        log.messages
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                if self.chat_kind != "все" && m.kind != self.chat_kind {
+                    return false;
+                }
+                if self.chat_channel != "все" && chat::channel_key(m) != self.chat_channel {
+                    return false;
+                }
+                if q.is_empty() {
+                    return true;
+                }
+                let label = chat::channel_label(&m.kind, &m.channel, &self.chat_aliases);
+                m.time.to_lowercase().contains(&q)
+                    || m.author.to_lowercase().contains(&q)
+                    || m.text.to_lowercase().contains(&q)
+                    || label.to_lowercase().contains(&q)
+                    || m.offset.to_lowercase().contains(&q)
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    fn fill_chat_grid(&mut self) {
+        let rows = if let Some(log) = &self.chat {
+            let indices = self.chat_indices();
+            log.rows_for(&indices, &self.chat_emotes, self.chat_show_markup)
+        } else {
+            Vec::new()
+        };
+        let header: Vec<String> = chat::HEADER.iter().map(|s| s.to_string()).collect();
+        self.chat_grid.set_rows(header, rows);
+    }
+
+    /// Экспорт того, что сейчас видно в ленте.
+    fn export_chat(&mut self, path: &Path) {
+        let rows = if let Some(log) = &self.chat {
+            let indices = self.chat_indices();
+            log.rows_for(&indices, &self.chat_emotes, self.chat_show_markup)
+        } else {
+            return;
+        };
+        let header: Vec<String> = chat::HEADER.iter().map(|s| s.to_string()).collect();
+        match csv::write(path, &header, &rows) {
+            Ok(()) => self.say(format!(
+                "чат выгружен: {} ({} строк)",
+                path.display(),
+                rows.len()
+            )),
+            Err(e) => self.say(format!("ошибка выгрузки чата: {}", e)),
+        }
+    }
+
     fn load_table_files(&mut self, dir: &Path, prefer: &str) {
         let mut files: Vec<PathBuf> = fs::read_dir(dir)
             .ok()
@@ -964,6 +1084,7 @@ impl eframe::App for App {
                 (4, Tab::Table, "▦", "Таблицы", "CSV, поиск, экспорт"),
                 (5, Tab::History, "♜", "История гильдии", "файлы и поиск в трафике"),
                 (6, Tab::Damage, "⚔", "Разбор боя", "урон, навыки, цели"),
+                (7, Tab::Chat, "☷", "Чат", "каналы, смайлы, лента"),
             ] {
                 let active = self.tab == tab;
                 let btn = egui::Button::new(RichText::new(format!("{}  {}", icon, title)).strong())
@@ -998,7 +1119,7 @@ impl eframe::App for App {
             }
             if !compact {
                 ui.label(
-                    RichText::new("7    трей, вид окна").small().color(MUTED),
+                    RichText::new("8    трей, вид окна").small().color(MUTED),
                 );
             }
 
@@ -1079,6 +1200,7 @@ impl eframe::App for App {
                         Tab::Table => self.table_ui(ui),
                         Tab::History => self.history_ui(ui),
                         Tab::Damage => self.damage_ui(ui),
+                        Tab::Chat => self.chat_ui(ui),
                         Tab::Settings => self.settings_ui(ui),
                     }
                     ui.add_space(16.0);
@@ -1372,7 +1494,7 @@ impl App {
             ui,
             "◈",
             "PWtool — все возможности в одном окне",
-            "От захвата трафика до таблиц, истории гильдии и разбора боя. Выберите задачу или пройдите шаги по порядку.",
+            "От захвата трафика до таблиц, истории гильдии, разбора боя и чата. Выберите задачу или пройдите шаги по порядку.",
         );
 
         Self::card(ui, "Главное", |ui| {
@@ -1394,13 +1516,14 @@ impl App {
                     (4, "Таблицы", Tab::Table),
                     (5, "История", Tab::History),
                     (6, "Бой", Tab::Damage),
+                    (7, "Чат", Tab::Chat),
                 ] {
                     let b = egui::Button::new(format!("{}. {}", n, title))
                         .min_size(Vec2::new(96.0, 24.0));
                     if ui.add(b).clicked() {
                         self.tab = tab;
                     }
-                    if n < 6 {
+                    if n < 7 {
                         ui.label(RichText::new("→").small().color(MUTED));
                     }
                 }
@@ -1414,7 +1537,7 @@ impl App {
                     .color(MUTED),
             );
             ui.add_space(6.0);
-            let features: [(&str, &str, &str, Tab); 10] = [
+            let features: [(&str, &str, &str, Tab); 11] = [
                 (
                     "≋",
                     "Live-захват",
@@ -1456,6 +1579,12 @@ impl App {
                     "Разбор боя",
                     "Урон, навыки, цели и попадания по расшифрованному потоку.",
                     Tab::Damage,
+                ),
+                (
+                    "☷",
+                    "Чат",
+                    "Лента из Разбора боя: каналы, поиск, смайлы панели и честные ID.",
+                    Tab::Chat,
                 ),
                 (
                     "▤",
@@ -1906,13 +2035,19 @@ impl App {
             ui.add_space(10.0);
             Self::field_label(ui, "Запись:");
             ui.horizontal(|ui| {
+                // Ограничиваем поле по ширине: f32::INFINITY внутри horizontal
+                // съедает всё пространство, кнопка уезжает вправо, а контент
+                // становится шире окна (чёрная область при растягивании).
+                let btn_w = 112.0;
+                let field_w = (ui.available_width() - btn_w).max(180.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.pcap_file)
-                        .desired_width(f32::INFINITY)
+                        .desired_width(field_w)
                         .hint_text("файл записи"),
                 );
                 if ui.button("выбрать ...").clicked() {
                     if let Some(p) = rfd::FileDialog::new()
+                        .set_directory(workspace::ensure_dir(&workspace::recordings()))
                         .add_filter("Захват", &["pcap", "pcapng"])
                         .pick_file()
                     {
@@ -1937,13 +2072,18 @@ impl App {
             ui.add_space(6.0);
             Self::field_label(ui, "Результат:");
             ui.horizontal(|ui| {
+                let btn_w = 96.0;
+                let field_w = (ui.available_width() - btn_w).max(180.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.out_dir)
-                        .desired_width(f32::INFINITY)
+                        .desired_width(field_w)
                         .hint_text("папка результата"),
                 );
                 if ui.button("папка ...").clicked() {
-                    if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                    if let Some(d) = rfd::FileDialog::new()
+                        .set_directory(workspace::ensure_dir(&workspace::recordings()))
+                        .pick_folder()
+                    {
                         self.out_dir = d.to_string_lossy().into_owned();
                     }
                 }
@@ -2083,9 +2223,11 @@ impl App {
             ui.add_space(6.0);
             Self::field_label(ui, "Поиск:");
             ui.horizontal(|ui| {
+                let right = 330.0;
+                let field_w = (ui.available_width() - right).max(140.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.grid.filter)
-                        .desired_width(f32::INFINITY)
+                        .desired_width(field_w)
                         .hint_text("ник, титул ..."),
                 );
                 let shown = self.grid.view().len();
@@ -2157,13 +2299,17 @@ impl App {
             ui.add_space(10.0);
             Self::field_label(ui, "Папка:");
             ui.horizontal(|ui| {
+                let right = 190.0;
+                let field_w = (ui.available_width() - right).max(160.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.hist_dir)
-                        .desired_width(f32::INFINITY)
+                        .desired_width(field_w)
                         .hint_text("папка с файлами истории"),
                 );
                 if ui.button("обзор ...").clicked() {
-                    if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                    let start = faction::autodetect()
+                        .unwrap_or_else(|| workspace::ensure_dir(&workspace::history_out()));
+                    if let Some(d) = rfd::FileDialog::new().set_directory(start).pick_folder() {
                         self.hist_dir = d.to_string_lossy().into_owned();
                         self.start_history();
                     }
@@ -2443,9 +2589,11 @@ impl App {
                 ui.add_space(6.0);
                 Self::field_label(ui, "Поиск:");
                 ui.horizontal(|ui| {
+                    let right = 300.0;
+                    let field_w = (ui.available_width() - right).max(140.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.hist_grid.filter)
-                            .desired_width(f32::INFINITY)
+                            .desired_width(field_w)
                             .hint_text("ник, действие ..."),
                     );
                     let shown = self.hist_grid.view().len();
@@ -2667,13 +2815,20 @@ impl App {
             ui.add_space(10.0);
             Self::field_label(ui, "Потоки:");
             ui.horizontal(|ui| {
+                let right = 300.0;
+                let field_w = (ui.available_width() - right).max(160.0);
                 ui.add(
                     egui::TextEdit::singleline(&mut self.dmg_dir)
-                        .desired_width(f32::INFINITY)
+                        .desired_width(field_w)
                         .hint_text("папка с s2c.bin"),
                 );
                 if ui.button("папка ...").clicked() {
-                    if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                    let start = if self.out_dir.is_empty() {
+                        workspace::ensure_dir(&workspace::recordings())
+                    } else {
+                        PathBuf::from(&self.out_dir)
+                    };
+                    if let Some(d) = rfd::FileDialog::new().set_directory(start).pick_folder() {
                         self.dmg_dir = d.to_string_lossy().into_owned();
                     }
                 }
@@ -2848,6 +3003,319 @@ impl App {
                 self.dmg_grid.show(ui, "grid_damage");
             });
         }
+        self.log_ui(ui);
+    }
+
+    /// Чат из готового отчёта `Разбор боя\чат_весь.csv`.
+    fn chat_ui(&mut self, ui: &mut egui::Ui) {
+        Self::screen_header(
+            ui,
+            "☷",
+            "Чат",
+            "Шаг 7: лента сообщений из разбора, каналы с честными ID и смайлы панели Perfect World.",
+        );
+
+        Self::card(ui, "Отчёт чата", |ui| {
+            ui.label(
+                "Читается готовый CSV из `PWtool\\Разбор боя\\`. Время восстановлено по MPPC-блокам, точность — в пределах блока сжатия.",
+            );
+            ui.add_space(8.0);
+            Self::field_label(ui, "Файл:");
+            ui.horizontal(|ui| {
+                let right = 300.0;
+                let field_w = (ui.available_width() - right).max(160.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.chat_path)
+                        .desired_width(field_w)
+                        .hint_text("чат_весь.csv"),
+                );
+                if ui.button("файл ...").clicked() {
+                    if let Some(p) = rfd::FileDialog::new()
+                        .set_directory(workspace::ensure_dir(&workspace::damage_out()))
+                        .add_filter("CSV", &["csv"])
+                        .pick_file()
+                    {
+                        self.chat_path = p.to_string_lossy().into_owned();
+                    }
+                }
+                if ui.button("из Разбора боя").clicked() {
+                    self.chat_path = chat::default_path().to_string_lossy().into_owned();
+                }
+                let b = egui::Button::new(RichText::new("Загрузить").strong())
+                    .fill(Color32::from_rgb(46, 100, 160));
+                if ui.add_enabled(!self.chat_path.is_empty(), b).clicked() {
+                    let p = PathBuf::from(&self.chat_path);
+                    self.load_chat(&p);
+                }
+            });
+        });
+
+        if self.chat.is_none() {
+            Self::card(ui, "Отчёт не загружен", |ui| {
+                ui.label(
+                    RichText::new(
+                        "Запустите разбор чата или укажите готовый чат_весь.csv. Каналы и смайлы хранятся в PWtool\\chat_channels.csv и PWtool\\chat_emotes.csv.",
+                    )
+                    .color(MUTED),
+                );
+            });
+            self.log_ui(ui);
+            return;
+        }
+
+        let total = self.chat.as_ref().map(|l| l.messages.len()).unwrap_or(0);
+        let text_count = self.chat.as_ref().map(|l| l.count("1", "все")).unwrap_or(0);
+        let other_count = self.chat.as_ref().map(|l| l.count("8", "все")).unwrap_or(0);
+        let kinds = self.chat.as_ref().map(|l| l.kinds()).unwrap_or_default();
+        let pairs = self.chat.as_ref().map(|l| l.channels()).unwrap_or_default();
+        let aliases = self.chat_aliases.clone();
+
+        let before = (
+            self.chat_kind.clone(),
+            self.chat_channel.clone(),
+            self.chat_grid.filter.clone(),
+            self.chat_show_markup,
+        );
+
+        Self::card(ui, "Фильтры", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Тип:").color(MUTED));
+                let mut picked = self.chat_kind.clone();
+                egui::ComboBox::from_id_salt("chat_kind")
+                    .width(110.0)
+                    .selected_text(if picked == "все" {
+                        "все".to_string()
+                    } else {
+                        format!("тип {}", picked)
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut picked, "все".to_string(), "все");
+                        for k in &kinds {
+                            ui.selectable_value(&mut picked, k.clone(), format!("тип {}", k));
+                        }
+                    });
+                if picked != self.chat_kind {
+                    self.chat_kind = picked.clone();
+                    self.chat_channel = "все".into();
+                }
+
+                ui.label(RichText::new("Канал:").color(MUTED));
+                let mut chan = self.chat_channel.clone();
+                let selected_label = if chan == "все" {
+                    "все".to_string()
+                } else {
+                    let mut it = chan.splitn(2, '|');
+                    let k = it.next().unwrap_or("");
+                    let id = it.next().unwrap_or("");
+                    chat::channel_label(k, id, &aliases)
+                };
+                egui::ComboBox::from_id_salt("chat_channel")
+                    .width(280.0)
+                    .selected_text(selected_label)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut chan, "все".to_string(), "все каналы");
+                        for (k, id) in &pairs {
+                            if picked != "все" && k != &picked {
+                                continue;
+                            }
+                            let key = format!("{}|{}", k, id);
+                            ui.selectable_value(
+                                &mut chan,
+                                key,
+                                chat::channel_label(k, id, &aliases),
+                            )
+                            .on_hover_text(chat::channel_info(k, id, &aliases));
+                        }
+                    });
+                if chan != self.chat_channel {
+                    self.chat_channel = chan;
+                }
+
+                ui.label(RichText::new("Поиск:").color(MUTED));
+                ui.add_sized(
+                    [220.0, 24.0],
+                    egui::TextEdit::singleline(&mut self.chat_grid.filter)
+                        .hint_text("автор, текст, канал ..."),
+                );
+                ui.checkbox(&mut self.chat_show_markup, "показывать разметку / PUA")
+                    .on_hover_text("Без этой галки служебные теги и PUA-коды скрыты.");
+                ui.checkbox(&mut self.chat_table, "таблица");
+            });
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                Self::pill(ui, &format!("всего {}", total), ACCENT);
+                Self::pill(ui, &format!("тип 1: {}", text_count), GOOD);
+                Self::pill(ui, &format!("тип 8: {}", other_count), WARN);
+                ui.label(
+                    RichText::new(
+                        "Названия каналов из локализации не привязаны к числовым ID — поэтому они помечены [неизв.].",
+                    )
+                    .small()
+                    .color(MUTED),
+                );
+            });
+        });
+
+        let after = (
+            self.chat_kind.clone(),
+            self.chat_channel.clone(),
+            self.chat_grid.filter.clone(),
+            self.chat_show_markup,
+        );
+        if before != after {
+            self.fill_chat_grid();
+        }
+
+        let indices = self.chat_indices();
+        if !self.chat_table {
+            Self::card(ui, "Лента", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("показано: {}", indices.len())).color(MUTED));
+                    if ui.button("копировать").clicked() {
+                        let text = String::from_utf8_lossy(&csv::text(
+                            &chat::HEADER
+                                .iter()
+                                .map(|s| s.to_string())
+                                .collect::<Vec<_>>(),
+                            &self.chat_grid.rows,
+                        ))
+                        .into_owned();
+                        ui.ctx().copy_text(text);
+                        self.say("лента чата скопирована в буфер");
+                    }
+                    if ui.button("выгрузить CSV").clicked() {
+                        let p = workspace::damage_out().join("чат_просмотр.csv");
+                        self.export_chat(&p);
+                    }
+                    if ui.button("выгрузить в ...").clicked() {
+                        if let Some(p) = rfd::FileDialog::new()
+                            .set_file_name("чат_просмотр.csv")
+                            .save_file()
+                        {
+                            self.export_chat(&p);
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+                let log = self.chat.as_ref().unwrap();
+                let mut clicked = None;
+                egui::ScrollArea::vertical()
+                    .max_height(520.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if indices.is_empty() {
+                            ui.label(RichText::new("Сообщений по фильтру нет.").color(MUTED));
+                        }
+                        for &i in &indices {
+                            let Some(m) = log.messages.get(i) else {
+                                continue;
+                            };
+                            let label = chat::channel_label(&m.kind, &m.channel, &aliases);
+                            let text = chat::display_text(
+                                &m.text,
+                                &self.chat_emotes,
+                                self.chat_show_markup,
+                            );
+                            let author = if m.author.is_empty() {
+                                "?"
+                            } else {
+                                m.author.as_str()
+                            };
+                            let line = format!("{} │ {} │ {}: {}", m.time, label, author, text);
+                            let mut hint = chat::channel_info(&m.kind, &m.channel, &aliases);
+                            if let Some(e) = chat::marker_hint(&m.text, &self.chat_emotes) {
+                                hint.push_str("\n\n");
+                                hint.push_str(&e);
+                            }
+                            let response = ui
+                                .selectable_label(self.chat_sel == Some(i), line)
+                                .on_hover_text(hint);
+                            if response.clicked() {
+                                clicked = Some(i);
+                            }
+                        }
+                    });
+                if let Some(i) = clicked {
+                    self.chat_sel = Some(i);
+                }
+            });
+        } else {
+            Self::card(ui, "Таблица чата", |ui| {
+                if let Some(m) = Self::grid_settings_panel(
+                    ui,
+                    &mut self.chat_grid,
+                    "grid_chat",
+                    &mut self.chat_grid_settings,
+                    &workspace::table_layout_file(),
+                ) {
+                    self.say(m);
+                }
+                ui.add_space(8.0);
+                self.chat_grid.show(ui, "grid_chat");
+            });
+        }
+
+        if let Some(i) = self.chat_sel {
+            if let Some(m) = self.chat.as_ref().and_then(|l| l.messages.get(i)) {
+                Self::card(ui, "Выбранное сообщение", |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(&m.time).color(ACCENT));
+                        ui.label(
+                            RichText::new(chat::channel_label(&m.kind, &m.channel, &aliases))
+                                .color(MUTED),
+                        );
+                        ui.label(RichText::new(format!("id {}", m.id)).color(MUTED));
+                        ui.label(RichText::new(format!("@ {}", m.offset)).color(MUTED));
+                    });
+                    ui.label(RichText::new(&m.author).strong().color(HEADING));
+                    ui.label(chat::display_text(
+                        &m.text,
+                        &self.chat_emotes,
+                        self.chat_show_markup,
+                    ));
+                    if let Some(hint) = chat::marker_hint(&m.text, &self.chat_emotes) {
+                        ui.label(RichText::new(hint).small().color(MUTED));
+                    }
+                });
+            }
+        }
+
+        Self::card(ui, "Смайлы и каналы", |ui| {
+            ui.label(
+                RichText::new(
+                    "Подстановка только по явным маркерам FaceCmd_NN / [Название]. PUA и <теги> смайлами не объявляются.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            ui.collapsing(
+                format!(
+                    "Смайлы панели: {} (названия из игры)",
+                    self.chat_emotes.len()
+                ),
+                |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for e in &self.chat_emotes {
+                            ui.label(RichText::new(format!("{} {}", e.glyph, e.name)))
+                                .on_hover_text(format!("{}\n{}: {}", e.status, e.marker, e.source));
+                        }
+                    });
+                },
+            );
+            ui.collapsing(
+                "Названия каналов из локализации (ID не привязаны)",
+                |ui| {
+                    for (prefix, name) in chat::channel_reference() {
+                        if prefix.is_empty() {
+                            ui.label(RichText::new(format!("без префикса — {}", name)).small());
+                        } else {
+                            ui.label(RichText::new(format!("{} — {}", prefix, name)).small());
+                        }
+                    }
+                },
+            );
+        });
+
         self.log_ui(ui);
     }
 

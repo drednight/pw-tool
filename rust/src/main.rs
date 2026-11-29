@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod actions;
+mod chat;
 mod crypto;
 mod csv;
 mod damage;
