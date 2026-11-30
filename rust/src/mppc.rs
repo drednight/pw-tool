@@ -95,9 +95,10 @@ pub fn decode_chunk(data: &[u8], out: &mut Vec<u8>) -> (usize, usize) {
     let mut blocks = 0usize;
     let mut bad = 0usize;
     while pos + 8 <= nbits {
-        let mut hist = out.clone();
-        let (p, err) = tokens(data, pos, &mut hist, nbits);
-        *out = hist;
+        // Словарь MPPC — весь уже распакованный поток, поэтому декодируем
+        // прямо в `out`, а не в копию. Раньше здесь клонировался весь выход
+        // на каждый блок: на больших записях это давало квадратичное время.
+        let (p, err) = tokens(data, pos, out, nbits);
         match err {
             TokErr::Eob => {
                 blocks += 1;

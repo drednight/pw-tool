@@ -10,8 +10,8 @@ use std::time::Duration;
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 
 use crate::{
-    actions, chat, csv, damage, datagrid, faction, fmt, history, monitor, reports, skill_names,
-    time, workspace,
+    actions, chat, csv, damage, datagrid, faction, fmt, history, monitor, monsters, reports,
+    skill_names, time, workspace,
 };
 
 const ACCENT: Color32 = Color32::from_rgb(96, 165, 250);
@@ -255,6 +255,9 @@ struct App {
     dmg_view: DmgView,
     /// Подписи навыков: загружаются один раз из `PWtool\skills\`.
     skill_names: skill_names::Book,
+    /// Справочник монстров и снимок WID → существо (только чтение).
+    monsters: monsters::Book,
+    wids: monsters::WidMap,
     // просмотр чата из готового разбора
     chat_path: String,
     chat: Option<chat::Log>,
@@ -298,6 +301,8 @@ enum DmgView {
     Skills,
     Targets,
     Hits,
+    IncomingSkills,
+    IncomingSources,
 }
 
 impl App {
@@ -365,6 +370,8 @@ impl App {
             dmg_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
             dmg_view: DmgView::Skills,
             skill_names: skill_names::Book::load(),
+            monsters: monsters::Book::load(),
+            wids: monsters::WidMap::load_latest(),
             chat_path: chat::default_path().to_string_lossy().into_owned(),
             chat: None,
             chat_aliases: chat::load_aliases(),
@@ -595,38 +602,148 @@ impl App {
             }
             Job::Damage { analysis } => {
                 self.busy = false;
-                let hits = analysis.hits.len();
-                let total = analysis.total;
+                let out_hits = analysis.outgoing_hits();
+                let in_hits = analysis.incoming_hits();
                 self.say(format!(
-                    "разбор боя: {} ударов, суммарный урон {}",
-                    hits,
-                    fmt::num(total)
+                    "разбор боя: {} ударов (исходящих {}, входящих {}), исходящий урон {}, входящий {}",
+                    analysis.hits.len(),
+                    out_hits,
+                    in_hits,
+                    fmt::num(analysis.outgoing_total),
+                    fmt::num(analysis.incoming_total)
                 ));
                 self.fill_damage_grid(&analysis);
                 let header = damage::hits_header();
                 let rows: Vec<Vec<String>> = analysis
                     .hits
                     .iter()
-                    .map(|h| damage::hits_row(h, &self.skill_names))
+                    .map(|h| damage::hits_row(h, &self.skill_names, &self.wids, &self.monsters))
                     .collect();
                 let skill_rows: Vec<String> = analysis
                     .skills
                     .iter()
-                    .map(|s| damage::skills_row(s, analysis.total, &self.skill_names).join(" | "))
+                    .map(|s| {
+                        damage::skills_row(s, analysis.outgoing_total, &self.skill_names)
+                            .join(" | ")
+                    })
+                    .collect();
+                let target_rows: Vec<String> = analysis
+                    .targets
+                    .iter()
+                    .map(|t| {
+                        damage::targets_row(
+                            t,
+                            analysis.outgoing_total,
+                            &self.skill_names,
+                            &self.wids,
+                            &self.monsters,
+                        )
+                        .join(" | ")
+                    })
+                    .collect();
+                let in_skill_rows: Vec<String> = analysis
+                    .incoming_skills
+                    .iter()
+                    .map(|s| {
+                        damage::skills_row(s, analysis.incoming_total, &self.skill_names)
+                            .join(" | ")
+                    })
+                    .collect();
+                let source_rows: Vec<String> = analysis
+                    .incoming_sources
+                    .iter()
+                    .map(|s| {
+                        damage::sources_row(
+                            s,
+                            analysis.incoming_total,
+                            &self.skill_names,
+                            &self.wids,
+                            &self.monsters,
+                        )
+                        .join(" | ")
+                    })
                     .collect();
                 let source = self.dmg_dir.clone();
                 match reports::save_table("удары", &header, &rows) {
                     Ok(p) => self.saved_report(&p, "разбор боя"),
                     Err(e) => self.say(format!("не удалось сохранить разбор боя: {}", e)),
                 }
+                if let Err(e) = reports::save_table(
+                    "цели_боя",
+                    &damage::targets_header(),
+                    &analysis
+                        .targets
+                        .iter()
+                        .map(|t| {
+                            damage::targets_row(
+                                t,
+                                analysis.outgoing_total,
+                                &self.skill_names,
+                                &self.wids,
+                                &self.monsters,
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                ) {
+                    self.say(format!("не удалось сохранить цели боя: {}", e));
+                }
+                if let Err(e) = reports::save_table(
+                    "входящий_урон_по_навыкам",
+                    &damage::skills_header(),
+                    &analysis
+                        .incoming_skills
+                        .iter()
+                        .map(|s| damage::skills_row(s, analysis.incoming_total, &self.skill_names))
+                        .collect::<Vec<_>>(),
+                ) {
+                    self.say(format!(
+                        "не удалось сохранить входящий урон по навыкам: {}",
+                        e
+                    ));
+                }
+                if let Err(e) = reports::save_table(
+                    "входящий_урон_по_источникам",
+                    &damage::sources_header(),
+                    &analysis
+                        .incoming_sources
+                        .iter()
+                        .map(|s| {
+                            damage::sources_row(
+                                s,
+                                analysis.incoming_total,
+                                &self.skill_names,
+                                &self.wids,
+                                &self.monsters,
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                ) {
+                    self.say(format!(
+                        "не удалось сохранить входящий урон по источникам: {}",
+                        e
+                    ));
+                }
+                let time_line = match (analysis.time_start, analysis.time_end) {
+                    (Some(t0), Some(t1)) => format!(
+                        "{} — {} ({})",
+                        fmt::time_short(t0),
+                        fmt::time_short(t1),
+                        analysis.time_source
+                    ),
+                    _ => format!("нет привязки к pcap ({})", analysis.time_source),
+                };
                 let body = format!(
-                    "Источник: `{}`\n\n## Сводка\n\n| Показатель | Значение |\n|---|---:|\n| Ударов | {} |\n| Суммарный урон | {} |\n| Навыков | {} |\n| Целей | {} |\n| Применений навыков | {} |\n| Диапазон смещений | {} — {} |\n| Покрытие s2c | {:.2}% ({} из {} байт) |\n| Пакетов / потерь | {} / {} |\n\n## По навыкам\n\n{}\n",
+                    "Источник: `{}`\n\n## Сводка\n\n| Показатель | Значение |\n|---|---:|\n| Ударов | {} (исходящих {}, входящих {}) |\n| Исходящий урон | {} |\n| Входящий урон | {} |\n| Навыков | {} |\n| Целей | {} |\n| Применений навыков | {} |\n| Время боя | {} |\n| Диапазон смещений | {} — {} |\n| Покрытие s2c | {:.2}% ({} из {} байт) |\n| Пакетов / потерь | {} / {} |\n\n## Исходящий урон по навыкам\n\n{}\n\n## Исходящий урон по целям\n\n{}\n\n## Входящий урон по навыкам\n\n{}\n\n## Входящий урон по источникам\n\n{}\n",
                     source,
-                    hits,
-                    total,
+                    analysis.hits.len(),
+                    out_hits,
+                    in_hits,
+                    analysis.outgoing_total,
+                    analysis.incoming_total,
                     analysis.skills.len(),
                     analysis.targets.len(),
                     analysis.skill_uses,
+                    time_line,
                     analysis.first_offset,
                     analysis.last_offset,
                     analysis.coverage(),
@@ -634,7 +751,10 @@ impl App {
                     analysis.s2c_len,
                     analysis.s2c_packets,
                     analysis.s2c_lost,
-                    skill_rows.join("\n")
+                    skill_rows.join("\n"),
+                    target_rows.join("\n"),
+                    in_skill_rows.join("\n"),
+                    source_rows.join("\n")
                 );
                 match reports::save_text("разбор_боя", &body) {
                     Ok(p) => self.saved_report(&p, "сводка боя"),
@@ -984,21 +1104,51 @@ impl App {
                 damage::skills_header(),
                 a.skills
                     .iter()
-                    .map(|s| damage::skills_row(s, a.total, &self.skill_names))
+                    .map(|s| damage::skills_row(s, a.outgoing_total, &self.skill_names))
                     .collect(),
             ),
             DmgView::Targets => (
                 damage::targets_header(),
                 a.targets
                     .iter()
-                    .map(|t| damage::targets_row(t, a.total, &self.skill_names))
+                    .map(|t| {
+                        damage::targets_row(
+                            t,
+                            a.outgoing_total,
+                            &self.skill_names,
+                            &self.wids,
+                            &self.monsters,
+                        )
+                    })
+                    .collect(),
+            ),
+            DmgView::IncomingSkills => (
+                damage::skills_header(),
+                a.incoming_skills
+                    .iter()
+                    .map(|s| damage::skills_row(s, a.incoming_total, &self.skill_names))
+                    .collect(),
+            ),
+            DmgView::IncomingSources => (
+                damage::sources_header(),
+                a.incoming_sources
+                    .iter()
+                    .map(|s| {
+                        damage::sources_row(
+                            s,
+                            a.incoming_total,
+                            &self.skill_names,
+                            &self.wids,
+                            &self.monsters,
+                        )
+                    })
                     .collect(),
             ),
             DmgView::Hits => (
                 damage::hits_header(),
                 a.hits
                     .iter()
-                    .map(|h| damage::hits_row(h, &self.skill_names))
+                    .map(|h| damage::hits_row(h, &self.skill_names, &self.wids, &self.monsters))
                     .collect(),
             ),
         };
@@ -3209,19 +3359,29 @@ impl App {
         });
 
         if let Some(a) = self.dmg.clone() {
-            let total = a.total;
-            let hits = a.hits.len();
-            let avg = if hits > 0 { total / hits as u64 } else { 0 };
+            let out_hits = a.outgoing_hits();
+            let in_hits = a.incoming_hits();
+            let out_avg = if out_hits > 0 {
+                a.outgoing_total / out_hits as u64
+            } else {
+                0
+            };
             Self::card(ui, "Сводка по бою", |ui| {
                 // Урон может быть на миллиарды — показываем коротко,
                 // точное число есть в таблице и в журнале.
                 let tiles: Vec<(String, &str, Color32)> = vec![
                     (
-                        fmt::compact(total),
-                        "всего урона",
+                        fmt::compact(a.outgoing_total),
+                        "исходящий урон",
                         Color32::from_rgb(248, 113, 113),
                     ),
-                    (hits.to_string(), "ударов", ACCENT),
+                    (out_hits.to_string(), "исходящих ударов", ACCENT),
+                    (
+                        fmt::compact(a.incoming_total),
+                        "входящий урон",
+                        Color32::from_rgb(251, 146, 60),
+                    ),
+                    (in_hits.to_string(), "входящих ударов", WARN),
                     (
                         a.skills.len().to_string(),
                         "навыков",
@@ -3229,7 +3389,7 @@ impl App {
                     ),
                     (a.targets.len().to_string(), "целей", GOOD),
                     (
-                        fmt::num(avg),
+                        fmt::num(out_avg),
                         "средний удар",
                         Color32::from_rgb(250, 204, 21),
                     ),
@@ -3250,6 +3410,27 @@ impl App {
                     .collect();
                 Self::tiles_row(ui, &refs);
                 ui.add_space(10.0);
+                if let (Some(t0), Some(t1)) = (a.time_start, a.time_end) {
+                    ui.label(
+                        RichText::new(format!(
+                            "время боя: {} — {} ({})",
+                            fmt::time_short(t0),
+                            fmt::time_short(t1),
+                            a.time_source
+                        ))
+                        .small()
+                        .color(MUTED),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new(format!(
+                            "время боя: нет привязки к pcap ({})",
+                            a.time_source
+                        ))
+                        .small()
+                        .color(WARN),
+                    );
+                }
                 ui.label(
                     RichText::new(format!(
                         "сообщения об уроне в диапазоне {} — {} (поток {} КБ)",
@@ -3310,25 +3491,43 @@ impl App {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Вид:").color(MUTED));
                     let mut picked = match self.dmg_view {
-                        DmgView::Skills => "по навыкам".to_string(),
-                        DmgView::Targets => "по целям".to_string(),
+                        DmgView::Skills => "исходящий: навыки".to_string(),
+                        DmgView::Targets => "исходящий: цели".to_string(),
                         DmgView::Hits => "все удары".to_string(),
+                        DmgView::IncomingSkills => "входящий: навыки".to_string(),
+                        DmgView::IncomingSources => "входящий: источники".to_string(),
                     };
                     egui::ComboBox::from_id_salt("dmg_view")
-                        .width(160.0)
+                        .width(200.0)
                         .selected_text(&picked)
                         .show_ui(ui, |ui| {
                             ui.selectable_value(
                                 &mut picked,
-                                "по навыкам".to_string(),
-                                "по навыкам",
+                                "исходящий: навыки".to_string(),
+                                "исходящий: навыки",
                             );
-                            ui.selectable_value(&mut picked, "по целям".to_string(), "по целям");
+                            ui.selectable_value(
+                                &mut picked,
+                                "исходящий: цели".to_string(),
+                                "исходящий: цели",
+                            );
+                            ui.selectable_value(
+                                &mut picked,
+                                "входящий: навыки".to_string(),
+                                "входящий: навыки",
+                            );
+                            ui.selectable_value(
+                                &mut picked,
+                                "входящий: источники".to_string(),
+                                "входящий: источники",
+                            );
                             ui.selectable_value(&mut picked, "все удары".to_string(), "все удары");
                         });
                     let new_view = match picked.as_str() {
-                        "по навыкам" => DmgView::Skills,
-                        "по целям" => DmgView::Targets,
+                        "исходящий: навыки" => DmgView::Skills,
+                        "исходящий: цели" => DmgView::Targets,
+                        "входящий: навыки" => DmgView::IncomingSkills,
+                        "входящий: источники" => DmgView::IncomingSources,
                         _ => DmgView::Hits,
                     };
                     if new_view != self.dmg_view {

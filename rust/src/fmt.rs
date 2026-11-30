@@ -31,6 +31,22 @@ pub fn pct(v: f64) -> String {
     format!("{:.1}%", v)
 }
 
+/// Время от начала записи: 00:00, 01:23.4, 1:02:03.
+pub fn time_short(sec: f64) -> String {
+    if !sec.is_finite() || sec < 0.0 {
+        return "—".into();
+    }
+    let total = sec as u64;
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    let s = sec - (h * 3600 + m * 60) as f64;
+    if h > 0 {
+        format!("{}:{:02}:{:04.1}", h, m, s)
+    } else {
+        format!("{:02}:{:04.1}", m, s)
+    }
+}
+
 /// Размер в КБ/МБ.
 pub fn bytes(n: u64) -> String {
     const KB: u64 = 1024;

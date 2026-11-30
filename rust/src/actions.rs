@@ -294,6 +294,20 @@ pub fn capture(
     Ok(stats)
 }
 
+/// Сохранить карту «смещение в s2c → секунды от начала записи».
+/// Она позволяет привязывать события боя ко времени, не перешифровывая pcap.
+fn write_time_map(path: &Path, map: &[(usize, f64)], t0: f64) {
+    if map.is_empty() {
+        return;
+    }
+    let mut out = String::from("offset;seconds\n");
+    for (off, ts) in map {
+        let rel = if *ts > 0.0 { (ts - t0).max(0.0) } else { 0.0 };
+        out.push_str(&format!("{};{:.6}\n", off, rel));
+    }
+    let _ = fs::write(path, out);
+}
+
 pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), String> {
     // pwcap: classic pcap + pcapNG, без Npcap.
     let path = ascii_path(pcap).to_string_lossy().into_owned();
@@ -302,6 +316,7 @@ pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), S
         .unwrap_or_default();
     let mut sessions = HashMap::new();
     let mut seen = 0usize;
+    let mut t0 = f64::INFINITY;
 
     if magic == [0x0a, 0x0d, 0x0d, 0x0a] {
         // pcapNG
@@ -309,14 +324,15 @@ pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), S
             .map_err(|e| format!("{}: {}", pcap.display(), e))?;
         loop {
             match rd.next_packet() {
-                Ok(Some((_ts, p))) => {
+                Ok(Some((ts, p))) => {
                     let link = rd.linktype as i32;
                     if let Some(seg) = net::parse_frame(&p, link) {
                         let conn = seg.conn;
+                        t0 = t0.min(ts);
                         sessions
                             .entry(conn)
                             .or_insert_with(|| Session::new(conn))
-                            .feed(seg);
+                            .feed_at(seg, ts);
                         seen += 1;
                     }
                 }
@@ -328,16 +344,20 @@ pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), S
         let mut rd = pwcap::pcapio::PcapReader::open(&path)
             .map_err(|e| format!("{}: {}", pcap.display(), e))?;
         let link = rd.linktype as i32;
-        while let Ok(Some((_ts, p))) = rd.next_packet() {
+        while let Ok(Some((ts, p))) = rd.next_packet() {
             if let Some(seg) = net::parse_frame(&p, link) {
                 let conn = seg.conn;
+                t0 = t0.min(ts);
                 sessions
                     .entry(conn)
                     .or_insert_with(|| Session::new(conn))
-                    .feed(seg);
+                    .feed_at(seg, ts);
                 seen += 1;
             }
         }
+    }
+    if !t0.is_finite() {
+        t0 = 0.0;
     }
 
     let count = sessions.len();
@@ -407,6 +427,7 @@ pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), S
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("s2c.bin"), &best.s2c).map_err(|e| e.to_string())?;
     fs::write(dir.join("c2s.bin"), &best.c2s).map_err(|e| e.to_string())?;
+    write_time_map(&dir.join("s2c_time.csv"), &best.time_map, t0);
 
     // Каждое соединение — отдельно, чтобы ничего не терялось.
     let conns_dir = dir.join("connections");
@@ -432,6 +453,7 @@ pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), S
         let _ = fs::create_dir_all(&cdir);
         let _ = fs::write(cdir.join("s2c.bin"), &d.s2c);
         let _ = fs::write(cdir.join("c2s.bin"), &d.c2s);
+        write_time_map(&cdir.join("s2c_time.csv"), &d.time_map, t0);
         let _ = fs::write(cdir.join("session.txt"), &d.info);
         session_info.push_str(&format!(
             "\n[{}] s2c {}, c2s {}\n",
