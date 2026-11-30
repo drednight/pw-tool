@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::crypto::{hmac_md5, Rc4};
 use crate::keys::{self, CachedKey};
@@ -14,7 +14,7 @@ const MIN_CACHED_S2C: usize = 1024;
 pub struct Session {
     pub conn: ConnKey,
     cli: Vec<(u32, Vec<u8>)>,
-    srv: BTreeMap<u32, (bool, Vec<u8>)>,
+    srv: BTreeMap<u32, (bool, Vec<u8>, f64)>,
 }
 
 #[derive(Clone)]
@@ -26,6 +26,10 @@ pub struct Decoded {
     /// а не по длине мусора от неподходящего ключа.
     pub blocks: usize,
     pub bad: usize,
+    /// Границы расшифрованного потока: (смещение в s2c, метка времени pcap).
+    /// Позволяет привязать события внутри s2c к реальному времени, а не только
+    /// к номеру байта. Пусто, если время недоступно (live-захват без pcap).
+    pub time_map: Vec<(usize, f64)>,
 }
 
 impl Session {
@@ -38,25 +42,32 @@ impl Session {
     }
 
     pub fn feed(&mut self, seg: TcpSeg) {
+        self.feed_at(seg, 0.0);
+    }
+
+    /// То же, что `feed`, но с меткой времени кадра: она нужна для привязки
+    /// расшифрованных событий к реальному времени записи.
+    pub fn feed_at(&mut self, seg: TcpSeg, ts: f64) {
         if seg.payload.is_empty() {
             return;
         }
         if seg.to_server {
             self.cli.push((seg.seq, seg.payload));
         } else {
-            self.srv.insert(seg.seq, (seg.psh, seg.payload));
+            self.srv.insert(seg.seq, (seg.psh, seg.payload, ts));
         }
     }
 
-    fn server_chunks(&self) -> Vec<(u32, Vec<u8>)> {
+    fn server_chunks(&self) -> Vec<(u32, Vec<u8>, f64)> {
         if self.srv.is_empty() {
             return Vec::new();
         }
         let base = *self.srv.keys().next().unwrap();
         let mut buf = Vec::new();
         let mut pos = base;
-        let mut ends = BTreeSet::new();
-        for (seq, (psh, d)) in &self.srv {
+        let mut ends: BTreeMap<usize, f64> = BTreeMap::new();
+        let mut last_ts = 0.0;
+        for (seq, (psh, d, ts)) in &self.srv {
             if (*seq as u64 + d.len() as u64) <= pos as u64 {
                 continue;
             }
@@ -69,20 +80,25 @@ impl Session {
                 buf.extend_from_slice(&d[skip..]);
             }
             pos = seq.wrapping_add(d.len() as u32);
+            last_ts = *ts;
             if *psh {
-                ends.insert((pos.wrapping_sub(base)) as usize);
+                ends.insert((pos.wrapping_sub(base)) as usize, *ts);
             }
         }
         let mut out = Vec::new();
         let mut prev = 0usize;
-        for e in ends {
+        for (e, ts) in ends {
             if e > prev && e <= buf.len() {
-                out.push((base.wrapping_add(prev as u32), buf[prev..e].to_vec()));
+                out.push((base.wrapping_add(prev as u32), buf[prev..e].to_vec(), ts));
                 prev = e;
             }
         }
         if prev < buf.len() {
-            out.push((base.wrapping_add(prev as u32), buf[prev..].to_vec()));
+            out.push((
+                base.wrapping_add(prev as u32),
+                buf[prev..].to_vec(),
+                last_ts,
+            ));
         }
         out
     }
@@ -115,7 +131,7 @@ impl Session {
         self.decode_cached_scan(&sv)
     }
 
-    fn decode_cached_scan(&self, sv: &[(u32, Vec<u8>)]) -> Result<Decoded, String> {
+    fn decode_cached_scan(&self, sv: &[(u32, Vec<u8>, f64)]) -> Result<Decoded, String> {
         let cached = keys::load();
         if cached.is_empty() {
             return Err(format!("{}\nкэш ключей keys.txt пуст", HANDSHAKE));
@@ -152,7 +168,7 @@ impl Session {
         })
     }
 
-    fn decode_handshake(&self, sv: &[(u32, Vec<u8>)]) -> Result<Decoded, String> {
+    fn decode_handshake(&self, sv: &[(u32, Vec<u8>, f64)]) -> Result<Decoded, String> {
         let cli = self.client_chunks();
         if cli.len() < 2 || sv.len() < 2 {
             return Err(HANDSHAKE.into());
@@ -196,11 +212,13 @@ impl Session {
         let mut s2c = Vec::new();
         let mut blocks = 0usize;
         let mut bad = 0usize;
-        for (_, c) in &sv[2..] {
+        let mut time_map: Vec<(usize, f64)> = Vec::new();
+        for (_, c, ts) in &sv[2..] {
             let d = rc.crypt(c);
             let (b, bd) = decode_chunk(&d, &mut s2c);
             blocks += b;
             bad += bd;
+            time_map.push((s2c.len(), *ts));
         }
 
         let mut extra = format!(
@@ -221,13 +239,13 @@ impl Session {
                 Err(e) => extra.push_str(format!("ключи не сохранены: {}\n", e).as_str()),
             }
         }
-        Ok(self.result(c2s, s2c, key_c, key_s, blocks, bad, &extra))
+        Ok(self.result(c2s, s2c, key_c, key_s, blocks, bad, time_map, &extra))
     }
 
     // Запись начата с середины соединения ИЛИ это новое соединение с тем же ключом.
     fn decode_cached(
         &self,
-        sv: &[(u32, Vec<u8>)],
+        sv: &[(u32, Vec<u8>, f64)],
         key: &CachedKey,
         align: Align,
     ) -> Result<Decoded, String> {
@@ -244,7 +262,7 @@ impl Session {
         // зашифрованное — после. conn-style login: sv[2]; игровой сервер: sv[1].
         let enc_srv = enc_server_start(sv);
         let srv_enc = &sv[enc_srv..];
-        let Some((srv_base, _)) = srv_enc.first() else {
+        let Some((srv_base, _, _)) = srv_enc.first() else {
             return Err("нет зашифрованных данных от сервера".into());
         };
 
@@ -272,11 +290,13 @@ impl Session {
         let mut s2c = Vec::new();
         let mut blocks = 0usize;
         let mut bad = 0usize;
-        for (_, c) in srv_enc {
+        let mut time_map: Vec<(usize, f64)> = Vec::new();
+        for (_, c, ts) in srv_enc {
             let d = rc.crypt(c);
             let (b, bd) = decode_chunk(&d, &mut s2c);
             blocks += b;
             bad += bd;
+            time_map.push((s2c.len(), *ts));
         }
         if s2c.len() < MIN_CACHED_S2C {
             return Err("ключ из кэша не подошёл".into());
@@ -299,7 +319,9 @@ impl Session {
             "источник ключей кэш keys.txt (без рукопожатия, {})\nпропущено байт: сервер {}, клиент {}\n",
             mode, skip_s, skip_c
         );
-        Ok(self.result(c2s, s2c, key.key_c, key.key_s, blocks, bad, &extra))
+        Ok(self.result(
+            c2s, s2c, key.key_c, key.key_s, blocks, bad, time_map, &extra,
+        ))
     }
 
     fn result(
@@ -310,6 +332,7 @@ impl Session {
         key_s: [u8; 16],
         blocks: usize,
         bad: usize,
+        time_map: Vec<(usize, f64)>,
         extra: &str,
     ) -> Decoded {
         let mut info = String::new();
@@ -336,6 +359,7 @@ impl Session {
             info,
             blocks,
             bad,
+            time_map,
         }
     }
 }
@@ -358,7 +382,7 @@ enum Align {
 }
 
 /// Индекс первого зашифрованного серверного чанка.
-fn enc_server_start(sv: &[(u32, Vec<u8>)]) -> usize {
+fn enc_server_start(sv: &[(u32, Vec<u8>, f64)]) -> usize {
     if sv.is_empty() {
         return 0;
     }

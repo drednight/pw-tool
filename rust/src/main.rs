@@ -14,6 +14,7 @@ mod gui;
 mod history;
 mod keys;
 mod monitor;
+mod monsters;
 mod mppc;
 mod net;
 mod opcodes;
@@ -22,6 +23,7 @@ mod reports;
 mod skill_names;
 mod tables;
 mod time;
+mod timeline;
 mod tray;
 mod workspace;
 
@@ -62,6 +64,35 @@ fn attach_console() {
             AttachConsole(ATTACH_PARENT_PROCESS);
         }
     }
+}
+
+/// Markdown-таблица из заголовка и строк. Значения экранируются от `|`.
+fn md_table(header: &[String], rows: &[Vec<String>]) -> String {
+    let mut out = String::new();
+    out.push_str("| ");
+    out.push_str(
+        &header
+            .iter()
+            .map(|h| h.replace('|', "\\|"))
+            .collect::<Vec<_>>()
+            .join(" | "),
+    );
+    out.push_str(" |\n|");
+    for _ in header {
+        out.push_str("---|");
+    }
+    out.push('\n');
+    for row in rows {
+        out.push_str("| ");
+        out.push_str(
+            &row.iter()
+                .map(|c| c.replace('|', "\\|").replace('\n', " "))
+                .collect::<Vec<_>>()
+                .join(" | "),
+        );
+        out.push_str(" |\n");
+    }
+    out
 }
 
 fn help() {
@@ -175,6 +206,7 @@ fn console(a: &[String]) -> Result<(), String> {
                 info: String::new(),
                 blocks: 0,
                 bad: 0,
+                time_map: Vec::new(),
             };
             for line in actions::make_tables(&dir, &cfg, &dec)? {
                 println!("{}", line);
@@ -370,50 +402,206 @@ fn console(a: &[String]) -> Result<(), String> {
         }
         Some("damage") => {
             let dir = PathBuf::from(a.get(1).map(|s| s.as_str()).unwrap_or("result"));
-            let (s2c, c2s) = damage::find_streams(&dir)
-                .ok_or_else(|| format!("в папке {} нет s2c.bin", dir.display()))?;
-            let an = damage::analyze(&s2c, &c2s);
+            let an = damage::analyze_dir(&dir)?;
             println!(
-                "ударов: {}, всего урона: {}, навыков: {}, целей: {}",
+                "ударов: {} (исходящих {}, входящих {}, не определено {})",
                 an.hits.len(),
-                an.total,
-                an.skills.len(),
-                an.targets.len()
+                an.outgoing_hits(),
+                an.incoming_hits(),
+                an.unknown_hits()
             );
             println!(
-                "покрытие s2c: {:.2}% ({} из {} байт, пакетов {}, потерь {} — {} байт)",
+                "урон: всего {}, исходящий {}, входящий {}",
+                an.total, an.outgoing_total, an.incoming_total
+            );
+            for (stream, wid) in &an.player_wids {
+                println!("локальный игрок: {} — 0x{:08X}", stream, wid);
+            }
+            if let (Some(a0), Some(a1)) = (an.time_start, an.time_end) {
+                println!(
+                    "время: {} — {} ({})",
+                    fmt::time_short(a0),
+                    fmt::time_short(a1),
+                    an.time_source
+                );
+            } else {
+                println!("время: нет привязки к pcap ({})", an.time_source);
+            }
+            println!(
+                "покрытие s2c: {:.2}% ({} из {} байт, пакетов {}, потерь {} — {} байт, потоков {})",
                 an.coverage(),
                 an.s2c_covered,
                 an.s2c_len,
                 an.s2c_packets,
                 an.s2c_gaps,
-                an.s2c_lost
+                an.s2c_lost,
+                an.streams
             );
             let names = skill_names::Book::load();
-            for s in &an.skills {
-                println!(
-                    "  навык {} (0x{:04X}), {} — ударов {}, от {} до {}, сумма {}",
-                    s.skill,
-                    s.skill,
-                    names.label(s.skill),
-                    s.hits,
-                    s.min,
-                    s.max,
-                    s.total
-                );
+            let wids = monsters::WidMap::load_latest();
+            let book = monsters::Book::load();
+            if an.skills.is_empty() {
+                println!("исходящий урон: нет событий");
+            } else {
+                println!("исходящий урон по навыкам:");
+                for s in &an.skills {
+                    println!(
+                        "  навык {} (0x{:04X}), {} — ударов {}, от {} до {}, сумма {}",
+                        s.skill,
+                        s.skill,
+                        names.label(s.skill),
+                        s.hits,
+                        s.min,
+                        s.max,
+                        s.total
+                    );
+                }
             }
-            let header = damage::skills_header();
-            let rows: Vec<Vec<String>> = an
+            if an.incoming_sources.is_empty() {
+                println!("входящий урон: не найден (нет ударов с целью — локальным игроком)");
+            } else {
+                println!("входящий урон по источникам:");
+                for s in &an.incoming_sources {
+                    println!(
+                        "  0x{:08X} {} — ударов {}, сумма {}, навыки: {}",
+                        s.wid,
+                        damage::target_name(s.wid, &wids, &book),
+                        s.hits,
+                        s.total,
+                        s.skills
+                            .iter()
+                            .map(|id| names.label(*id))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                }
+            }
+
+            let out_header = damage::skills_header();
+            let out_rows: Vec<Vec<String>> = an
                 .skills
                 .iter()
-                .map(|s| damage::skills_row(s, an.total, &names))
+                .map(|s| damage::skills_row(s, an.outgoing_total, &names))
                 .collect();
             if let Some(out) = a.get(2) {
-                csv::write(Path::new(out), &header, &rows)?;
+                csv::write(Path::new(out), &out_header, &out_rows)?;
                 println!("сохранено: {}", out);
             }
-            let p = reports::save_table("навыки_боя", &header, &rows)?;
+            let p = reports::save_table("навыки_боя", &out_header, &out_rows)?;
             println!("добавлено в общий список разборов: {}", p.display());
+
+            let target_header = damage::targets_header();
+            let target_rows: Vec<Vec<String>> = an
+                .targets
+                .iter()
+                .map(|t| damage::targets_row(t, an.outgoing_total, &names, &wids, &book))
+                .collect();
+            let p = reports::save_table("цели_боя", &target_header, &target_rows)?;
+            println!("цели: {}", p.display());
+
+            let in_skill_header = damage::skills_header();
+            let in_skill_rows: Vec<Vec<String>> = an
+                .incoming_skills
+                .iter()
+                .map(|s| damage::skills_row(s, an.incoming_total, &names))
+                .collect();
+            let p =
+                reports::save_table("входящий_урон_по_навыкам", &in_skill_header, &in_skill_rows)?;
+            println!("входящий урон по навыкам: {}", p.display());
+
+            let src_header = damage::sources_header();
+            let src_rows: Vec<Vec<String>> = an
+                .incoming_sources
+                .iter()
+                .map(|s| damage::sources_row(s, an.incoming_total, &names, &wids, &book))
+                .collect();
+            let p = reports::save_table("входящий_урон_по_источникам", &src_header, &src_rows)?;
+            println!("входящий урон по источникам: {}", p.display());
+
+            let hit_header = damage::hits_header();
+            let hit_rows: Vec<Vec<String>> = an
+                .hits
+                .iter()
+                .map(|h| damage::hits_row(h, &names, &wids, &book))
+                .collect();
+            let p = reports::save_table("удары_боя", &hit_header, &hit_rows)?;
+            println!("все удары: {}", p.display());
+
+            let time_line = match (an.time_start, an.time_end) {
+                (Some(t0), Some(t1)) => format!(
+                    "{} — {} ({})",
+                    fmt::time_short(t0),
+                    fmt::time_short(t1),
+                    an.time_source
+                ),
+                _ => format!("нет привязки к pcap ({})", an.time_source),
+            };
+            let body = format!(
+                "Источник: `{}`\n\n## Сводка\n\n| Показатель | Значение |\n|---|---:|\n| Ударов | {} (исходящих {}, входящих {}) |\n| Исходящий урон | {} |\n| Входящий урон | {} |\n| Навыков | {} |\n| Целей | {} |\n| Применений навыков | {} |\n| Время боя | {} |\n| Диапазон смещений | {} — {} |\n| Покрытие s2c | {:.2}% ({} из {} байт) |\n| Пакетов / потерь | {} / {} |\n\n## Исходящий урон по навыкам\n\n{}\n\n## Исходящий урон по целям\n\n{}\n\n## Входящий урон по навыкам\n\n{}\n\n## Входящий урон по источникам\n\n{}\n",
+                dir.display(),
+                an.hits.len(),
+                an.outgoing_hits(),
+                an.incoming_hits(),
+                an.outgoing_total,
+                an.incoming_total,
+                an.skills.len(),
+                an.targets.len(),
+                an.skill_uses,
+                time_line,
+                an.first_offset,
+                an.last_offset,
+                an.coverage(),
+                an.s2c_covered,
+                an.s2c_len,
+                an.s2c_packets,
+                an.s2c_lost,
+                md_table(&out_header, &out_rows),
+                md_table(&target_header, &target_rows),
+                md_table(&in_skill_header, &in_skill_rows),
+                md_table(&src_header, &src_rows),
+            );
+            let p = reports::save_text("разбор_боя", &body)?;
+            println!("сводка боя: {}", p.display());
+        }
+        Some("monsters") => {
+            let book = monsters::Book::load();
+            if book.by_id.is_empty() {
+                return Err(format!(
+                    "не найден справочник {} — положите monsters.csv (разделитель «;»)",
+                    monsters::Book::path().display()
+                ));
+            }
+            let query = a.get(1).map(|s| s.as_str()).unwrap_or("");
+            let found: Vec<&monsters::Monster> = if query.is_empty() {
+                book.by_id.values().take(20).collect()
+            } else {
+                book.search(query)
+            };
+            if found.is_empty() {
+                println!("не найдено: {}", query);
+                return Ok(());
+            }
+            println!(
+                "монстров в справочнике: {}{}",
+                book.by_id.len(),
+                if query.is_empty() {
+                    ", показаны первые 20 (укажите ID или часть имени)"
+                } else {
+                    ""
+                }
+            );
+            for m in found.iter().take(50) {
+                println!(
+                    "{:>6}  {:<32} ур. {:<4} ХП {:<12} физ. {:<14} маг. {:<14} макс. {}",
+                    m.id, m.name, m.level, m.hp, m.phys_attack, m.magic_attack, m.max_damage
+                );
+                if !m.group.is_empty() {
+                    println!("        группа: {}", m.group);
+                }
+            }
+            if found.len() > 50 {
+                println!("... ещё {} совпадений", found.len() - 50);
+            }
         }
         Some("dump") => {
             let dir = PathBuf::from(a.get(1).ok_or("нужна папка сессии с s2c.bin/c2s.bin")?);

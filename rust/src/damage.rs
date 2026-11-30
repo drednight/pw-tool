@@ -1,34 +1,74 @@
 // Разбор боя: сообщения об уроне в расшифрованном потоке s2c.
 //
 // Структура сообщения (проверено на записях игры):
-//   маркер 22 19 18 8e 00
-//   +5  u32le  ID цели (объект НПС)
+//   маркер 22 19 18 8e 00  (тип 34, тело 25)
+//   +5  u32le  цель из самого сообщения урона
 //   +9  u32le  ID навыка
 //   +13 u32le  нанесённый урон
-//   +21 byte   флаг (обычно 16)
+//   +21 byte   флаг
 //   +25 byte   дополнительный признак
 //   +26 byte   вариант удара (1 / 2 / 0 ...)
+//
+// Сразу после сообщения урона идёт служебный подпакет `15 8b 00`:
+//   +3  u32le  атакующий (WID)
+//   +7  u32le  цель (WID)
+// Он и определяет направление удара: если цель — локальный игрок, урон
+// входящий; если атакующий — локальный игрок, урон исходящий.
+//
 // Применение навыка клиентом (поток c2s):
 //   маркер 22 0d 0c cb 7b, +5 u32le навык, +9 0b 01, +11 u32le цель.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use crate::fmt;
+use crate::gnet;
+use crate::monsters;
 use crate::skill_names::Book;
+use crate::timeline::TimeMap;
 
 pub const DAMAGE_MARKER: [u8; 5] = [0x22, 0x19, 0x18, 0x8e, 0x00];
 pub const SKILL_MARKER: [u8; 5] = [0x22, 0x0d, 0x0c, 0xcb, 0x7b];
 
+/// Направление удара относительно локального игрока.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Incoming,
+    Outgoing,
+    Unknown,
+}
+
+impl Side {
+    pub fn title(self) -> &'static str {
+        match self {
+            Side::Incoming => "входящий",
+            Side::Outgoing => "исходящий",
+            Side::Unknown => "не определён",
+        }
+    }
+}
+
 /// Один удар.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Hit {
     pub offset: usize,
+    /// Атакующий WID из подпакета `15 8b 00` (если он есть).
+    pub attacker: Option<u32>,
+    /// Цель из подпакета `15 8b 00`, иначе — поле цели самого сообщения.
     pub target: u32,
+    /// Поле цели в самом сообщении урона (может отличаться от `target`).
+    #[allow(dead_code)]
+    pub packet_target: u32,
     pub skill: u32,
     pub damage: u64,
     pub flag: u8,
     pub extra: u8,
     pub variant: u8,
+    /// Секунды от начала записи (если есть привязка к pcap).
+    pub time: Option<f64>,
+    /// Откуда удар: `main` или папка соединения.
+    pub stream: String,
+    pub direction: Side,
 }
 
 /// Итог по навыку.
@@ -41,6 +81,8 @@ pub struct SkillStat {
     pub total: u64,
     pub targets: Vec<u32>,
     pub variants: BTreeMap<u8, usize>,
+    pub first_time: Option<f64>,
+    pub last_time: Option<f64>,
 }
 
 /// Итог по цели.
@@ -50,27 +92,58 @@ pub struct TargetStat {
     pub hits: usize,
     pub total: u64,
     pub skills: Vec<u32>,
+    pub first_time: Option<f64>,
+    pub last_time: Option<f64>,
+}
+
+/// Итог по источнику входящего урона (атакующему WID).
+#[derive(Clone, Debug)]
+pub struct SourceStat {
+    pub wid: u32,
+    pub hits: usize,
+    pub total: u64,
+    pub min: u64,
+    pub max: u64,
+    pub skills: Vec<u32>,
+    pub first_time: Option<f64>,
+    pub last_time: Option<f64>,
 }
 
 /// Общий разбор боя.
 #[derive(Default, Clone)]
 pub struct Analysis {
     pub hits: Vec<Hit>,
+    /// Исходящий урон по навыкам.
     pub skills: Vec<SkillStat>,
+    /// Исходящий урон по целям.
     pub targets: Vec<TargetStat>,
+    /// Входящий урон по навыкам (чем бьют по игроку).
+    pub incoming_skills: Vec<SkillStat>,
+    /// Входящий урон по источникам (кто бьёт по игроку).
+    pub incoming_sources: Vec<SourceStat>,
+    /// Суммарный урон всех событий.
     pub total: u64,
+    pub outgoing_total: u64,
+    pub incoming_total: u64,
     pub max_hit: u64,
+    pub incoming_max_hit: u64,
     /// Сколько раз клиент применил навык (по потоку c2s).
     pub skill_uses: usize,
     pub first_offset: usize,
     pub last_offset: usize,
     pub s2c_len: usize,
     /// Покрытие разбора s2c: сколько байт заняли корректные GNET-пакеты.
-    /// Если покрытие низкое, разбор боя неполный — это видно в отчёте.
     pub s2c_covered: usize,
     pub s2c_packets: usize,
     pub s2c_gaps: usize,
     pub s2c_lost: usize,
+    /// Локальные WID по потокам: (поток, WID).
+    pub player_wids: Vec<(String, u32)>,
+    /// Как получено время: точная карта или оценка.
+    pub time_source: String,
+    pub time_start: Option<f64>,
+    pub time_end: Option<f64>,
+    pub streams: usize,
 }
 
 impl Analysis {
@@ -80,6 +153,27 @@ impl Analysis {
             return 0.0;
         }
         self.s2c_covered as f64 * 100.0 / self.s2c_len as f64
+    }
+
+    pub fn incoming_hits(&self) -> usize {
+        self.hits
+            .iter()
+            .filter(|h| h.direction == Side::Incoming)
+            .count()
+    }
+
+    pub fn outgoing_hits(&self) -> usize {
+        self.hits
+            .iter()
+            .filter(|h| h.direction == Side::Outgoing)
+            .count()
+    }
+
+    pub fn unknown_hits(&self) -> usize {
+        self.hits
+            .iter()
+            .filter(|h| h.direction == Side::Unknown)
+            .count()
     }
 }
 
@@ -105,79 +199,119 @@ fn find_all(d: &[u8], needle: &[u8], from: usize) -> Vec<usize> {
     out
 }
 
-/// Разобрать потоки s2c и c2s.
-pub fn analyze(s2c: &[u8], c2s: &[u8]) -> Analysis {
+/// Локальный WID из клиентского потока.
+///
+/// Клиент шлёт пакет `22 07` (тип 34, тело 7): `06 <подтип:2> <wid:4>`.
+/// Подтип `a9 7b` — собственный WID игрока, `78 7b` — тоже игрок;
+/// `62 7b` / `e0 7b` / `c1 7b` — чужие цели. Поэтому опираемся на подтип,
+/// а не на частоту: иначе цель с большим числом упоминаний принимается за игрока.
+pub fn local_player_wid(c2s: &[u8]) -> Option<u32> {
+    let mut counts: BTreeMap<u32, usize> = BTreeMap::new();
+    for pkt in gnet::scan(c2s).packets {
+        if pkt.kind != 34 || pkt.len != 7 || c2s[pkt.body] != 0x06 {
+            continue;
+        }
+        let sub = (c2s[pkt.body + 1], c2s[pkt.body + 2]);
+        if sub != (0xa9, 0x7b) && sub != (0x78, 0x7b) {
+            continue;
+        }
+        let wid = read_u32(c2s, pkt.body + 3);
+        if wid != 0 {
+            *counts.entry(wid).or_insert(0) += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .max_by_key(|(_, n)| *n)
+        .map(|(wid, _)| wid)
+}
+
+/// Подпакет `15 8b 00` после сообщения урона: (атакующий, цель).
+fn attacker_after(buf: &[u8], k: usize) -> Option<(u32, u32)> {
+    let dmg = gnet::packet_at(buf, k)?;
+    let mut p = dmg.body + dmg.len;
+    for _ in 0..3 {
+        let pkt = gnet::packet_at(buf, p)?;
+        if pkt.kind == 34 && pkt.len >= 11 {
+            let b = pkt.body;
+            if buf.get(b) == Some(&0x15)
+                && buf.get(b + 1) == Some(&0x8b)
+                && buf.get(b + 2) == Some(&0x00)
+            {
+                return Some((read_u32(buf, b + 3), read_u32(buf, b + 7)));
+            }
+        }
+        p = pkt.body + pkt.len;
+    }
+    None
+}
+
+fn add_time(first: &mut Option<f64>, last: &mut Option<f64>, t: Option<f64>) {
+    if let Some(t) = t {
+        if first.map_or(true, |v| t < v) {
+            *first = Some(t);
+        }
+        if last.map_or(true, |v| t > v) {
+            *last = Some(t);
+        }
+    }
+}
+
+/// Разобрать один поток: только удары и покрытие, без сводных таблиц.
+fn parse_stream(s2c: &[u8], c2s: &[u8], stream: &str, time: Option<&TimeMap>) -> Analysis {
     let mut a = Analysis {
         s2c_len: s2c.len(),
+        streams: 1,
+        time_source: time.map(|t| t.source().to_string()).unwrap_or_default(),
         ..Default::default()
     };
-    let scan = crate::gnet::scan(s2c);
+    let scan = gnet::scan(s2c);
     a.s2c_covered = scan.covered;
     a.s2c_packets = scan.packets.len();
     a.s2c_gaps = scan.gaps.len();
     a.s2c_lost = scan.lost();
-    let mut by_skill: BTreeMap<u32, SkillStat> = BTreeMap::new();
-    let mut by_target: BTreeMap<u32, TargetStat> = BTreeMap::new();
+
+    let player = local_player_wid(c2s);
+    if let Some(wid) = player {
+        a.player_wids.push((stream.to_string(), wid));
+    }
 
     for k in find_all(s2c, &DAMAGE_MARKER, 0) {
         if k + 27 > s2c.len() {
             continue;
         }
+        let packet_target = read_u32(s2c, k + 5);
+        let pair = attacker_after(s2c, k);
+        let (attacker, target) = match pair {
+            Some((atk, tgt)) => (Some(atk), tgt),
+            None => (None, packet_target),
+        };
+        let direction = match (player, attacker) {
+            (Some(pw), Some(atk)) if atk == pw && target != pw => Side::Outgoing,
+            (Some(pw), Some(atk)) if target == pw && atk != pw => Side::Incoming,
+            _ => Side::Unknown,
+        };
+        let t = time.and_then(|m| crate::timeline::time_for(m, k));
         let hit = Hit {
             offset: k,
-            target: read_u32(s2c, k + 5),
+            attacker,
+            target,
+            packet_target,
             skill: read_u32(s2c, k + 9),
             damage: read_u32(s2c, k + 13) as u64,
             flag: s2c[k + 21],
             extra: s2c[k + 25],
             variant: s2c[k + 26],
+            time: t,
+            stream: stream.to_string(),
+            direction,
         };
-        a.total += hit.damage;
-        if hit.damage > a.max_hit {
-            a.max_hit = hit.damage;
-        }
         if a.hits.is_empty() {
             a.first_offset = hit.offset;
         }
         a.last_offset = hit.offset;
-
-        let s = by_skill.entry(hit.skill).or_insert_with(|| SkillStat {
-            skill: hit.skill,
-            hits: 0,
-            min: u64::MAX,
-            max: 0,
-            total: 0,
-            targets: Vec::new(),
-            variants: BTreeMap::new(),
-        });
-        s.hits += 1;
-        s.min = s.min.min(hit.damage);
-        s.max = s.max.max(hit.damage);
-        s.total += hit.damage;
-        if !s.targets.contains(&hit.target) {
-            s.targets.push(hit.target);
-        }
-        *s.variants.entry(hit.variant).or_insert(0) += 1;
-
-        let t = by_target.entry(hit.target).or_insert_with(|| TargetStat {
-            target: hit.target,
-            hits: 0,
-            total: 0,
-            skills: Vec::new(),
-        });
-        t.hits += 1;
-        t.total += hit.damage;
-        if !t.skills.contains(&hit.skill) {
-            t.skills.push(hit.skill);
-        }
-
         a.hits.push(hit);
     }
-
-    a.skills = by_skill.into_values().collect();
-    a.skills.sort_by(|x, y| y.total.cmp(&x.total));
-    a.targets = by_target.into_values().collect();
-    a.targets.sort_by(|x, y| y.total.cmp(&x.total));
 
     // Применения навыков со стороны клиента.
     for k in find_all(c2s, &SKILL_MARKER, 0) {
@@ -186,6 +320,184 @@ pub fn analyze(s2c: &[u8], c2s: &[u8]) -> Analysis {
         }
     }
     a
+}
+
+/// Пересобрать все сводные таблицы из списка ударов.
+fn rebuild(a: &mut Analysis) {
+    a.skills.clear();
+    a.targets.clear();
+    a.incoming_skills.clear();
+    a.incoming_sources.clear();
+    a.total = 0;
+    a.outgoing_total = 0;
+    a.incoming_total = 0;
+    a.max_hit = 0;
+    a.incoming_max_hit = 0;
+    a.time_start = None;
+    a.time_end = None;
+
+    let mut out_skill: BTreeMap<u32, SkillStat> = BTreeMap::new();
+    let mut out_target: BTreeMap<u32, TargetStat> = BTreeMap::new();
+    let mut in_skill: BTreeMap<u32, SkillStat> = BTreeMap::new();
+    let mut in_source: BTreeMap<u32, SourceStat> = BTreeMap::new();
+
+    for hit in &a.hits {
+        a.total += hit.damage;
+        a.max_hit = a.max_hit.max(hit.damage);
+        add_time(&mut a.time_start, &mut a.time_end, hit.time);
+
+        match hit.direction {
+            Side::Outgoing => {
+                a.outgoing_total += hit.damage;
+                let s = out_skill.entry(hit.skill).or_insert_with(|| SkillStat {
+                    skill: hit.skill,
+                    hits: 0,
+                    min: u64::MAX,
+                    max: 0,
+                    total: 0,
+                    targets: Vec::new(),
+                    variants: BTreeMap::new(),
+                    first_time: None,
+                    last_time: None,
+                });
+                s.hits += 1;
+                s.min = s.min.min(hit.damage);
+                s.max = s.max.max(hit.damage);
+                s.total += hit.damage;
+                if !s.targets.contains(&hit.target) {
+                    s.targets.push(hit.target);
+                }
+                *s.variants.entry(hit.variant).or_insert(0) += 1;
+                add_time(&mut s.first_time, &mut s.last_time, hit.time);
+
+                let t = out_target.entry(hit.target).or_insert_with(|| TargetStat {
+                    target: hit.target,
+                    hits: 0,
+                    total: 0,
+                    skills: Vec::new(),
+                    first_time: None,
+                    last_time: None,
+                });
+                t.hits += 1;
+                t.total += hit.damage;
+                if !t.skills.contains(&hit.skill) {
+                    t.skills.push(hit.skill);
+                }
+                add_time(&mut t.first_time, &mut t.last_time, hit.time);
+            }
+            Side::Incoming => {
+                a.incoming_total += hit.damage;
+                a.incoming_max_hit = a.incoming_max_hit.max(hit.damage);
+                let s = in_skill.entry(hit.skill).or_insert_with(|| SkillStat {
+                    skill: hit.skill,
+                    hits: 0,
+                    min: u64::MAX,
+                    max: 0,
+                    total: 0,
+                    targets: Vec::new(),
+                    variants: BTreeMap::new(),
+                    first_time: None,
+                    last_time: None,
+                });
+                s.hits += 1;
+                s.min = s.min.min(hit.damage);
+                s.max = s.max.max(hit.damage);
+                s.total += hit.damage;
+                if !s.targets.contains(&hit.target) {
+                    s.targets.push(hit.target);
+                }
+                *s.variants.entry(hit.variant).or_insert(0) += 1;
+                add_time(&mut s.first_time, &mut s.last_time, hit.time);
+
+                if let Some(atk) = hit.attacker {
+                    let src = in_source.entry(atk).or_insert_with(|| SourceStat {
+                        wid: atk,
+                        hits: 0,
+                        total: 0,
+                        min: u64::MAX,
+                        max: 0,
+                        skills: Vec::new(),
+                        first_time: None,
+                        last_time: None,
+                    });
+                    src.hits += 1;
+                    src.min = src.min.min(hit.damage);
+                    src.max = src.max.max(hit.damage);
+                    src.total += hit.damage;
+                    if !src.skills.contains(&hit.skill) {
+                        src.skills.push(hit.skill);
+                    }
+                    add_time(&mut src.first_time, &mut src.last_time, hit.time);
+                }
+            }
+            Side::Unknown => {}
+        }
+    }
+
+    a.skills = out_skill.into_values().collect();
+    a.skills.sort_by(|x, y| y.total.cmp(&x.total));
+    a.targets = out_target.into_values().collect();
+    a.targets.sort_by(|x, y| y.total.cmp(&x.total));
+    a.incoming_skills = in_skill.into_values().collect();
+    a.incoming_skills.sort_by(|x, y| y.total.cmp(&x.total));
+    a.incoming_sources = in_source.into_values().collect();
+    a.incoming_sources.sort_by(|x, y| y.total.cmp(&x.total));
+}
+
+/// Разобрать потоки s2c и c2s без привязки к папке (совместимость).
+pub fn analyze(s2c: &[u8], c2s: &[u8]) -> Analysis {
+    let mut a = parse_stream(s2c, c2s, "main", None);
+    rebuild(&mut a);
+    a
+}
+
+/// Разобрать папку сессии целиком: основная сессия + все соединения.
+pub fn analyze_dir(dir: &Path) -> Result<Analysis, String> {
+    let (s2c, c2s) =
+        find_streams(dir).ok_or_else(|| format!("в папке {} нет s2c.bin", dir.display()))?;
+    let time = crate::timeline::load(dir);
+    let mut all = parse_stream(&s2c, &c2s, "main", time.as_ref());
+    all.time_source = time
+        .as_ref()
+        .map(|t| t.source().to_string())
+        .unwrap_or_else(|| "нет (pcap не найден)".into());
+
+    let conns = dir.join("connections");
+    if let Ok(rd) = std::fs::read_dir(&conns) {
+        let mut dirs: Vec<_> = rd
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        dirs.sort();
+        for cdir in dirs {
+            let Ok(cs2c) = std::fs::read(cdir.join("s2c.bin")) else {
+                continue;
+            };
+            if cs2c == s2c {
+                continue; // основная сессия уже учтена
+            }
+            let cc2s = std::fs::read(cdir.join("c2s.bin")).unwrap_or_default();
+            let name = cdir
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "connection".into());
+            let ctime = crate::timeline::load(&cdir);
+            let part = parse_stream(&cs2c, &cc2s, &name, ctime.as_ref());
+            all.s2c_len += part.s2c_len;
+            all.s2c_covered += part.s2c_covered;
+            all.s2c_packets += part.s2c_packets;
+            all.s2c_gaps += part.s2c_gaps;
+            all.s2c_lost += part.s2c_lost;
+            all.skill_uses += part.skill_uses;
+            all.streams += 1;
+            all.hits.extend(part.hits);
+            all.player_wids.extend(part.player_wids);
+        }
+    }
+
+    rebuild(&mut all);
+    Ok(all)
 }
 
 /// Заголовок таблицы «по навыкам».
@@ -200,6 +512,8 @@ pub fn skills_header() -> Vec<String> {
         "СУММА".into(),
         "ДОЛЯ".into(),
         "ЦЕЛИ".into(),
+        "ПЕРВЫЙ".into(),
+        "ПОСЛЕДНИЙ".into(),
     ]
 }
 
@@ -225,6 +539,12 @@ pub fn skills_row(s: &SkillStat, total: u64, names: &Book) -> Vec<String> {
             .map(|t| format!("0x{:08X}", t))
             .collect::<Vec<_>>()
             .join(", "),
+        s.first_time
+            .map(fmt::time_short)
+            .unwrap_or_else(|| "—".into()),
+        s.last_time
+            .map(fmt::time_short)
+            .unwrap_or_else(|| "—".into()),
     ]
 }
 
@@ -232,15 +552,47 @@ pub fn skills_row(s: &SkillStat, total: u64, names: &Book) -> Vec<String> {
 pub fn targets_header() -> Vec<String> {
     vec![
         "ЦЕЛЬ".into(),
+        "ИМЯ / ID".into(),
         "УДАРОВ".into(),
         "СУММА".into(),
         "ДОЛЯ".into(),
         "НАВЫКИ".into(),
+        "ПЕРВЫЙ".into(),
+        "ПОСЛЕДНИЙ".into(),
     ]
 }
 
+/// Читаемое имя WID: из снимка клиента, иначе из справочника монстров по ID.
+/// Ничего не выдумывает: без данных возвращает «—».
+pub fn target_name(wid: u32, wids: &monsters::WidMap, book: &monsters::Book) -> String {
+    let Some(e) = wids.get(wid) else {
+        return "—".into();
+    };
+    let mon = book.name(e.id).unwrap_or("");
+    let name = if !e.name.is_empty() {
+        e.name.clone()
+    } else if !mon.is_empty() {
+        mon.to_string()
+    } else if e.id != 0 {
+        format!("ID {}", e.id)
+    } else {
+        "—".into()
+    };
+    if e.id != 0 {
+        format!("{} (ID {}, ур. {})", name, e.id, e.level)
+    } else {
+        name
+    }
+}
+
 /// Строка таблицы «по целям».
-pub fn targets_row(t: &TargetStat, total: u64, names: &Book) -> Vec<String> {
+pub fn targets_row(
+    t: &TargetStat,
+    total: u64,
+    names: &Book,
+    wids: &monsters::WidMap,
+    book: &monsters::Book,
+) -> Vec<String> {
     let share = if total > 0 {
         t.total as f64 / total as f64 * 100.0
     } else {
@@ -248,6 +600,7 @@ pub fn targets_row(t: &TargetStat, total: u64, names: &Book) -> Vec<String> {
     };
     vec![
         format!("0x{:08X}", t.target),
+        target_name(t.target, wids, book),
         t.hits.to_string(),
         t.total.to_string(),
         fmt::pct(share),
@@ -256,17 +609,78 @@ pub fn targets_row(t: &TargetStat, total: u64, names: &Book) -> Vec<String> {
             .map(|s| format!("{} — {}", s, names.label(*s)))
             .collect::<Vec<_>>()
             .join(", "),
+        t.first_time
+            .map(fmt::time_short)
+            .unwrap_or_else(|| "—".into()),
+        t.last_time
+            .map(fmt::time_short)
+            .unwrap_or_else(|| "—".into()),
+    ]
+}
+
+/// Заголовок таблицы «источники входящего урона».
+pub fn sources_header() -> Vec<String> {
+    vec![
+        "ИСТОЧНИК".into(),
+        "ИМЯ / ID".into(),
+        "УДАРОВ".into(),
+        "МИН".into(),
+        "МАКС".into(),
+        "СУММА".into(),
+        "ДОЛЯ".into(),
+        "НАВЫКИ".into(),
+        "ПЕРВЫЙ".into(),
+        "ПОСЛЕДНИЙ".into(),
+    ]
+}
+
+/// Строка таблицы «источники входящего урона».
+pub fn sources_row(
+    s: &SourceStat,
+    total: u64,
+    names: &Book,
+    wids: &monsters::WidMap,
+    book: &monsters::Book,
+) -> Vec<String> {
+    let share = if total > 0 {
+        s.total as f64 / total as f64 * 100.0
+    } else {
+        0.0
+    };
+    vec![
+        format!("0x{:08X}", s.wid),
+        target_name(s.wid, wids, book),
+        s.hits.to_string(),
+        s.min.to_string(),
+        s.max.to_string(),
+        s.total.to_string(),
+        fmt::pct(share),
+        s.skills
+            .iter()
+            .map(|id| format!("{} — {}", id, names.label(*id)))
+            .collect::<Vec<_>>()
+            .join(", "),
+        s.first_time
+            .map(fmt::time_short)
+            .unwrap_or_else(|| "—".into()),
+        s.last_time
+            .map(fmt::time_short)
+            .unwrap_or_else(|| "—".into()),
     ]
 }
 
 /// Заголовок таблицы «все удары».
 pub fn hits_header() -> Vec<String> {
     vec![
+        "ВРЕМЯ".into(),
         "СМЕЩЕНИЕ".into(),
+        "ПОТОК".into(),
+        "НАПРАВЛЕНИЕ".into(),
+        "АТАКУЮЩИЙ".into(),
+        "ЦЕЛЬ".into(),
         "НАВЫК".into(),
         "НАЗВАНИЕ".into(),
         "ИСТОЧНИК".into(),
-        "ЦЕЛЬ".into(),
         "УРОН".into(),
         "ВАРИАНТ".into(),
         "ФЛАГ".into(),
@@ -275,14 +689,25 @@ pub fn hits_header() -> Vec<String> {
 }
 
 /// Строка таблицы «все удары».
-pub fn hits_row(h: &Hit, names: &Book) -> Vec<String> {
+pub fn hits_row(
+    h: &Hit,
+    names: &Book,
+    wids: &monsters::WidMap,
+    book: &monsters::Book,
+) -> Vec<String> {
     let (name, source) = names.fields(h.skill);
     vec![
+        h.time.map(fmt::time_short).unwrap_or_else(|| "—".into()),
         h.offset.to_string(),
+        h.stream.clone(),
+        h.direction.title().into(),
+        h.attacker
+            .map(|a| format!("0x{:08X}", a))
+            .unwrap_or_else(|| "—".into()),
+        format!("0x{:08X} {}", h.target, target_name(h.target, wids, book)),
         format!("0x{:04X} ({})", h.skill, h.skill),
         name,
         source,
-        format!("0x{:08X}", h.target),
         h.damage.to_string(),
         h.variant.to_string(),
         h.flag.to_string(),
@@ -291,8 +716,46 @@ pub fn hits_row(h: &Hit, names: &Book) -> Vec<String> {
 }
 
 /// Найти папку с расшифрованными потоками рядом с результатом.
-pub fn find_streams(dir: &std::path::Path) -> Option<(Vec<u8>, Vec<u8>)> {
+pub fn find_streams(dir: &Path) -> Option<(Vec<u8>, Vec<u8>)> {
     let s2c = std::fs::read(dir.join("s2c.bin")).ok()?;
     let c2s = std::fs::read(dir.join("c2s.bin")).unwrap_or_default();
     Some((s2c, c2s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(inner: &[u8]) -> Vec<u8> {
+        let mut v = vec![0x22, inner.len() as u8];
+        v.extend_from_slice(inner);
+        v
+    }
+
+    #[test]
+    fn local_wid_from_client_packet() {
+        let mut c2s = Vec::new();
+        c2s.extend_from_slice(&[0x22, 0x07, 0x06, 0xa9, 0x7b]);
+        c2s.extend_from_slice(&0x7B60E130u32.to_le_bytes());
+        c2s.extend_from_slice(&[0x22, 0x07, 0x06, 0x11, 0x22]);
+        c2s.extend_from_slice(&0x7B60E130u32.to_le_bytes());
+        assert_eq!(local_player_wid(&c2s), Some(0x7B60E130));
+    }
+
+    #[test]
+    fn attacker_pair_after_damage() {
+        let mut buf = Vec::new();
+        let mut body = vec![0x18, 0x8e, 0x00];
+        body.extend_from_slice(&0x00007FE0u32.to_le_bytes());
+        body.extend_from_slice(&7936u32.to_le_bytes());
+        body.extend_from_slice(&1234u32.to_le_bytes());
+        body.extend_from_slice(&[0, 0, 0, 0, 0x10, 0, 0, 0, 0x15, 0x01]);
+        buf.extend_from_slice(&frame(&body));
+        let mut pair = vec![0x15, 0x8b, 0x00];
+        pair.extend_from_slice(&0x00123A10u32.to_le_bytes());
+        pair.extend_from_slice(&0x00007FE0u32.to_le_bytes());
+        pair.extend_from_slice(&[0x74, 0x0b, 0, 0, 0x0a, 0, 0, 0, 0, 0, 0]);
+        buf.extend_from_slice(&frame(&pair));
+        assert_eq!(attacker_after(&buf, 0), Some((0x00123A10, 0x00007FE0)));
+    }
 }
