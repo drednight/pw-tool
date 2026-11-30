@@ -1,0 +1,27 @@
+{
+  "rust-analyzer.cargo.allTargets": true,
+  "rust-analyzer.checkOnSave": true,
+  "rust-analyzer.cargo.buildScripts.enable": true,
+  "rust-analyzer.linkedProjects": [
+    "${workspaceFolder}/rust/Cargo.toml"
+  ],
+  "files.eol": "\n",
+  "files.insertFinalNewline": true,
+  "files.trimTrailingWhitespace": true,
+  "editor.rustfmt": "on",
+  "editor.tabSize": 4,
+  "[rust]": {
+    "editor.tabSize": 4
+  },
+  "files.exclude": {
+    "**/target": true,
+    "**/__pycache__": true
+  },
+  "search.exclude": {
+    "**/target": true,
+    "**/*.bin": true,
+    "**/*.pcap": true,
+    "**/*.pcapng": true
+  },
+  "files.encoding": "utf8"
+}

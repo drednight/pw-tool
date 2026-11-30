@@ -1,0 +1,20 @@
+[package]
+name = "pw-capture"
+version = "0.1.0"
+edition = "2021"
+description = "Захват и расшифровка трафика Perfect World без Npcap (только std)"
+
+[lib]
+name = "pwcap"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pwcap"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

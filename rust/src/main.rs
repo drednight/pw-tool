@@ -1,0 +1,491 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
+mod actions;
+mod chat;
+mod crypto;
+mod csv;
+mod damage;
+mod datagrid;
+mod dump;
+mod faction;
+mod fmt;
+mod gnet;
+mod gui;
+mod history;
+mod keys;
+mod monitor;
+mod mppc;
+mod net;
+mod opcodes;
+mod probe;
+mod reports;
+mod skill_names;
+mod tables;
+mod time;
+mod tray;
+mod workspace;
+
+use std::env;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+fn main() {
+    #[cfg(windows)]
+    attach_console();
+
+    let args: Vec<String> = env::args().skip(1).collect();
+    let result = if args.is_empty() {
+        gui::run()
+    } else {
+        console(&args)
+    };
+    if let Err(e) = result {
+        eprintln!("ошибка: {}", e);
+        println!("\nНажмите Enter, чтобы закрыть окно...");
+        let mut line = String::new();
+        let _ = io::stdin().read_line(&mut line);
+        std::process::exit(1);
+    }
+}
+
+// GUI-подсистема не наследует консоль, но при запуске из командной строки она нужна.
+#[cfg(windows)]
+fn attach_console() {
+    use windows_sys::Win32::System::Console::{
+        AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE,
+    };
+    unsafe {
+        if GetStdHandle(STD_OUTPUT_HANDLE).is_null() {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
+fn help() {
+    print!(
+        r#"PWtool — перехват и расшифровка трафика Perfect World (свой pwcap, без Npcap)
+Без аргументов открывается графический интерфейс.
+
+Использование:
+  pwtool devices                    список локальных IPv4-адаптеров
+  pwtool capture [файл.pcap] [N]    писать трафик порта 29000 (Ctrl+C — стоп)
+  pwtool live [индекс_адаптера]     live-захват + параллельная расшифровка + live.log
+                                    N — индекс из `pwtool devices`, не длительность!
+                                    PWTOOL_LIVE_SECONDS=10 — автостоп через 10 с
+  pwtool decode <файл.pcap> [папка] расшифровать в папку (по умолчанию decoded)
+  pwtool table <папка> [tables.ini] собрать CSV по настройкам
+  pwtool run <файл.pcap> [папка]    decode + table одной командой
+  pwtool dump <папка_сессии>        полный разбор без потерь в подпапку dump\
+  pwtool faction <папка> [out.csv]  история гильдии -> CSV
+  pwtool traffic <папка> [out.csv]  история гильдии прямо в s2c.bin -> CSV
+  pwtool damage <папка> [out.csv]   разбор боя по s2c.bin -> CSV
+  pwtool opcodes <папка>            типы GNET-пакетов и привязка маркеров урона
+                                    к конкретным пакетам -> dump\opcodes.*, events.csv
+  pwtool reports                   все разборы в PWtool\ одним списком
+  pwtool probe [процесс] [N]       снимок памяти клиента ТОЛЬКО ЧТЕНИЕ: ID, имена,
+                                   тип, уровень, HP; N — сколько снимков подряд
+  pwtool check                     проверка окружения (pwcap, права, адаптеры, брандмауэр)
+
+Первый раз запись нужно начать ДО входа в игру: ключ берётся из рукопожатия
+и сохраняется в keys.txt. Дальше сеанс расшифровывается без рукопожатия.
+Захват слушает все локальные IPv4 (включая TUN), дубли кадров убираются.
+Нужны права администратора; при первом захвате PWtool сам добавит входящее
+правило Windows Firewall (иначе входящие пакеты не видны).
+
+Файлы складываются в корень проекта, а не в rust\target\debug:
+  <корень>\PWtool\Записи\...   записи + расшифровка (s2c.bin, c2s.bin, session.txt, *.csv)
+  <корень>\PWtool\...          История гильдии, Разбор боя, Снимки, dump, skills
+  <корень>\keys.txt            один кэш ключей (без ограничения числа строк)
+Корень проекта ищется вверх по папкам; переопределить: PWTOOL_HOME.
+
+Расшифровывается КАЖДОЕ соединение порта 29000; ключи новых серверов копятся
+и переиспользуются. Основная сессия дублируется в s2c.bin/c2s.bin, остальные —
+в подпапке connections\. Неизвестные форматы не выдумываются, сырьё сохраняется.
+"#
+    );
+}
+
+fn console(a: &[String]) -> Result<(), String> {
+    match a.first().map(|s| s.as_str()) {
+        Some("devices") => {
+            for d in actions::device_list()? {
+                println!("{}", d);
+            }
+        }
+        Some("capture") => {
+            let out = match a.get(1) {
+                Some(name) => PathBuf::from(name),
+                None => workspace::planned_capture_path(),
+            };
+            if let Some(dir) = out.parent() {
+                workspace::ensure_dir(dir);
+            }
+            let idx = a.get(2).and_then(|s| s.parse::<usize>().ok());
+            let flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let f2 = flag.clone();
+            ctrlc::set_handler(move || f2.store(false, Ordering::SeqCst))
+                .map_err(|e| e.to_string())?;
+            println!("запись в {} ... Ctrl+C чтобы остановить", out.display());
+            let s = actions::capture(&out, idx, flag)?;
+            println!(
+                "готово: {} ({} пакетов, GNET {}, SYN {}, {} КБ)",
+                out.display(),
+                s.packets,
+                s.gnet,
+                s.syn,
+                s.bytes / 1024
+            );
+            if s.syn > 0 {
+                println!("рукопожатие поймано — можно расшифровывать");
+            } else {
+                println!("SYN нет: без ключа из keys.txt расшифровка не сработает");
+            }
+            if let Some(dir) = out.parent() {
+                workspace::describe(
+                    dir,
+                    &format!("запись трафика ({})", out.display()),
+                    &format!("пакетов: {}, GNET: {}", s.packets, s.gnet),
+                );
+                println!("описание: {}", dir.join("описание.txt").display());
+            }
+        }
+        Some("decode") => {
+            let pcap = a.get(1).ok_or("нужен путь к .pcap/.pcapng")?;
+            let dir = match a.get(2) {
+                Some(d) => PathBuf::from(d),
+                None => workspace::new_session(),
+            };
+            let (dec, seen, count) = actions::decode_file(Path::new(pcap), &dir)?;
+            println!("пакетов GNET: {} в {} соединениях", seen, count);
+            println!("расшифровано: {}", dir.display());
+            println!("{}", dec.info);
+        }
+        Some("table") => {
+            let dir = PathBuf::from(a.get(1).ok_or("нужна папка с s2c.bin/c2s.bin")?);
+            let cfg = a
+                .get(2)
+                .map(PathBuf::from)
+                .unwrap_or_else(actions::config_path);
+            let dec = gnet::Decoded {
+                c2s: fs::read(dir.join("c2s.bin")).map_err(|e| e.to_string())?,
+                s2c: fs::read(dir.join("s2c.bin")).map_err(|e| e.to_string())?,
+                info: String::new(),
+                blocks: 0,
+                bad: 0,
+            };
+            for line in actions::make_tables(&dir, &cfg, &dec)? {
+                println!("{}", line);
+            }
+            if let Some(s) = history::save_dir(&dir.join("s2c.bin"), &dir)? {
+                println!("сохранено: {} ({})", s.dir.display(), s.saved);
+            }
+        }
+        Some("run") => {
+            let pcap = a.get(1).ok_or("нужен путь к .pcap/.pcapng")?;
+            let dir = match a.get(2) {
+                Some(d) => PathBuf::from(d),
+                None => workspace::new_session(),
+            };
+            let cfg = a
+                .get(3)
+                .map(PathBuf::from)
+                .unwrap_or_else(actions::config_path);
+            let (dec, seen, count) = actions::decode_file(Path::new(pcap), &dir)?;
+            println!("пакетов GNET: {} в {} соединениях", seen, count);
+            println!("расшифровано: {}", dir.display());
+            println!("{}", dec.info);
+            for line in actions::make_tables(&dir, &cfg, &dec)? {
+                println!("{}", line);
+            }
+            if let Some(s) = history::save_dir(Path::new(pcap), &dir)? {
+                println!("сохранено: {} ({})", s.dir.display(), s.saved);
+            }
+        }
+        Some("reports") => {
+            let list = reports::discover();
+            if list.is_empty() {
+                println!("в PWtool\\ пока нет готовых разборов");
+            } else {
+                println!("разборов: {}", list.len());
+                for r in &list {
+                    println!(
+                        "{} | {} | {} | {}",
+                        time::format_datetime(r.modified),
+                        r.kind.label(),
+                        r.source,
+                        r.path.display()
+                    );
+                }
+            }
+        }
+        Some("opcodes") => {
+            let dir = PathBuf::from(a.get(1).map(|s| s.as_str()).unwrap_or("."));
+            let out = opcodes::run(&dir)?;
+            for line in &out.summary {
+                println!("{}", line);
+            }
+            if !out.top.is_empty() {
+                println!("топ типов:");
+                for (conn, stream, kind, count) in out.top.iter().take(8) {
+                    println!("  {:>6}  {}  {}  {}", kind, stream, conn, count);
+                }
+            }
+            println!("таблица: {}", out.report_csv.display());
+            println!("сводка:  {}", out.report_md.display());
+            println!("dump:    {}", out.dump_dir.display());
+        }
+        Some("probe") => {
+            let process = a.get(1).map(|s| s.as_str()).unwrap_or("elementclient.exe");
+            let count = a.get(2).and_then(|s| s.parse::<usize>().ok()).unwrap_or(1);
+            probe::run(process, count)?;
+        }
+        Some("check") => {
+            println!("Проверка окружения PWtool");
+            println!(
+                "  захват: свой pwcap (raw-socket + SIO_RCVALL + свой pcap/pcapng), Npcap НЕ нужен"
+            );
+            println!(
+                "  права администратора: {}",
+                if pwcap::capture::is_admin() {
+                    "есть"
+                } else {
+                    "НЕТ — запустите от имени администратора"
+                }
+            );
+            if pwcap::capture::is_admin() {
+                println!(
+                    "  правило брандмауэра для входящих кадров: {}",
+                    if pwcap::capture::ensure_firewall_rule() {
+                        "есть"
+                    } else {
+                        "НЕ удалось создать — входящие пакеты не будут видны"
+                    }
+                );
+            }
+            match actions::device_list() {
+                Ok(d) => {
+                    println!("  адаптеров: {}", d.len());
+                    for x in d {
+                        println!("    {}", x);
+                    }
+                }
+                Err(e) => println!("  адаптеры: {}", e),
+            }
+            println!("  папка программы: {}", actions::app_dir().display());
+            println!("  папка PWtool:    {}", workspace::root_text());
+            let p = probe::self_check();
+            println!(
+                "  probe: пресет {} · цепочки игроков {} / мобов {} · счётчик {}",
+                p["base"], p["players_chain"], p["mobs_chain"], p["count"]
+            );
+            println!(
+                "  probe: настройки {} (только чтение; адреса — под конкретную сборку клиента)",
+                probe::Offsets::path().display()
+            );
+        }
+        Some("faction") => {
+            let dir = PathBuf::from(a.get(1).map(|s| s.as_str()).unwrap_or("."));
+            let (files, errors) = faction::read_dir(&dir);
+            for e in &errors {
+                println!("  ошибка: {}", e);
+            }
+            if files.is_empty() {
+                println!("в папке {} нет файлов истории", dir.display());
+                return Ok(());
+            }
+            let merged = faction::merge(&files);
+            let st = faction::stats(&merged.events);
+            println!(
+                "файлов: {}, событий: {}, дубликатов: {}, участников: {}",
+                files.len(),
+                merged.events.len(),
+                merged.duplicates,
+                st.players
+            );
+            for f in &files {
+                println!(
+                    "  {} — {} записей ({})",
+                    f.name(),
+                    f.records.len(),
+                    f.kind.title()
+                );
+            }
+            let header = faction::merged_header();
+            let rows: Vec<Vec<String>> = merged.events.iter().map(faction::merged_row).collect();
+            match a.get(2) {
+                Some(out) => {
+                    // Пишем набор файлов, как у конвертера pwtracker.
+                    let dir = PathBuf::from(out);
+                    let files = faction::write_split(&dir, &merged.events)?;
+                    for f in &files {
+                        println!("сохранено: {}", f.display());
+                    }
+                }
+                None => {
+                    println!("{}", header.join(" | "));
+                    for r in rows.iter().take(30) {
+                        println!("{}", r.join(" | "));
+                    }
+                    if rows.len() > 30 {
+                        println!("... ещё {} строк", rows.len() - 30);
+                    }
+                }
+            }
+        }
+        Some("traffic") => {
+            // Поиск истории гильдии прямо в расшифрованном трафике.
+            let dir = PathBuf::from(a.get(1).map(|s| s.as_str()).unwrap_or("result"));
+            let (s2c, _c2s) = damage::find_streams(&dir)
+                .ok_or_else(|| format!("в папке {} нет s2c.bin", dir.display()))?;
+            let blocks = faction::find_blocks(&s2c, time::now_unix() as u32);
+            if blocks.is_empty() {
+                println!("в трафике записей истории не найдено");
+                println!("подсказка: снимите запись, пока в игре открыто окно истории клана");
+                return Ok(());
+            }
+            println!("найдено блоков: {}", blocks.len());
+            for b in &blocks {
+                println!(
+                    "  смещение {} — записей {} ({} — угадано по кодам действий)",
+                    b.offset,
+                    b.count,
+                    b.kind.title()
+                );
+            }
+            println!(
+                "подсказка: вид истории по одним и тем же кодам определить нельзя; \
+                 в программе его можно сменить в колонке «как читать»"
+            );
+            if let Some(out) = a.get(2) {
+                let file = faction::HistoryFile::from_block(&blocks[0]);
+                let merged = faction::merge(&[file]);
+                let files = faction::write_split(&PathBuf::from(out), &merged.events)?;
+                for f in &files {
+                    println!("сохранено: {}", f.display());
+                }
+            }
+        }
+        Some("damage") => {
+            let dir = PathBuf::from(a.get(1).map(|s| s.as_str()).unwrap_or("result"));
+            let (s2c, c2s) = damage::find_streams(&dir)
+                .ok_or_else(|| format!("в папке {} нет s2c.bin", dir.display()))?;
+            let an = damage::analyze(&s2c, &c2s);
+            println!(
+                "ударов: {}, всего урона: {}, навыков: {}, целей: {}",
+                an.hits.len(),
+                an.total,
+                an.skills.len(),
+                an.targets.len()
+            );
+            println!(
+                "покрытие s2c: {:.2}% ({} из {} байт, пакетов {}, потерь {} — {} байт)",
+                an.coverage(),
+                an.s2c_covered,
+                an.s2c_len,
+                an.s2c_packets,
+                an.s2c_gaps,
+                an.s2c_lost
+            );
+            let names = skill_names::Book::load();
+            for s in &an.skills {
+                println!(
+                    "  навык {} (0x{:04X}), {} — ударов {}, от {} до {}, сумма {}",
+                    s.skill,
+                    s.skill,
+                    names.label(s.skill),
+                    s.hits,
+                    s.min,
+                    s.max,
+                    s.total
+                );
+            }
+            let header = damage::skills_header();
+            let rows: Vec<Vec<String>> = an
+                .skills
+                .iter()
+                .map(|s| damage::skills_row(s, an.total, &names))
+                .collect();
+            if let Some(out) = a.get(2) {
+                csv::write(Path::new(out), &header, &rows)?;
+                println!("сохранено: {}", out);
+            }
+            let p = reports::save_table("навыки_боя", &header, &rows)?;
+            println!("добавлено в общий список разборов: {}", p.display());
+        }
+        Some("dump") => {
+            let dir = PathBuf::from(a.get(1).ok_or("нужна папка сессии с s2c.bin/c2s.bin")?);
+            let (s2c, c2s) = damage::find_streams(&dir)
+                .ok_or_else(|| format!("в папке {} нет s2c.bin", dir.display()))?;
+            let out = dump::dump(&dir, &s2c, &c2s)?;
+            println!("полный разбор без потерь: {}", out.display());
+        }
+        Some("live") => {
+            let session = workspace::new_session();
+            let pcap = session.join("запись.pcap");
+            let idx = a.get(1).and_then(|s| s.parse::<usize>().ok());
+            let flag = Arc::new(std::sync::atomic::AtomicBool::new(true));
+            let f2 = flag.clone();
+            ctrlc::set_handler(move || f2.store(false, Ordering::SeqCst))
+                .map_err(|e| e.to_string())?;
+            // Для headless-проверок: PWTOOL_LIVE_SECONDS=10 pwtool live
+            if let Ok(sec) = std::env::var("PWTOOL_LIVE_SECONDS") {
+                if let Ok(sec) = sec.parse::<u64>() {
+                    let f3 = flag.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(sec));
+                        f3.store(false, Ordering::SeqCst);
+                    });
+                }
+            }
+            let (tx, rx) = std::sync::mpsc::channel();
+            println!(
+                "live-захват + параллельная расшифровка -> {} (Ctrl+C — стоп)",
+                session.display()
+            );
+            let worker =
+                std::thread::spawn(move || actions::capture_live(&pcap, &session, idx, flag, tx));
+            while let Ok(ev) = rx.recv() {
+                match ev {
+                    actions::LiveEvent::LiveLog(s) => println!("  {}", s),
+                    actions::LiveEvent::NewConn { conn } => println!("[conn] {}", conn),
+                    actions::LiveEvent::KeyLearned { conn, source } => {
+                        println!("[key] {} <- {}", conn, source)
+                    }
+                    actions::LiveEvent::Decoded {
+                        conn,
+                        s2c,
+                        c2s,
+                        blocks,
+                        bad,
+                        matched_known,
+                    } => println!(
+                        "[decoded] {} s2c={} c2s={} blk={} bad={} known={}",
+                        conn, s2c, c2s, blocks, bad, matched_known
+                    ),
+                    actions::LiveEvent::Done(s) => {
+                        println!(
+                            "готово: conns={} handshakes={} keys={} decoded={} raw={} live.log={}",
+                            s.connections,
+                            s.handshakes,
+                            s.keys_known,
+                            s.decoded,
+                            s.raw_pcap,
+                            s.live_log
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            match worker.join() {
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => return Err(e),
+                Err(_) => return Err("worker".into()),
+            }
+        }
+        _ => help(),
+    }
+    Ok(())
+}

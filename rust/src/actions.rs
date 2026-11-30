@@ -1,0 +1,865 @@
+// Общие действия для консоли и графического интерфейса.
+
+use std::collections::HashMap;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use pwcap;
+
+use crate::gnet::{Decoded, Session};
+use crate::{net, tables};
+
+pub fn config_path() -> PathBuf {
+    let p = data_dir().join("tables.ini");
+    if p.exists() {
+        return p;
+    }
+    env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("tables.ini")))
+        .unwrap_or_else(|| env::current_dir().unwrap_or_default().join("tables.ini"))
+}
+
+/// Папка, где лежит программа: рядом с ней examples, saved, tables.ini.
+pub fn app_dir() -> PathBuf {
+    env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| env::current_dir().unwrap_or_default())
+}
+
+/// Папка с данными программы: `tables.ini`, `examples`, `saved`.
+///
+/// Когда программа запущена из исходников (`cargo run` в VS Code), рядом с
+/// `.exe` лежит `rust\target\debug`, а данные лежат в корне проекта. Поэтому
+/// приоритет у текущей папки, если в ней видны файлы проекта.
+pub fn data_dir() -> PathBuf {
+    let cwd = env::current_dir().unwrap_or_default();
+    if cwd.join("tables.ini").exists() || cwd.join("examples").is_dir() {
+        return cwd;
+    }
+    // Корень проекта (там `tables.ini`, `examples`, `tools`) важнее `rust\target\debug`.
+    let root = crate::workspace::project_root();
+    if root.join("tables.ini").exists() || root.join("examples").is_dir() {
+        return root;
+    }
+    app_dir()
+}
+
+/// Состояние захвата: свой pwcap + права администратора.
+pub struct PcapStatus {
+    /// Локальные IPv4, на которых можно слушать SIO_RCVALL.
+    pub devices: Result<Vec<String>, String>,
+    /// SIO_RCVALL требует прав администратора.
+    pub admin: bool,
+}
+
+impl PcapStatus {
+    pub fn ok(&self) -> bool {
+        self.devices.is_ok() && self.admin
+    }
+}
+
+/// Собрать состояние окружения захвата.
+pub fn pcap_status() -> PcapStatus {
+    PcapStatus {
+        devices: device_list(),
+        admin: pwcap::capture::is_admin(),
+    }
+}
+
+/// Открыть папку в проводнике.
+#[cfg(windows)]
+pub fn open_folder(dir: &Path) -> Result<(), String> {
+    if !dir.exists() {
+        return Err(format!("папка {} не найдена", dir.display()));
+    }
+    std::process::Command::new("explorer")
+        .arg(dir)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn open_folder(_dir: &Path) -> Result<(), String> {
+    Err("открытие папки поддерживается только в Windows".into())
+}
+
+fn ipv4(u: u32) -> String {
+    std::net::Ipv4Addr::from(u).to_string()
+}
+
+/// Все локальные IPv4, на которых можно слушать (кроме loopback).
+pub fn capture_ips() -> Vec<[u8; 4]> {
+    let mut ips: Vec<[u8; 4]> = pwcap::capture::local_ipv4s()
+        .into_iter()
+        .filter(|ip| *ip != [127, 0, 0, 1])
+        .collect();
+    if ips.is_empty() {
+        if let Some(ip) = pwcap::capture::default_route_ip() {
+            ips.push(ip);
+        }
+    }
+    ips
+}
+
+/// Свой pwcap: raw-сокет на КАЖДОМ локальном IPv4 (в т.ч. TUN-адаптер прокси).
+pub fn raw_devices() -> Result<Vec<String>, String> {
+    Ok(capture_ips()
+        .into_iter()
+        .map(|ip| format!("pwcap raw-socket {}", std::net::Ipv4Addr::from(ip)))
+        .collect())
+}
+
+pub fn device_list() -> Result<Vec<String>, String> {
+    Ok(raw_devices()?
+        .into_iter()
+        .enumerate()
+        .map(|(i, d)| format!("[{}] {}", i, d))
+        .collect())
+}
+
+/// Открыть сокеты: либо все адаптеры, либо один выбранный в UI.
+fn open_captures(
+    dev_idx: Option<usize>,
+) -> Result<Vec<(String, pwcap::capture::RawCapture)>, String> {
+    let mut targets = capture_ips();
+    if let Some(i) = dev_idx {
+        targets = targets
+            .get(i)
+            .map(|ip| vec![*ip])
+            .ok_or_else(|| format!("нет адаптера #{}", i))?;
+    }
+    let mut caps = Vec::new();
+    let mut errors = Vec::new();
+    for ip in targets {
+        let label = std::net::Ipv4Addr::from(ip).to_string();
+        match pwcap::capture::RawCapture::open(ip) {
+            Ok(c) => caps.push((label, c)),
+            Err(e) => errors.push(format!("{}: {}", label, e)),
+        }
+    }
+    if caps.is_empty() {
+        return Err(errors.join("; "));
+    }
+    Ok(caps)
+}
+
+/// Один поток на адаптер; все кадры стекаются в общий канал и пишутся в один pcap.
+fn spawn_captures(
+    caps: Vec<(String, pwcap::capture::RawCapture)>,
+    stop: &Arc<AtomicBool>,
+) -> (
+    std::sync::mpsc::Receiver<(f64, Vec<u8>)>,
+    Vec<std::thread::JoinHandle<()>>,
+) {
+    let (tx, rx) = std::sync::mpsc::channel::<(f64, Vec<u8>)>();
+    let mut threads = Vec::new();
+    for (label, mut cap) in caps {
+        let stop = stop.clone();
+        let tx = tx.clone();
+        threads.push(std::thread::spawn(move || {
+            let mut buf = vec![0u8; 1 << 20];
+            while stop.load(Ordering::SeqCst) {
+                match cap.recv(&mut buf) {
+                    Ok(Some(n)) => {
+                        let ts = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs_f64())
+                            .unwrap_or(0.0);
+                        if tx.send((ts, buf[..n].to_vec())).is_err() {
+                            break;
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(_) => {}
+                }
+            }
+            let _ = label;
+        }));
+    }
+    (rx, threads)
+}
+
+fn frame_hash(frame: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    frame.hash(&mut h);
+    h.finish()
+}
+
+// libpcap на Windows открывает файлы только по ASCII-пути.
+#[cfg(windows)]
+fn ascii_path(path: &Path) -> PathBuf {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let need = GetShortPathNameW(wide.as_ptr(), std::ptr::null_mut(), 0);
+        if need == 0 {
+            return path.to_path_buf();
+        }
+        let mut buf = vec![0u16; need as usize];
+        let got = GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32);
+        if got == 0 || got as usize >= buf.len() {
+            return path.to_path_buf();
+        }
+        buf.truncate(got as usize);
+        PathBuf::from(OsString::from_wide(&buf))
+    }
+}
+
+#[cfg(not(windows))]
+fn ascii_path(path: &Path) -> PathBuf {
+    path.to_path_buf()
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct CaptureStats {
+    pub packets: usize,
+    pub gnet: usize,
+    pub syn: usize,
+    pub bytes: usize,
+    /// кадры от сервера (29000 -> клиент)
+    pub incoming: usize,
+    /// кадры от клиента (клиент -> 29000)
+    pub outgoing: usize,
+}
+
+pub fn capture(
+    out: &Path,
+    dev_idx: Option<usize>,
+    stop: Arc<AtomicBool>,
+) -> Result<CaptureStats, String> {
+    // Свой pwcap: raw-сокет + SIO_RCVALL на ВСЕХ локальных IPv4 (включая TUN прокси),
+    // без Npcap/драйвера. Кадры с нескольких адаптеров идут в один общий pcap.
+    let caps = open_captures(dev_idx)?;
+    let adapters = caps.len();
+    let (rx, threads) = spawn_captures(caps, &stop);
+    let _ = fs::create_dir_all(out.parent().unwrap_or(Path::new(".")));
+    let mut writer =
+        pwcap::pcapio::PcapWriter::create(&out.to_string_lossy(), pwcap::pcapio::LINKTYPE_RAW)
+            .map_err(|e| e.to_string())?;
+    let mut stats = CaptureStats::default();
+
+    // Один и тот же пакет может прийти на два сокета (LAN + TUN) — убираем копии.
+    let mut seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    while stop.load(Ordering::SeqCst) {
+        match rx.recv_timeout(std::time::Duration::from_millis(200)) {
+            Ok((ts, frame)) => {
+                let h = frame_hash(&frame);
+                if !seen.insert(h) {
+                    continue;
+                }
+                if seen.len() > 200_000 {
+                    seen.clear();
+                }
+                stats.packets += 1;
+                stats.bytes += frame.len();
+                // raw-IP + GNET-фильтр сами: сохраняем/считаем ТОЛЬКО tcp port 29000
+                if let Some(s) = net::parse_frame(&frame, 12) {
+                    stats.gnet += 1;
+                    if s.to_server {
+                        stats.outgoing += 1;
+                    } else {
+                        stats.incoming += 1;
+                    }
+                    let _ = writer.write_packet(ts, &frame);
+                    if s.syn {
+                        stats.syn += 1;
+                    }
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let _ = writer.flush();
+    drop(rx);
+    for t in threads {
+        let _ = t.join();
+    }
+    let _ = adapters;
+    Ok(stats)
+}
+
+pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), String> {
+    // pwcap: classic pcap + pcapNG, без Npcap.
+    let path = ascii_path(pcap).to_string_lossy().into_owned();
+    let magic = std::fs::read(&path)
+        .map(|b| b.iter().take(4).copied().collect::<Vec<u8>>())
+        .unwrap_or_default();
+    let mut sessions = HashMap::new();
+    let mut seen = 0usize;
+
+    if magic == [0x0a, 0x0d, 0x0d, 0x0a] {
+        // pcapNG
+        let mut rd = pwcap::pcapio::PcapNgReader::open(&path)
+            .map_err(|e| format!("{}: {}", pcap.display(), e))?;
+        loop {
+            match rd.next_packet() {
+                Ok(Some((_ts, p))) => {
+                    let link = rd.linktype as i32;
+                    if let Some(seg) = net::parse_frame(&p, link) {
+                        let conn = seg.conn;
+                        sessions
+                            .entry(conn)
+                            .or_insert_with(|| Session::new(conn))
+                            .feed(seg);
+                        seen += 1;
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => break,
+            }
+        }
+    } else {
+        let mut rd = pwcap::pcapio::PcapReader::open(&path)
+            .map_err(|e| format!("{}: {}", pcap.display(), e))?;
+        let link = rd.linktype as i32;
+        while let Ok(Some((_ts, p))) = rd.next_packet() {
+            if let Some(seg) = net::parse_frame(&p, link) {
+                let conn = seg.conn;
+                sessions
+                    .entry(conn)
+                    .or_insert_with(|| Session::new(conn))
+                    .feed(seg);
+                seen += 1;
+            }
+        }
+    }
+
+    let count = sessions.len();
+
+    // Стабильный порядок соединений (чтобы новые ключи обрабатывались
+    // предсказуемо и не зависели от порядка обхода HashMap).
+    let mut ordered: Vec<&Session> = sessions.values().collect();
+    ordered.sort_by(|a, b| {
+        let ka = (
+            ipv4(a.conn.src),
+            a.conn.sport,
+            ipv4(a.conn.dst),
+            a.conn.dport,
+        );
+        let kb = (
+            ipv4(b.conn.src),
+            b.conn.sport,
+            ipv4(b.conn.dst),
+            b.conn.dport,
+        );
+        ka.cmp(&kb)
+    });
+
+    // Два прохода:
+    //   1) рукопожатия — узнать ключи (каждое соединение со своим ключом,
+    //      при переходе с сервера на сервер их может быть много) и сохранить;
+    //   2) кэш — расшифровать соединения без рукопожатия, переиспользуя ключи.
+    let mut results: Vec<(net::ConnKey, Decoded)> = Vec::new();
+    let mut done: std::collections::HashSet<net::ConnKey> = std::collections::HashSet::new();
+
+    for s in &ordered {
+        match s.decode_handshake_only() {
+            Ok(d) => {
+                done.insert(s.conn);
+                results.push((s.conn, d));
+            }
+            Err(_) => {}
+        }
+    }
+    for s in &ordered {
+        if done.contains(&s.conn) {
+            continue;
+        }
+        match s.decode_cached_any() {
+            Ok(d) => results.push((s.conn, d)),
+            Err(_) => {}
+        }
+    }
+
+    if results.is_empty() {
+        let mut errors = Vec::new();
+        for s in &ordered {
+            if let Err(e) = s.decode() {
+                errors.push(e);
+            }
+        }
+        return Err(format!(
+            "не удалось расшифровать ни одно соединение: {}",
+            errors.join("; ")
+        ));
+    }
+
+    // Основная сессия — с самым объёмным выходом s2c; она же идёт наверх.
+    results.sort_by(|a, b| b.1.s2c.len().cmp(&a.1.s2c.len()));
+    let best = &results[0].1;
+
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    fs::write(dir.join("s2c.bin"), &best.s2c).map_err(|e| e.to_string())?;
+    fs::write(dir.join("c2s.bin"), &best.c2s).map_err(|e| e.to_string())?;
+
+    // Каждое соединение — отдельно, чтобы ничего не терялось.
+    let conns_dir = dir.join("connections");
+    let mut session_info = String::new();
+    session_info.push_str(&best.info);
+    session_info.push_str(&format!(
+        "\nвсего соединений: {}, расшифровано: {}, пакетов GNET: {}\n",
+        count,
+        results.len(),
+        seen
+    ));
+    session_info.push_str("\n--- по соединениям ---\n");
+    for (i, (conn, d)) in results.iter().enumerate() {
+        let name = format!(
+            "{:02}_{}-{}_to_{}-{}",
+            i + 1,
+            ipv4(conn.src),
+            conn.sport,
+            ipv4(conn.dst),
+            conn.dport
+        );
+        let cdir = conns_dir.join(&name);
+        let _ = fs::create_dir_all(&cdir);
+        let _ = fs::write(cdir.join("s2c.bin"), &d.s2c);
+        let _ = fs::write(cdir.join("c2s.bin"), &d.c2s);
+        let _ = fs::write(cdir.join("session.txt"), &d.info);
+        session_info.push_str(&format!(
+            "\n[{}] s2c {}, c2s {}\n",
+            name,
+            d.s2c.len(),
+            d.c2s.len()
+        ));
+    }
+    fs::write(dir.join("session.txt"), &session_info).map_err(|e| e.to_string())?;
+
+    // Полный разбор без потерь: `dump\` (всё сохранено, ничего не выброшено).
+    let _ = crate::dump::dump(dir, &best.s2c, &best.c2s);
+
+    Ok((best.clone(), seen, count))
+}
+
+pub fn make_tables(dir: &Path, cfg: &Path, dec: &Decoded) -> Result<Vec<String>, String> {
+    let tables = tables::load(cfg)?;
+    let mut lines = vec![format!("конфиг: {}", cfg.display())];
+    for t in &tables {
+        let src = if t.source == "c2s" {
+            &dec.c2s
+        } else {
+            &dec.s2c
+        };
+        let rows = tables::extract(src, t);
+        if rows.is_empty() {
+            lines.push(format!("  {}: ничего (порог {} строк)", t.name, t.min_rows));
+            continue;
+        }
+        let path = dir.join(format!("{}.csv", t.name));
+        tables::write_csv(&path, t, &rows)?;
+        lines.push(format!(
+            "  {}: {} строк -> {}",
+            t.name,
+            rows.len(),
+            path.display()
+        ));
+    }
+    Ok(lines)
+}
+
+pub fn read_csv(path: &Path) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let text = text.trim_start_matches('\u{feff}');
+    let mut lines = text.lines();
+    let header = split_csv(lines.next().unwrap_or(""));
+    let rows = lines.filter(|l| !l.is_empty()).map(split_csv).collect();
+    Ok((header, rows))
+}
+
+fn split_csv(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if quoted {
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    cur.push('"');
+                } else {
+                    quoted = false;
+                }
+            } else {
+                cur.push(c);
+            }
+        } else if c == '"' {
+            quoted = true;
+        } else if c == ';' {
+            out.push(cur.clone());
+            cur.clear();
+        } else {
+            cur.push(c);
+        }
+    }
+    out.push(cur);
+    out
+}
+
+// ───────────────────────── LIVE-ЗАХВАТ + ПАРАЛЛЕЛЬНАЯ РАСШИФРОВКА ─────────────────────────
+//
+// `capture` пишет только raw; `decode_file` разбирает готовый файл ПОСЛЕ.
+// `capture_live` делает оба одновременно и параллельно и шлёт «живой лог»:
+//   поток чтения pcap (пишет raw .pcap всегда) отдаёт копии пакетов рабочему
+//   потоку расшифровки, который копит соединения, ловит рукопожатия, учит
+//   ключи (keys.txt, кросс-процессно и атомарно), пробует расшифровку на лету,
+//   сопоставляет с уже известными ключами и пишет `live.log`.
+// Захват не блокируется расшифровкой.
+
+#[derive(Clone, Debug)]
+pub enum LiveEvent {
+    Packet {
+        conn: String,
+        to_server: bool,
+        len: usize,
+        syn: bool,
+        total: usize,
+    },
+    NewConn {
+        conn: String,
+    },
+    #[allow(dead_code)]
+    Handshake {
+        conn: String,
+        ident: String,
+        key_c: String,
+        key_s: String,
+    },
+    KeyLearned {
+        conn: String,
+        source: String,
+    },
+    Decoded {
+        conn: String,
+        s2c: usize,
+        c2s: usize,
+        blocks: usize,
+        bad: usize,
+        matched_known: bool,
+    },
+    LiveLog(String),
+    Done(LiveSummary),
+    #[allow(dead_code)]
+    Error(String),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct LiveSummary {
+    pub packets: usize,
+    pub gnet: usize,
+    pub syn: usize,
+    pub incoming: usize,
+    pub outgoing: usize,
+    pub connections: usize,
+    pub handshakes: usize,
+    pub keys_known: usize,
+    pub decoded: usize,
+    pub raw_pcap: String,
+    pub live_log: String,
+    pub session_dir: String,
+}
+
+fn conn_str(c: &net::ConnKey) -> String {
+    format!("{}:{}-{}:{}", ipv4(c.src), c.sport, ipv4(c.dst), c.dport)
+}
+
+pub fn capture_live(
+    out: &Path,
+    session_dir: &Path,
+    dev_idx: Option<usize>,
+    stop: Arc<AtomicBool>,
+    events: std::sync::mpsc::Sender<LiveEvent>,
+) -> Result<LiveSummary, String> {
+    use crate::gnet::Session;
+    use std::collections::HashMap;
+
+    // Слушаем ВСЕ локальные IPv4: LAN + TUN-адаптер прокси (Karing и т.п.).
+    // Иначе виден только исходящий трафик и рукопожатие не ловится.
+    let caps = open_captures(dev_idx)?;
+    let adapters: Vec<String> = caps.iter().map(|(l, _)| l.clone()).collect();
+    let (rx, cap_threads) = spawn_captures(caps, &stop);
+    let _ = fs::create_dir_all(session_dir);
+    let _ = fs::create_dir_all(out.parent().unwrap_or(session_dir));
+    let mut file =
+        pwcap::pcapio::PcapWriter::create(&out.to_string_lossy(), pwcap::pcapio::LINKTYPE_RAW)
+            .map_err(|e| e.to_string())?;
+
+    let live_log_path = session_dir.join("live.log");
+    let mut live_log = String::new();
+    macro_rules! note { ($($a:tt)*) => {{ let s = format!($($a)*); live_log.push_str(&s); live_log.push('\n'); let _ = events.send(LiveEvent::LiveLog(s.clone())); s }}; }
+    let _ = note!("адаптеры: {}", adapters.join(", "));
+    let _ =
+        note!("ожидание рукопожатия: начните запись ДО входа в игру (на экране входа/лаунчера)");
+
+    // рабочий поток расшифровки (параллельно захвату)
+    let (seg_tx, seg_rx) =
+        std::sync::mpsc::channel::<(net::ConnKey, bool, u32, bool, bool, Vec<u8>)>();
+    let ev = events.clone();
+    let session_dir_w = session_dir.to_path_buf();
+    let known0 = crate::keys::load().len();
+    let stop_worker = stop.clone();
+    let worker = std::thread::spawn(move || -> LiveSummary {
+        let mut sessions: HashMap<net::ConnKey, Session> = HashMap::new();
+        let mut summary = LiveSummary {
+            keys_known: known0,
+            ..Default::default()
+        };
+        let mut conn_seen: std::collections::HashSet<net::ConnKey> =
+            std::collections::HashSet::new();
+        // Расшифровка всего накопленного потока — дорогая операция. Раньше она
+        // запускалась на каждый PSH, из-за чего после «Стоп» рабочий поток
+        // оставался должен разобрать огромную очередь и GUI висел на join.
+        let mut fed_bytes: HashMap<net::ConnKey, usize> = HashMap::new();
+        let mut last_decode: HashMap<net::ConnKey, Instant> = HashMap::new();
+        // Последний удачно расшифрованный результат на соединение: на стопе
+        // пишем его в файлы, а не перешифруем всё заново.
+        let mut last_ok: HashMap<net::ConnKey, Decoded> = HashMap::new();
+        let mut last_report = Instant::now();
+        while let Ok((conn, to_server, seq, psh, syn, payload)) = seg_rx.recv() {
+            let s = sessions.entry(conn).or_insert_with(|| {
+                let s = Session::new(conn);
+                if conn_seen.insert(conn) {
+                    let _ = ev.send(LiveEvent::NewConn {
+                        conn: conn_str(&conn),
+                    });
+                }
+                s
+            });
+            let payload_len = payload.len();
+            s.feed(net::TcpSeg {
+                conn,
+                to_server,
+                seq,
+                psh,
+                syn,
+                payload,
+            });
+            *fed_bytes.entry(conn).or_insert(0) += payload_len;
+            // Полная расшифровка накопленного потока дорогая: пробуем её не
+            // чаще раза в 2 секунды на соединение и НЕ после нажатия «Стоп».
+            // Иначе очередь PSH растёт быстрее расшифровки, и stop висит на join.
+            let stopping = !stop_worker.load(Ordering::SeqCst);
+            if !stopping && fed_bytes.get(&conn).copied().unwrap_or(0) >= 256 {
+                let now = Instant::now();
+                let due = last_decode
+                    .get(&conn)
+                    .map_or(true, |t| now.duration_since(*t) >= Duration::from_secs(2));
+                if due {
+                    last_decode.insert(conn, now);
+                    // Важно: замерить ключи ДО расшифровки — иначе новый ключ
+                    // уже окажется в keys.txt и событие никогда не сработает.
+                    let keys_before = crate::keys::load().len();
+                    match s.decode() {
+                        Ok(d) => {
+                            let info = d.info.clone();
+                            let handshake = info.contains("источник ключей рукопожатие");
+                            let first_ok = !last_ok.contains_key(&conn);
+                            if handshake && first_ok {
+                                summary.handshakes += 1;
+                                let _ = ev.send(LiveEvent::Handshake {
+                                    conn: conn_str(&conn),
+                                    ident: info
+                                        .lines()
+                                        .find(|l| l.starts_with("ident"))
+                                        .map(|l| l.trim_start_matches("ident").trim().to_string())
+                                        .unwrap_or_default(),
+                                    key_c: info
+                                        .lines()
+                                        .find(|l| l.starts_with("key client"))
+                                        .map(|l| {
+                                            l.trim_start_matches("key client").trim().to_string()
+                                        })
+                                        .unwrap_or_default(),
+                                    key_s: info
+                                        .lines()
+                                        .find(|l| l.starts_with("key server"))
+                                        .map(|l| {
+                                            l.trim_start_matches("key server").trim().to_string()
+                                        })
+                                        .unwrap_or_default(),
+                                });
+                            }
+                            summary.keys_known = crate::keys::load().len();
+                            let key_new = summary.keys_known > keys_before;
+                            // Не засыпаем GUI событием на каждый PSH: иначе очередь
+                            // разрастается быстрее отрисовки и «Стоп» не доходит.
+                            if handshake
+                                || key_new
+                                || last_report.elapsed() >= Duration::from_secs(2)
+                            {
+                                last_report = Instant::now();
+                                let _ = ev.send(LiveEvent::Decoded {
+                                    conn: conn_str(&conn),
+                                    s2c: d.s2c.len(),
+                                    c2s: d.c2s.len(),
+                                    blocks: parse_blocks(&info),
+                                    bad: parse_bad(&info),
+                                    matched_known: info.contains("кэш keys.txt")
+                                        || !crate::keys::load().is_empty(),
+                                });
+                            }
+                            if key_new {
+                                let _ = ev.send(LiveEvent::KeyLearned {
+                                    conn: conn_str(&conn),
+                                    source: "рукопожатие".into(),
+                                });
+                            }
+                            last_ok.insert(conn, d);
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+        }
+        summary.connections = conn_seen.len();
+        summary.keys_known = crate::keys::load().len();
+        summary.decoded = last_ok.len();
+        // Файлы пишем из последнего удачного результата. Никакого повторного
+        // decode() на стопе: он и был причиной «ожидание завершения записи».
+        let best = last_ok.iter().max_by_key(|(_, d)| d.s2c.len());
+        if let Some((conn, d)) = best {
+            let _ = std::fs::write(session_dir_w.join("s2c.bin"), &d.s2c);
+            let _ = std::fs::write(session_dir_w.join("c2s.bin"), &d.c2s);
+            let _ = std::fs::write(session_dir_w.join("session.txt"), &d.info);
+            let _ = ev.send(LiveEvent::LiveLog(format!(
+                "FINAL {} s2c={} c2s={}",
+                conn_str(conn),
+                d.s2c.len(),
+                d.c2s.len()
+            )));
+        } else {
+            let _ = ev.send(LiveEvent::LiveLog(
+                "FINAL: расшифрованных потоков нет (ключ не найден или запись остановлена рано)"
+                    .into(),
+            ));
+        }
+        summary
+    });
+
+    let mut stats = CaptureStats::default();
+    let mut seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    let mut last_note = std::time::Instant::now();
+    while stop.load(Ordering::SeqCst) {
+        match rx.recv_timeout(std::time::Duration::from_millis(200)) {
+            Ok((ts, frame)) => {
+                let h = frame_hash(&frame);
+                if !seen.insert(h) {
+                    continue;
+                }
+                if seen.len() > 200_000 {
+                    seen.clear();
+                }
+                stats.packets += 1;
+                stats.bytes += frame.len();
+                // GNET-фильтр сами: сохраняем/считаем ТОЛЬКО tcp port 29000
+                if let Some(seg) = net::parse_frame(&frame, 12) {
+                    stats.gnet += 1;
+                    if seg.to_server {
+                        stats.outgoing += 1;
+                    } else {
+                        stats.incoming += 1;
+                    }
+                    let _ = file.write_packet(ts, &frame);
+                    if seg.syn {
+                        stats.syn += 1;
+                    }
+                    // Не шлём событие на каждый пакет: при живом трафике очередь
+                    // разрасталась быстрее GUI, и кнопка «Остановить» не дожидалась
+                    // события Done. Сводка каждые 3 секунды ниже + SYN как редкое событие.
+                    if seg.syn {
+                        let _ = events.send(LiveEvent::Packet {
+                            conn: conn_str(&seg.conn),
+                            to_server: seg.to_server,
+                            len: seg.payload.len(),
+                            syn: true,
+                            total: stats.gnet,
+                        });
+                    }
+                    let _ = seg_tx.send((
+                        seg.conn,
+                        seg.to_server,
+                        seg.seq,
+                        seg.psh,
+                        seg.syn,
+                        seg.payload.clone(),
+                    ));
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        if last_note.elapsed() >= std::time::Duration::from_secs(3) {
+            last_note = std::time::Instant::now();
+            let _ = note!(
+                "живой лог: gnet={} in={} out={} syn={}",
+                stats.gnet,
+                stats.incoming,
+                stats.outgoing,
+                stats.syn
+            );
+        }
+    }
+    let _ = file.flush();
+    drop(seg_tx);
+    drop(rx);
+    for t in cap_threads {
+        let _ = t.join();
+    }
+    let mut summary = worker.join().unwrap_or_default();
+    summary.packets = stats.packets;
+    summary.gnet = stats.gnet;
+    summary.syn = stats.syn;
+    summary.incoming = stats.incoming;
+    summary.outgoing = stats.outgoing;
+    summary.raw_pcap = out.to_string_lossy().into_owned();
+    summary.live_log = live_log_path.to_string_lossy().into_owned();
+    summary.session_dir = session_dir.to_string_lossy().into_owned();
+
+    let _ = note!(
+        "capture done packets={} gnet={} in={} out={} syn={} conns={} handshakes={} keys={} decoded={}",
+        summary.packets,
+        summary.gnet,
+        summary.incoming,
+        summary.outgoing,
+        summary.syn,
+        summary.connections,
+        summary.handshakes,
+        summary.keys_known,
+        summary.decoded
+    );
+    let _ = fs::write(&live_log_path, &live_log);
+    let _ = events.send(LiveEvent::Done(summary.clone()));
+    Ok(summary)
+}
+
+fn parse_blocks(info: &str) -> usize {
+    info.lines()
+        .find(|l| l.starts_with("server blks"))
+        .and_then(|l| l.split_whitespace().nth(2))
+        .and_then(|x| x.parse().ok())
+        .unwrap_or(0)
+}
+fn parse_bad(info: &str) -> usize {
+    info.lines()
+        .find(|l| l.starts_with("server blks"))
+        .and_then(|l| l.split_whitespace().nth(4))
+        .and_then(|x| x.parse().ok())
+        .unwrap_or(0)
+}

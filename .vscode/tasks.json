@@ -1,0 +1,145 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "PWtool: собрать (release)",
+      "type": "shell",
+      "command": "cargo",
+      "args": ["build", "--release", "--package", "pwtool"],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$rustc"],
+      "options": { "cwd": "${workspaceFolder}/rust" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "PWtool: собрать (отладка)",
+      "type": "shell",
+      "command": "cargo",
+      "args": ["build", "--package", "pwtool"],
+      "group": "build",
+      "problemMatcher": ["$rustc"],
+      "options": { "cwd": "${workspaceFolder}/rust" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "PWtool: собрать подготовилку (pwtool-setup)",
+      "type": "shell",
+      "command": "cargo",
+      "args": ["build", "--release", "--package", "pwtool-setup"],
+      "group": "build",
+      "problemMatcher": ["$rustc"],
+      "options": { "cwd": "${workspaceFolder}/rust" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "PWtool: собрать всё",
+      "type": "shell",
+      "command": "cargo",
+      "args": ["build", "--release", "--workspace"],
+      "group": "build",
+      "problemMatcher": ["$rustc"],
+      "options": { "cwd": "${workspaceFolder}/rust" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "PWtool: проверить (cargo check)",
+      "type": "shell",
+      "command": "cargo",
+      "args": ["check", "--workspace", "--all-targets"],
+      "group": { "kind": "test", "isDefault": true },
+      "problemMatcher": ["$rustc"],
+      "options": { "cwd": "${workspaceFolder}/rust" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "PWtool: тесты",
+      "type": "shell",
+      "command": "cargo",
+      "args": ["test", "--workspace"],
+      "group": "test",
+      "problemMatcher": ["$rustc"],
+      "options": { "cwd": "${workspaceFolder}/rust" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "PWtool: запустить",
+      "type": "shell",
+      "command": "cargo",
+      "args": ["run", "--manifest-path", "${workspaceFolder}/rust/Cargo.toml", "--package", "pwtool"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "PWtool: запустить подготовилку (Npcap)",
+      "type": "shell",
+      "command": "cargo",
+      "args": ["run", "--manifest-path", "${workspaceFolder}/rust/Cargo.toml", "--package", "pwtool-setup"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "Npcap: установить (winpcap_mode=yes)",
+      "type": "shell",
+      "command": "powershell",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/tools/install-npcap.ps1"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "PWtool: собрать комплект (dist)",
+      "type": "shell",
+      "command": "cmd",
+      "args": ["/c", "${workspaceFolder}/tools/build.cmd"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "Проверки: все разом",
+      "type": "shell",
+      "command": "python",
+      "args": ["tools/check_all.py"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "Проверки: синтаксис Rust (tree-sitter)",
+      "type": "shell",
+      "command": "python",
+      "args": ["tools/check_syntax.py", "rust/src"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "Проверки: сверка API egui",
+      "type": "shell",
+      "command": "python",
+      "args": ["tools/check_egui_api.py", "${env:EGUI_SRC}", "rust/src"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "Git: перейти на ветку arena/3855bc2e-pw-tool",
+      "type": "shell",
+      "command": "git",
+      "args": ["checkout", "arena/3855bc2e-pw-tool"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "Git: обновить ветку с GitHub",
+      "type": "shell",
+      "command": "git",
+      "args": ["pull", "--ff-only", "origin", "arena/3855bc2e-pw-tool"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    },
+    {
+      "label": "Git: отправить ветку на GitHub",
+      "type": "shell",
+      "command": "git",
+      "args": ["push", "origin", "arena/3855bc2e-pw-tool"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true }
+    }
+  ]
+}
