@@ -66,6 +66,11 @@ enum Job {
         summary: String,
         errors: Vec<String>,
     },
+    Opcodes {
+        summary: Vec<String>,
+        report: PathBuf,
+        dump: PathBuf,
+    },
     Error(String),
 }
 
@@ -700,6 +705,18 @@ impl App {
                 self.probe_note = format!("снимок: {}", dir.display());
                 self.saved_report(&dir.join("client_snapshot.md"), "снимок клиента");
             }
+            Job::Opcodes {
+                summary,
+                report,
+                dump,
+            } => {
+                self.busy = false;
+                for line in &summary {
+                    self.say(line.clone());
+                }
+                self.say(format!("подробности: {}", dump.display()));
+                self.saved_report(&report, "каталог типов пакетов");
+            }
             Job::Error(e) => {
                 self.busy = false;
                 self.stop = None;
@@ -811,6 +828,26 @@ impl App {
                     .ok_or_else(|| format!("в папке {} нет s2c.bin", dir.display()))?;
                 let blocks = faction::find_blocks(&s2c, time::now_unix() as u32);
                 Ok(Job::Blocks { blocks })
+            })();
+            let _ = tx.send(job.unwrap_or_else(Job::Error));
+        });
+    }
+
+    /// Каталог типов пакетов и привязка маркеров к пакетам.
+    fn start_opcodes(&mut self) {
+        let dir = PathBuf::from(&self.dmg_dir);
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.busy = true;
+        self.say(format!("каталог типов пакетов {} ...", dir.display()));
+        std::thread::spawn(move || {
+            let job = (|| -> Result<Job, String> {
+                let out = crate::opcodes::run(&dir)?;
+                Ok(Job::Opcodes {
+                    summary: out.summary,
+                    report: out.report_md,
+                    dump: out.dump_dir,
+                })
             })();
             let _ = tx.send(job.unwrap_or_else(Job::Error));
         });
@@ -3150,6 +3187,15 @@ impl App {
                     .clicked()
                 {
                     self.start_damage();
+                }
+                if ui
+                    .add_enabled(!self.busy && !self.dmg_dir.is_empty(), egui::Button::new("Типы пакетов"))
+                    .on_hover_text(
+                        "Показать типы GNET-пакетов и то, внутри какого пакета лежит каждый маркер урона/навыка",
+                    )
+                    .clicked()
+                {
+                    self.start_opcodes();
                 }
             });
             ui.add_space(8.0);

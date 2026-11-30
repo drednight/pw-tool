@@ -16,6 +16,7 @@ mod keys;
 mod monitor;
 mod mppc;
 mod net;
+mod opcodes;
 mod probe;
 mod reports;
 mod skill_names;
@@ -81,6 +82,8 @@ fn help() {
   pwtool faction <папка> [out.csv]  история гильдии -> CSV
   pwtool traffic <папка> [out.csv]  история гильдии прямо в s2c.bin -> CSV
   pwtool damage <папка> [out.csv]   разбор боя по s2c.bin -> CSV
+  pwtool opcodes <папка>            типы GNET-пакетов и привязка маркеров урона
+                                    к конкретным пакетам -> dump\opcodes.*, events.csv
   pwtool reports                   все разборы в PWtool\ одним списком
   pwtool probe [процесс] [N]       снимок памяти клиента ТОЛЬКО ЧТЕНИЕ: ID, имена,
                                    тип, уровень, HP; N — сколько снимков подряд
@@ -217,6 +220,22 @@ fn console(a: &[String]) -> Result<(), String> {
                     );
                 }
             }
+        }
+        Some("opcodes") => {
+            let dir = PathBuf::from(a.get(1).map(|s| s.as_str()).unwrap_or("."));
+            let out = opcodes::run(&dir)?;
+            for line in &out.summary {
+                println!("{}", line);
+            }
+            if !out.top.is_empty() {
+                println!("топ типов:");
+                for (conn, stream, kind, count) in out.top.iter().take(8) {
+                    println!("  {:>6}  {}  {}  {}", kind, stream, conn, count);
+                }
+            }
+            println!("таблица: {}", out.report_csv.display());
+            println!("сводка:  {}", out.report_md.display());
+            println!("dump:    {}", out.dump_dir.display());
         }
         Some("probe") => {
             let process = a.get(1).map(|s| s.as_str()).unwrap_or("elementclient.exe");

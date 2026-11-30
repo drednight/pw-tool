@@ -25,7 +25,7 @@ use crate::damage;
 use crate::gnet;
 
 /// Известные маркеры (байты), которые полезно выделить отдельно.
-const MARKERS: &[(&str, &[u8])] = &[
+pub(crate) const MARKERS: &[(&str, &[u8])] = &[
     // Примечание: `01 3c` (hello) и `02 12 10 srand` живут на уровне TCP ДО
     // шифрования и в расшифрованном потоке НЕ присутствуют; здесь — маркеры,
     // реально встречающиеся внутри s2c/c2s.
@@ -37,7 +37,7 @@ const MARKERS: &[(&str, &[u8])] = &[
 
 /// Типы GNET, которые ВСТРЕЧАЮТСЯ и о которых есть хоть какая-то информация.
 /// Не гарантирует полный разбор полей. Остальные помечаются known=0.
-fn known_type(t: u32) -> bool {
+pub(crate) fn known_type(t: u32) -> bool {
     matches!(
         t,
         // login/session
@@ -49,7 +49,7 @@ fn known_type(t: u32) -> bool {
     )
 }
 
-fn find_all(d: &[u8], needle: &[u8]) -> Vec<usize> {
+pub(crate) fn find_all(d: &[u8], needle: &[u8]) -> Vec<usize> {
     let mut out = Vec::new();
     if needle.is_empty() || d.len() < needle.len() {
         return out;
@@ -75,7 +75,7 @@ fn csv(s: &str) -> String {
     }
 }
 
-fn hex_head(d: &[u8], n: usize) -> String {
+pub(crate) fn hex_head(d: &[u8], n: usize) -> String {
     d.iter()
         .take(n)
         .map(|x| format!("{:02x}", x))

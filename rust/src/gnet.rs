@@ -494,6 +494,18 @@ fn parse_at(buf: &[u8], p: usize) -> Option<(u32, usize, usize)> {
     Some((t, q, end))
 }
 
+/// Разобрать один пакет по смещению. Нужен для точной привязки маркеров:
+/// если маркер сам начинается с заголовка, это видно без внешнего сканера.
+pub(crate) fn packet_at(buf: &[u8], p: usize) -> Option<Packet> {
+    let (kind, body, end) = parse_at(buf, p)?;
+    Some(Packet {
+        offset: p,
+        kind,
+        body,
+        len: end - body,
+    })
+}
+
 /// Проверить, что по смещению `p` подряд идут `n` корректных пакетов.
 /// Конец буфера считается корректным завершением, чтобы не терять последний пакет.
 fn chain_ok(buf: &[u8], p: usize, n: usize) -> bool {
