@@ -1,0 +1,6 @@
+saved = 2026-12-01 15:57:14
+source = C:\Projects\Клан-доблесть\PW-Tool\PWtool\Записи\2026-12-01_15-52-47\запись.pcap
+rows = 72
+table = clan
+
+Снимок таблицы PWtool. Файл: clan.csv
