@@ -118,6 +118,25 @@ pub struct SourceStat {
     pub last_time: Option<f64>,
 }
 
+/// Сводка по одному интервалу времени: сколько урона пришло и ушло.
+#[derive(Clone, Debug, Default)]
+pub struct Bucket {
+    /// Начало интервала, секунды от начала записи.
+    pub start: f64,
+    /// Конец интервала, секунды от начала записи.
+    pub end: f64,
+    pub outgoing: u64,
+    pub incoming: u64,
+    pub outgoing_hits: usize,
+    pub incoming_hits: usize,
+    pub max_hit: u64,
+    /// Самый уронный навык интервала (может быть None, если били только по игроку).
+    pub top_skill: Option<u32>,
+}
+
+/// Интервал по умолчанию для динамики урона.
+pub const BUCKET_SECS: f64 = 5.0;
+
 /// Общий разбор боя.
 #[derive(Default, Clone)]
 pub struct Analysis {
@@ -183,6 +202,83 @@ impl Analysis {
             .iter()
             .filter(|h| h.direction == Side::Unknown)
             .count()
+    }
+
+    /// Длительность боя по времени ударов.
+    pub fn duration(&self) -> Option<f64> {
+        match (self.time_start, self.time_end) {
+            (Some(a), Some(b)) if b > a => Some(b - a),
+            _ => None,
+        }
+    }
+
+    pub fn outgoing_dps(&self) -> f64 {
+        dps(self.outgoing_total, self.duration())
+    }
+
+    pub fn incoming_dps(&self) -> f64 {
+        dps(self.incoming_total, self.duration())
+    }
+
+    /// Разбить удары по интервалам `interval` секунд от первого удара.
+    ///
+    /// Пустые интервалы тоже попадают в результат: по ним видно, где бой
+    /// прерывался, а не только суммы по активным окнам.
+    pub fn buckets(&self, interval: f64) -> Vec<Bucket> {
+        let interval = if interval.is_finite() && interval > 0.0 {
+            interval
+        } else {
+            BUCKET_SECS
+        };
+        let (Some(first), Some(last)) = (self.time_start, self.time_end) else {
+            return Vec::new();
+        };
+        let count = (((last - first) / interval).floor() as usize).saturating_add(1);
+        // Ограничение на случай испорченной привязки времени: не плодим миллионы строк.
+        let count = count.min(100_000);
+        let mut out: Vec<Bucket> = (0..count)
+            .map(|i| Bucket {
+                start: first + i as f64 * interval,
+                end: first + (i + 1) as f64 * interval,
+                ..Default::default()
+            })
+            .collect();
+        let mut skill_totals: BTreeMap<usize, BTreeMap<u32, u64>> = BTreeMap::new();
+        for h in &self.hits {
+            let Some(t) = h.time else { continue };
+            let idx = (((t - first) / interval).floor() as isize).max(0) as usize;
+            let Some(b) = out.get_mut(idx) else { continue };
+            b.max_hit = b.max_hit.max(h.damage);
+            match h.direction {
+                Side::Outgoing => {
+                    b.outgoing += h.damage;
+                    b.outgoing_hits += 1;
+                }
+                Side::Incoming => {
+                    b.incoming += h.damage;
+                    b.incoming_hits += 1;
+                }
+                Side::Unknown => continue,
+            }
+            *skill_totals
+                .entry(idx)
+                .or_default()
+                .entry(h.skill)
+                .or_insert(0) += h.damage;
+        }
+        for (idx, totals) in skill_totals {
+            if let Some(b) = out.get_mut(idx) {
+                b.top_skill = totals.into_iter().max_by_key(|(_, v)| *v).map(|(k, _)| k);
+            }
+        }
+        out
+    }
+}
+
+fn dps(total: u64, duration: Option<f64>) -> f64 {
+    match duration {
+        Some(d) if d > 0.0 => total as f64 / d,
+        _ => 0.0,
     }
 }
 
@@ -274,7 +370,8 @@ fn attack_before(buf: &[u8], at: usize, player: u32) -> Option<(u32, u32, u32)> 
             let attacker = read_u32(buf, p + 3);
             let target = read_u32(buf, p + 7);
             let skill = read_u32(buf, p + 11);
-            if target == player && attacker != player
+            if target == player
+                && attacker != player
                 && best.map_or(true, |(prev, _, _, _)| p > prev)
             {
                 best = Some((p, attacker, target, skill));
@@ -808,6 +905,53 @@ pub fn hits_row(
     ]
 }
 
+/// Заголовок таблицы динамики урона по интервалам.
+pub fn buckets_header() -> Vec<String> {
+    vec![
+        "ИНТЕРВАЛ".into(),
+        "ОТ".into(),
+        "ДО".into(),
+        "ИСХОДЯЩИЙ УРОН".into(),
+        "ИСХОДЯЩИЙ DPS".into(),
+        "ВХОДЯЩИЙ УРОН".into(),
+        "ВХОДЯЩИЙ DPS".into(),
+        "УДАРОВ".into(),
+        "МАКС. УДАР".into(),
+        "ГЛАВНЫЙ НАВЫК".into(),
+    ]
+}
+
+/// Строка динамики: сумма и DPS внутри интервала.
+pub fn bucket_row(b: &Bucket, names: &Book) -> Vec<String> {
+    let width = b.end - b.start;
+    let out_dps = if width > 0.0 {
+        (b.outgoing as f64 / width).round() as u64
+    } else {
+        0
+    };
+    let in_dps = if width > 0.0 {
+        (b.incoming as f64 / width).round() as u64
+    } else {
+        0
+    };
+    let top = match b.top_skill {
+        Some(s) => format!("{} (0x{:04X})", names.label(s), s),
+        None => "—".into(),
+    };
+    vec![
+        format!("{} — {}", fmt::time_short(b.start), fmt::time_short(b.end)),
+        fmt::time_short(b.start),
+        fmt::time_short(b.end),
+        fmt::num(b.outgoing),
+        fmt::num(out_dps),
+        fmt::num(b.incoming),
+        fmt::num(in_dps),
+        fmt::num((b.outgoing_hits + b.incoming_hits) as u64),
+        fmt::num(b.max_hit),
+        top,
+    ]
+}
+
 /// Найти папку с расшифрованными потоками рядом с результатом.
 pub fn find_streams(dir: &Path) -> Option<(Vec<u8>, Vec<u8>)> {
     let s2c = std::fs::read(dir.join("s2c.bin")).ok()?;
@@ -891,6 +1035,80 @@ mod tests {
                 class: "Лучник".into(),
             },
         );
-        assert_eq!(target_name(123, &wids, &monsters::Book::default()), "Игрок (Лучник, ID 123)");
+        assert_eq!(
+            target_name(123, &wids, &monsters::Book::default()),
+            "Игрок (Лучник, ID 123)"
+        );
+    }
+
+    fn hit(time: f64, damage: u64, side: Side, skill: u32) -> Hit {
+        Hit {
+            offset: 0,
+            attacker: Some(1),
+            target: 2,
+            packet_target: 2,
+            skill,
+            damage,
+            flag: 0,
+            extra: 0,
+            variant: 0,
+            time: Some(time),
+            stream: "main".into(),
+            direction: side,
+        }
+    }
+
+    fn analysis_with_times() -> Analysis {
+        let mut a = Analysis {
+            time_start: Some(0.0),
+            time_end: Some(12.0),
+            hits: vec![
+                hit(0.0, 10, Side::Outgoing, 1),
+                hit(4.0, 20, Side::Outgoing, 2),
+                hit(6.0, 5, Side::Incoming, 3),
+                hit(12.0, 40, Side::Outgoing, 2),
+            ],
+            ..Default::default()
+        };
+        rebuild(&mut a);
+        a
+    }
+
+    #[test]
+    fn buckets_split_hits_by_interval() {
+        let a = analysis_with_times();
+        let b = a.buckets(5.0);
+        assert_eq!(b.len(), 3);
+        assert_eq!(b[0].outgoing, 30);
+        assert_eq!(b[0].outgoing_hits, 2);
+        assert_eq!(b[0].incoming, 0);
+        assert_eq!(b[1].incoming, 5);
+        assert_eq!(b[1].incoming_hits, 1);
+        assert_eq!(b[2].outgoing, 40);
+        assert_eq!(b[2].top_skill, Some(2));
+        assert!((b[2].start - 10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn buckets_keep_empty_intervals() {
+        let a = analysis_with_times();
+        let b = a.buckets(2.0);
+        assert_eq!(b.len(), 7);
+        assert!(b.iter().any(|x| x.outgoing == 0 && x.incoming == 0));
+    }
+
+    #[test]
+    fn dps_uses_battle_duration() {
+        let a = analysis_with_times();
+        assert_eq!(a.duration(), Some(12.0));
+        assert!((a.outgoing_dps() - 70.0 / 12.0).abs() < 1e-9);
+        assert!((a.incoming_dps() - 5.0 / 12.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn buckets_need_time() {
+        let mut a = Analysis::default();
+        a.hits.push(hit(1.0, 10, Side::Outgoing, 1));
+        assert!(a.buckets(5.0).is_empty());
     }
 }

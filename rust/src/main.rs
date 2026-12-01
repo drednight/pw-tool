@@ -535,6 +535,23 @@ fn console(a: &[String]) -> Result<(), String> {
             let p = reports::save_table("удары_боя", &hit_header, &hit_rows)?;
             println!("все удары: {}", p.display());
 
+            let buckets = an.buckets(damage::BUCKET_SECS);
+            let bucket_header = damage::buckets_header();
+            let bucket_rows: Vec<Vec<String>> = buckets
+                .iter()
+                .map(|b| damage::bucket_row(b, &names))
+                .collect();
+            let p = reports::save_table("динамика_боя", &bucket_header, &bucket_rows)?;
+            println!("динамика урона: {}", p.display());
+            if let Some(d) = an.duration() {
+                println!(
+                    "DPS за {}: исходящий {}/с, входящий {}/с",
+                    fmt::time_short(d),
+                    fmt::num(an.outgoing_dps().round() as u64),
+                    fmt::num(an.incoming_dps().round() as u64)
+                );
+            }
+
             let time_line = match (an.time_start, an.time_end) {
                 (Some(t0), Some(t1)) => format!(
                     "{} — {} ({})",
@@ -544,14 +561,24 @@ fn console(a: &[String]) -> Result<(), String> {
                 ),
                 _ => format!("нет привязки к pcap ({})", an.time_source),
             };
+            let dps_line = match an.duration() {
+                Some(d) => format!(
+                    "{}/с / {}/с за {}",
+                    fmt::num(an.outgoing_dps().round() as u64),
+                    fmt::num(an.incoming_dps().round() as u64),
+                    fmt::time_short(d)
+                ),
+                None => "—".into(),
+            };
             let body = format!(
-                "Источник: `{}`\n\n## Сводка\n\n| Показатель | Значение |\n|---|---:|\n| Ударов | {} (исходящих {}, входящих {}) |\n| Исходящий урон | {} |\n| Входящий урон | {} |\n| Навыков | {} |\n| Целей | {} |\n| Применений навыков | {} |\n| Время боя | {} |\n| Диапазон смещений | {} — {} |\n| Покрытие s2c | {:.2}% ({} из {} байт) |\n| Пакетов / потерь | {} / {} |\n\n## Исходящий урон по навыкам\n\n{}\n\n## Исходящий урон по целям\n\n{}\n\n## Входящий урон по навыкам\n\n{}\n\n## Входящий урон по источникам\n\n{}\n",
+                "Источник: `{}`\n\n## Сводка\n\n| Показатель | Значение |\n|---|---:|\n| Ударов | {} (исходящих {}, входящих {}) |\n| Исходящий урон | {} |\n| Входящий урон | {} |\n| DPS (исх. / вх.) | {} |\n| Навыков | {} |\n| Целей | {} |\n| Применений навыков | {} |\n| Время боя | {} |\n| Диапазон смещений | {} — {} |\n| Покрытие s2c | {:.2}% ({} из {} байт) |\n| Пакетов / потерь | {} / {} |\n\n## Исходящий урон по навыкам\n\n{}\n\n## Исходящий урон по целям\n\n{}\n\n## Входящий урон по навыкам\n\n{}\n\n## Входящий урон по источникам\n\n{}\n\n## Динамика урона по времени ({} с)\n\n{}\n",
                 dir.display(),
                 an.hits.len(),
                 an.outgoing_hits(),
                 an.incoming_hits(),
                 an.outgoing_total,
                 an.incoming_total,
+                dps_line,
                 an.skills.len(),
                 an.targets.len(),
                 an.skill_uses,
@@ -567,9 +594,15 @@ fn console(a: &[String]) -> Result<(), String> {
                 md_table(&target_header, &target_rows),
                 md_table(&in_skill_header, &in_skill_rows),
                 md_table(&src_header, &src_rows),
+                damage::BUCKET_SECS,
+                md_table(&bucket_header, &bucket_rows),
             );
             let p = reports::save_text("разбор_боя", &body)?;
             println!("сводка боя: {}", p.display());
+            match reports::export_pdf(&p) {
+                Ok(pdf) => println!("PDF: {}", pdf.display()),
+                Err(e) => eprintln!("PDF не сделан: {}", e),
+            }
         }
         Some("monsters") => {
             let book = monsters::Book::load();

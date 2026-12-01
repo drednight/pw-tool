@@ -126,6 +126,62 @@ def _csv():
             raise RuntimeError(f"{name}: {len(data)} строк вместо {expect}")
 
 
+@step("синтаксис Python в tools")
+def _py():
+    import compileall
+
+    if not compileall.compile_dir(str(TOOLS), quiet=1, force=True):
+        raise RuntimeError("есть файл с синтаксической ошибкой")
+
+
+@step("PDF из Markdown (tools/md_to_pdf.py)")
+def _pdf():
+    if not have("pymupdf") and not have("fitz"):
+        print("      (пропущено: PyMuPDF не установлен)")
+        return
+    import shutil
+    import tempfile
+
+    tmp = Path(tempfile.mkdtemp(prefix="pwtool_pdf_"))
+    try:
+        md = tmp / "t.md"
+        md.write_text(
+            "# Проверка\n\n| навык | урон |\n|---|---:|\n| 7936 | 66 666 |\n\nТекст отчёта.\n",
+            encoding="utf-8",
+        )
+        run([sys.executable, str(TOOLS / "md_to_pdf.py"), str(md)])
+        pdf = md.with_suffix(".pdf")
+        if not pdf.exists() or pdf.stat().st_size < 500:
+            raise RuntimeError("PDF не создан или пуст")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+@step("иконка и её ресурсы")
+def _icon():
+    ico = ROOT / "assets" / "pwtool.ico"
+    if not ico.exists():
+        raise RuntimeError("нет assets/pwtool.ico — запустите tools/make_icon.py")
+    data = ico.read_bytes()
+    if not data.startswith(b"\x00\x00\x01\x00"):
+        raise RuntimeError("assets/pwtool.ico — не ICO-файл")
+    count = int.from_bytes(data[4:6], "little")
+    if count < 8:
+        raise RuntimeError(f"в ICO только {count} размеров, ожидалось 8+")
+    rgba = ROOT / "assets" / "pwtool_64.rgba"
+    if not rgba.exists() or rgba.stat().st_size != 64 * 64 * 4:
+        raise RuntimeError("assets/pwtool_64.rgba: ожидалось 64×64×4 байт")
+    build = (ROOT / "rust" / "build.rs").read_text(encoding="utf-8")
+    if "pwtool.ico" not in build or "winres" not in build:
+        raise RuntimeError("build.rs не встраивает иконку")
+    src = (ROOT / "rust" / "src" / "gui.rs").read_text(encoding="utf-8")
+    if "pwtool_64.rgba" not in src:
+        raise RuntimeError("иконка окна не подключена в gui.rs")
+    tray = (ROOT / "rust" / "src" / "tray.rs").read_text(encoding="utf-8")
+    if "ICON_RESOURCE_ID" not in tray:
+        raise RuntimeError("трей не использует ресурс иконки")
+
+
 def main():
     print()
     print("  PWtool — проверки")
@@ -137,6 +193,9 @@ def main():
     _faction()
     _traffic()
     _csv()
+    _py()
+    _pdf()
+    _icon()
     print()
     print()
     if FAILURES:
