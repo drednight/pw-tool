@@ -925,10 +925,8 @@ impl App {
         self.say(format!("разбор боя из {} ...", dir.display()));
         std::thread::spawn(move || {
             let job = (|| -> Result<Job, String> {
-                let (s2c, c2s) = damage::find_streams(&dir)
-                    .ok_or_else(|| format!("в папке {} нет s2c.bin", dir.display()))?;
                 Ok(Job::Damage {
-                    analysis: damage::analyze(&s2c, &c2s),
+                    analysis: damage::analyze_dir(&dir)?,
                 })
             })();
             let _ = tx.send(job.unwrap_or_else(Job::Error));
@@ -2629,6 +2627,18 @@ impl App {
                     let _ = std::process::Command::new("explorer")
                         .arg(history::folder())
                         .spawn();
+                }
+                if ui.button("Обновить базу персонажей").clicked() {
+                    match crate::characters::refresh() {
+                        Ok((m, n)) => {
+                            self.say(format!(
+                                "база персонажей: {} файлов, +{}, всего {}",
+                                n, m.added, m.total
+                            ));
+                            self.wids = monsters::WidMap::load_latest();
+                        }
+                        Err(e) => self.say(format!("ошибка базы персонажей: {}", e)),
+                    }
                 }
             });
         });

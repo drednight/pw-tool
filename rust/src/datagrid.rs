@@ -374,6 +374,7 @@ impl DataGrid {
         egui::ScrollArea::both()
             .id_salt(id)
             .max_height(self.prefs.height)
+            .min_scrolled_height(self.prefs.height)
             .show_viewport(ui, |ui, viewport| {
                 let mut widths = self.column_widths(ui, &font, &cols);
                 let base_w: f32 = widths.iter().sum::<f32>() + PAD * 2.0 * cols.len() as f32;

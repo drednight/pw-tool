@@ -13,6 +13,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::actions::read_csv;
+use crate::characters;
 use crate::workspace;
 
 #[derive(Clone, Debug)]
@@ -137,6 +138,7 @@ pub struct WidEntity {
 pub struct WidMap {
     pub by_wid: BTreeMap<u32, WidEntity>,
     pub path: Option<PathBuf>,
+    pub chars: characters::Book,
 }
 
 fn latest_entities() -> Option<PathBuf> {
@@ -162,13 +164,14 @@ fn latest_entities() -> Option<PathBuf> {
 
 impl WidMap {
     pub fn load_latest() -> Self {
-        let Some(path) = latest_entities() else {
-            return Self::default();
-        };
         let mut map = Self {
-            path: Some(path.clone()),
+            chars: characters::Book::load(),
             ..Default::default()
         };
+        let Some(path) = latest_entities() else {
+            return map;
+        };
+        map.path = Some(path.clone());
         let Ok((header, rows)) = read_csv(&path) else {
             return map;
         };

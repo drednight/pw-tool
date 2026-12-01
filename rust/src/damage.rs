@@ -15,6 +15,11 @@
 // Он и определяет направление удара: если цель — локальный игрок, урон
 // входящий; если атакующий — локальный игрок, урон исходящий.
 //
+// Входящий урон от НПС:
+//   тело 13 18 00 (полный заголовок 22 14 13 18 00), +3 u32le WID пакета,
+//   +7 u32le урон. Перед ним идёт сообщение 11 55 00 с атакующим (+3), целью
+//   (+7) и навыком (+11); направление берётся оттуда, не из соседнего 15 8b 00.
+//
 // Применение навыка клиентом (поток c2s):
 //   маркер 22 0d 0c cb 7b, +5 u32le навык, +9 0b 01, +11 u32le цель.
 
@@ -29,6 +34,10 @@ use crate::timeline::TimeMap;
 
 pub const DAMAGE_MARKER: [u8; 5] = [0x22, 0x19, 0x18, 0x8e, 0x00];
 pub const SKILL_MARKER: [u8; 5] = [0x22, 0x0d, 0x0c, 0xcb, 0x7b];
+// Входящий урон приходит в теле `13 18 00`: +3 цель пакета, +7 урон.
+// Направление и навык берём из ближайшего предыдущего сообщения об атаке.
+const INCOMING_DAMAGE_BODY: [u8; 3] = [0x13, 0x18, 0x00];
+const ATTACK_BODIES: [[u8; 3]; 2] = [[0x11, 0x55, 0x00], [0x15, 0x8b, 0x00]];
 
 /// Направление удара относительно локального игрока.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -246,6 +255,35 @@ fn attacker_after(buf: &[u8], k: usize) -> Option<(u32, u32)> {
     None
 }
 
+/// Предшествующее сообщение об атаке: (атакующий, цель, навык).
+/// Для входящего урона следующий за ним `15 8b 00` описывает уже ответную
+/// атаку игрока, поэтому направление нельзя брать из соседнего пакета.
+fn attack_before(buf: &[u8], at: usize, player: u32) -> Option<(u32, u32, u32)> {
+    let mut best: Option<(usize, u32, u32, u32)> = None;
+    for marker in ATTACK_BODIES {
+        for p in find_all(buf, &marker, 0) {
+            if p >= at || at - p > 64 || p < 2 {
+                continue;
+            }
+            let Some(pkt) = gnet::packet_at(buf, p - 2) else {
+                continue;
+            };
+            if pkt.kind != 34 || pkt.body != p || pkt.len < 15 {
+                continue;
+            }
+            let attacker = read_u32(buf, p + 3);
+            let target = read_u32(buf, p + 7);
+            let skill = read_u32(buf, p + 11);
+            if target == player && attacker != player
+                && best.map_or(true, |(prev, _, _, _)| p > prev)
+            {
+                best = Some((p, attacker, target, skill));
+            }
+        }
+    }
+    best.map(|(_, attacker, target, skill)| (attacker, target, skill))
+}
+
 fn add_time(first: &mut Option<f64>, last: &mut Option<f64>, t: Option<f64>) {
     if let Some(t) = t {
         if first.map_or(true, |v| t < v) {
@@ -311,6 +349,52 @@ fn parse_stream(s2c: &[u8], c2s: &[u8], stream: &str, time: Option<&TimeMap>) ->
         }
         a.last_offset = hit.offset;
         a.hits.push(hit);
+    }
+
+    // Входящий урон: отдельный тип пакета `13 18 00`, который не путать с
+    // исходящим `18 8e`. Направление подтверждаем предыдущей атакой на игрока.
+    if let Some(player) = player {
+        // Маркер может лежать внутри более крупного внешнего пакета — как и `18 8e`,
+        // ищём его по сырым байтам, а не по списку верхних пакетов сканера.
+        for b in find_all(s2c, &INCOMING_DAMAGE_BODY, 0) {
+            if b < 2 {
+                continue;
+            }
+            let Some(pkt) = gnet::packet_at(s2c, b - 2) else {
+                continue;
+            };
+            if pkt.kind != 34 || pkt.body != b || pkt.len < 20 {
+                continue;
+            }
+            let Some((attacker, target, skill)) = attack_before(s2c, b, player) else {
+                continue;
+            };
+            let damage = read_u32(s2c, b + 7) as u64;
+            if damage == 0 {
+                continue;
+            }
+            let hit = Hit {
+                offset: pkt.offset,
+                attacker: Some(attacker),
+                target,
+                packet_target: read_u32(s2c, b + 3),
+                skill,
+                damage,
+                flag: s2c[b + 19],
+                extra: 0,
+                variant: 0,
+                time: time.and_then(|m| crate::timeline::time_for(m, pkt.offset)),
+                stream: stream.to_string(),
+                direction: Side::Incoming,
+            };
+            a.first_offset = if a.hits.is_empty() {
+                hit.offset
+            } else {
+                a.first_offset.min(hit.offset)
+            };
+            a.last_offset = a.last_offset.max(hit.offset);
+            a.hits.push(hit);
+        }
     }
 
     // Применения навыков со стороны клиента.
@@ -562,9 +646,18 @@ pub fn targets_header() -> Vec<String> {
     ]
 }
 
-/// Читаемое имя WID: из снимка клиента, иначе из справочника монстров по ID.
+/// Читаемое имя WID: сначала из базы персонажей (у игроков WID — это id из
+/// clan.csv), затем из снимка клиента и справочника монстров.
 /// Ничего не выдумывает: без данных возвращает «—».
 pub fn target_name(wid: u32, wids: &monsters::WidMap, book: &monsters::Book) -> String {
+    if let Some(c) = wids.chars.get(wid) {
+        let label = if c.class.is_empty() {
+            format!("ID {}", wid)
+        } else {
+            format!("{}, ID {}", c.class, wid)
+        };
+        return format!("{} ({})", c.nickname, label);
+    }
     let Some(e) = wids.get(wid) else {
         return "—".into();
     };
@@ -702,7 +795,7 @@ pub fn hits_row(
         h.stream.clone(),
         h.direction.title().into(),
         h.attacker
-            .map(|a| format!("0x{:08X}", a))
+            .map(|a| format!("0x{:08X} {}", a, target_name(a, wids, book)))
             .unwrap_or_else(|| "—".into()),
         format!("0x{:08X} {}", h.target, target_name(h.target, wids, book)),
         format!("0x{:04X} ({})", h.skill, h.skill),
@@ -757,5 +850,47 @@ mod tests {
         pair.extend_from_slice(&[0x74, 0x0b, 0, 0, 0x0a, 0, 0, 0, 0, 0, 0]);
         buf.extend_from_slice(&frame(&pair));
         assert_eq!(attacker_after(&buf, 0), Some((0x00123A10, 0x00007FE0)));
+    }
+
+    #[test]
+    fn incoming_damage_from_1318_packet() {
+        let mut s2c = Vec::new();
+        let mut attack = vec![0x11, 0x55, 0x00];
+        attack.extend_from_slice(&0x8410087Fu32.to_le_bytes());
+        attack.extend_from_slice(&0x7B60E130u32.to_le_bytes());
+        attack.extend_from_slice(&26u32.to_le_bytes());
+        attack.extend_from_slice(&[0x2e, 0x09, 0x01]);
+        s2c.extend_from_slice(&frame(&attack));
+
+        let mut dmg = vec![0x13, 0x18, 0x00];
+        dmg.extend_from_slice(&0x8410087Fu32.to_le_bytes());
+        dmg.extend_from_slice(&14707596u32.to_le_bytes());
+        dmg.extend_from_slice(&[0; 8]);
+        dmg.push(0x11);
+        s2c.extend_from_slice(&frame(&dmg));
+
+        let mut c2s = vec![0x22, 0x07, 0x06, 0xa9, 0x7b];
+        c2s.extend_from_slice(&0x7B60E130u32.to_le_bytes());
+        let a = analyze(&s2c, &c2s);
+        assert_eq!(a.hits.len(), 1);
+        assert_eq!(a.hits[0].direction, Side::Incoming);
+        assert_eq!(a.hits[0].attacker, Some(0x8410087F));
+        assert_eq!(a.hits[0].target, 0x7B60E130);
+        assert_eq!(a.hits[0].skill, 26);
+        assert_eq!(a.hits[0].damage, 14707596);
+    }
+
+    #[test]
+    fn target_name_uses_character_db_without_entities() {
+        let mut wids = monsters::WidMap::default();
+        wids.chars.by_id.insert(
+            123,
+            crate::characters::Character {
+                id: 123,
+                nickname: "Игрок".into(),
+                class: "Лучник".into(),
+            },
+        );
+        assert_eq!(target_name(123, &wids, &monsters::Book::default()), "Игрок (Лучник, ID 123)");
     }
 }
