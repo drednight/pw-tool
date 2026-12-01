@@ -1,0 +1,6 @@
+saved = 2026-11-28 20:00:04
+source = Z:\Projects\pw-tool\PWtool\Записи\2026-11-28_19-55-30\запись.pcap
+rows = 80
+table = clan
+
+Снимок таблицы PWtool. Файл: clan.csv

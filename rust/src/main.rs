@@ -3,6 +3,7 @@
 mod actions;
 mod characters;
 mod chat;
+mod clientlogs;
 mod crypto;
 mod csv;
 mod damage;

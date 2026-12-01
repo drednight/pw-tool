@@ -1,0 +1,4987 @@
+# offset_hex	offset	string
+s2c	0xf24	3876	�d�2
+s2c	0xf3e	3902	drednight
+s2c	0x113f	4415	�e@i
+s2c	0x19bf	6591	�i�2
+s2c	0x1df9	7673	drednight
+s2c	0xd273	53875	#Bastian
+s2c	0xd28a	53898	dupli
+s2c	0xd2d1	53969	desuy
+s2c	0xd2ea	53994	Erbe
+s2c	0xd2f9	54009	HoOlyck
+s2c	0xd312	54034	mehale
+s2c	0xd325	54053	`ama
+s2c	0xd334	54068	MeowEx
+s2c	0xd38e	54158	Milksh
+s2c	0xd3a7	54183	bredish'
+s2c	0xd3d7	54231	eclair
+s2c	0xd403	54275	Lonely_diona
+s2c	0xd422	54306	`mfdrn
+s2c	0xd435	54325	Apfel
+s2c	0xd446	54342	`Maelk
+s2c	0xd459	54361	Excel
+s2c	0xd46a	54378	L200
+s2c	0xd479	54393	Vingael
+s2c	0xd48e	54414	TaniKo
+s2c	0xd4b8	54456	Maish@
+s2c	0xd4e0	54496	Positive_
+s2c	0xd55f	54623	_diona
+s2c	0xd585	54661	#Pringles
+s2c	0xd59e	54686	Ettel
+s2c	0xd5c2	54722	Sway
+s2c	0xd5dc	54748	#Ohayo
+s2c	0xd606	54790	Eisenheim
+s2c	0xd656	54870	Cheery_diona
+s2c	0xd675	54901	amtrs
+s2c	0xd686	54918	Fidelis
+s2c	0xd6aa	54954	antipathy
+s2c	0xd6c3	54979	Fennekin
+s2c	0xd6da	55002	Manh
+s2c	0xd706	55046	ixie
+s2c	0xd715	55061	H'LReaper
+s2c	0xd72e	55086	LastEnd
+s2c	0xd743	55107	Nora'Zak
+s2c	0xd75a	55130	H'LMist
+s2c	0xd76f	55151	H'LBard
+s2c	0xd79d	55197	Holo'zak
+s2c	0xd7b4	55220	Tobio'zak
+s2c	0xd7cd	55245	Aura'zak
+s2c	0xd82e	55342	PROsuck
+s2c	0xd845	55365	inny
+s2c	0xd854	55380	Rakohamm
+s2c	0xd86d	55405	Jade_diona
+s2c	0xd888	55432	Ocyt'zak
+s2c	0xd89f	55455	H'LVR
+s2c	0xd8b6	55478	uxsi
+s2c	0xd8cb	55499	eomy
+s2c	0xd8da	55514	byvshiy
+s2c	0xd8ef	55535	TangSan'
+s2c	0xd906	55558	H'LSik
+s2c	0xd919	55577	Urut'zak
+s2c	0xd930	55600	H'LPal
+s2c	0xd956	55638	Druidai_
+s2c	0xd96d	55661	santonore
+s2c	0xd99d	55709	_Cherish
+s2c	0xda06	55814	rior
+s2c	0xda7e	55934	Deime[3]
+s2c	0xdac3	56003	~jih
+s2c	0xdb82	56194	Nanii[3]
+s2c	0xdc82	56450	VierGl[3]
+s2c	0xdd96	56726	=[3]
+s2c	0xde92	56978	rida[3]
+s2c	0xdf90	57232	KurWaBobR[3]
+s2c	0x15ee8	89832	17173
+s2c	0x15fcc	90060	18183
+s2c	0x165b4	91572	^ffffff
+s2c	0x167a9	92073	^ffffff
+s2c	0x16989	92553	^ffffff
+s2c	0x16bbf	93119	^ffffff
+s2c	0x16d7b	93563	17173
+s2c	0x16e5f	93791	17173
+s2c	0x171da	94682	17173
+s2c	0x17476	95350	^ffffff
+s2c	0x17654	95828	^ffffff
+s2c	0x17947	96583	^ffffff
+s2c	0x17ad1	96977	^ffffff
+s2c	0x17d1a	97562	^ffffff
+s2c	0x17f07	98055	^ffffff
+s2c	0x1813d	98621	^ffffff
+s2c	0x182f1	99057	^ffffff
+s2c	0x185e4	99812	^ffffff
+s2c	0x1876e	100206	^ffffff
+s2c	0x18ae9	101097	^ffffff
+s2c	0x18ccb	101579	^ffffff
+s2c	0x19055	102485	^ffffff
+s2c	0x1920d	102925	^ffffff
+s2c	0x19504	103684	^ffffff
+s2c	0x19946	104774	17173
+s2c	0x1a013	106515	17173
+s2c	0x1a951	108881	17173
+s2c	0x1ae5f	110175	17173
+s2c	0x1c247	115271	2016
+s2c	0x1c32f	115503	2016
+s2c	0x1c339	115513	17173
+s2c	0x1c41d	115741	2016
+s2c	0x1c503	115971	2016
+s2c	0x1c5e9	116201	2016
+s2c	0x1c6cb	116427	2016
+s2c	0x1c7b1	116657	2016
+s2c	0x1cbf7	117751	2017
+s2c	0x1ccdb	117979	2017
+s2c	0x1cdbf	118207	17173
+s2c	0x1d4af	119983	iPhone
+s2c	0x1d58d	120205	iPhone X 
+s2c	0x1d675	120437	2017
+s2c	0x1e0ee	123118	17173
+s2c	0x1e980	125312	17173
+s2c	0x1edb4	126388	17173
+s2c	0x1f4a1	128161	2ROG
+s2c	0x1f583	128387	2ROG
+s2c	0x1f65f	128607	17173
+s2c	0x2078a	133002	17173
+s2c	0x20c98	134296	17173
+s2c	0x210db	135387	2020
+s2c	0x21441	136257	17173
+s2c	0x21fe2	139234	17173
+s2c	0x225d8	140760	17173
+s2c	0x22936	141622	17173
+s2c	0x22ae6	142054	17173
+s2c	0x22e48	142920	17173
+s2c	0x2336b	144235	17173
+s2c	0x23a40	145984	Eternals
+s2c	0x23a77	146039	lverine
+s2c	0x23aa8	146088	Aura
+s2c	0x23ad0	146128	    eternals(
+s2c	0x23af0	146160	)pw   ts(
+s2c	0x23b08	146184	)eternals(
+s2c	0x23b26	146214	)pw(
+s2c	0x23c78	146552	_diona
+s2c	0x23ce2	146658	Niri
+s2c	0x23d15	146709	hiiri
+s2c	0x23d4a	146762	Chu`ka
+s2c	0x23db6	146870	Sway
+s2c	0x23def	146927	innamoon
+s2c	0x23e2a	146986	Auridar
+s2c	0x23e63	147043	kodzhi
+s2c	0x23ea0	147104	g_Hack
+s2c	0x23ee5	147173	_sirius
+s2c	0x23ef4	147188	Crag
+s2c	0x23f1e	147230	SQWOZCRNG
+s2c	0x23f94	147348	J_Epstein
+s2c	0x2400a	147466	m0lly
+s2c	0x24041	147521	idnight'
+s2c	0x24082	147586	Valeyard
+s2c	0x240bf	147647	ythraul
+s2c	0x24227	148007	inny
+s2c	0x24260	148064	tMeGo
+s2c	0x24299	148121	DRYL9
+s2c	0x242ce	148174	AstrAlex
+s2c	0x2430b	148235	xwell
+s2c	0x24342	148290	Evighed
+s2c	0x2437b	148347	GuttIer
+s2c	0x243f5	148469	oFiK_
+s2c	0x2442a	148522	hotwheels
+s2c	0x2446b	148587	trek
+s2c	0x2451c	148764	D~MaX
+s2c	0x2458c	148876	FrozeN
+s2c	0x245c3	148931	ramisa
+s2c	0x24635	149045	Marienn
+s2c	0x24729	149289	Vincent22
+s2c	0x24766	149350	MorgenMuf
+s2c	0x247a3	149411	luarhty
+s2c	0x2490d	149773	STARFIRE
+s2c	0x24948	149832	jipers`
+s2c	0x24a18	150040	~Fram
+s2c	0x24a55	150101	eomy
+s2c	0x24a99	150169	)))2
+s2c	0x24ac3	150211	Ardashir
+s2c	0x24afe	150270	Wundrfls
+s2c	0x24b39	150329	Huyasee
+s2c	0x24b72	150386	Manh
+s2c	0x24bf4	150516	rSm1l
+s2c	0x24c31	150577	Sinigal
+s2c	0x24d33	150835	Anhedoni
+s2c	0x24d70	150896	Murphy``
+s2c	0x24dea	151018	rfolg~
+s2c	0x24e25	151077	lial
+s2c	0x24e58	151128	bokoru
+s2c	0x24ec8	151240	OzZzOp
+s2c	0x24f83	151427	KurWaBobR
+s2c	0x24f96	151446	GuttIer
+s2c	0x25001	151553	Tasukete
+s2c	0x25071	151665	Mandrgora
+s2c	0x250e7	151783	Murava
+s2c	0x25155	151893	avakado
+s2c	0x25192	151954	Samedi
+s2c	0x251c9	152009	amatae
+s2c	0x25200	152064	FuRIa
+s2c	0x25237	152119	rior
+s2c	0x252a5	152229	lexyr
+s2c	0x25323	152355	Fix_prospero
+s2c	0x2536e	152430	Dream_
+s2c	0x253a9	152489	Angel_Fox
+s2c	0x25425	152613	jiangui
+s2c	0x25466	152678	ma'petite
+s2c	0x254ab	152747	Liridas
+s2c	0x25595	152981	xctn
+s2c	0x255c8	153032	JohnPsina
+s2c	0x2565d	153181	VI_KA
+s2c	0x256fd	153341	byvshiy
+s2c	0x257ae	153518	btchtrahr
+s2c	0x25828	153640	indl
+s2c	0x2585d	153693	KissMy@ss
+s2c	0x2589a	153754	#Kass
+s2c	0x2591a	153882	LukaMagi
+s2c	0x25959	153945	amtrs
+s2c	0x25a12	154130	Tevan
+s2c	0x25a4b	154187	Il_Furto
+s2c	0x25ac9	154313	Aono
+s2c	0x25afa	154362	Seijaku
+s2c	0x25b39	154425	~JK~
+s2c	0x25bec	154604	Nequit
+s2c	0x25bfb	154619	rior
+s2c	0x25c27	154663	Positive_
+s2c	0x25ce6	154854	vacuus
+s2c	0x25cf5	154869	riora
+s2c	0x25d21	154913	TeiZeL
+s2c	0x25d2e	154926	Liridas
+s2c	0x25d5e	154974	PrlzRaK
+s2c	0x25d6d	154989	Liridas
+s2c	0x25d9d	155037	Havoku
+s2c	0x25daa	155050	Liridas
+s2c	0x25dda	155098	Tigr
+s2c	0x25ded	155117	Liridas
+s2c	0x25e2e	155182	Liridas
+s2c	0x25e5e	155230	MonkeyDon
+s2c	0x25e71	155249	Liridas
+s2c	0x25eaa	155306	Liridas
+s2c	0x25eda	155354	Rossiel'
+s2c	0x25eeb	155371	Liridas
+s2c	0x25f1b	155419	Incarnat
+s2c	0x25f2e	155438	Liridas
+s2c	0x25f5e	155486	mzhchnk
+s2c	0x25fa3	155555	llen
+s2c	0x25fd6	155606	Nictech
+s2c	0x25fe5	155621	Holoc
+s2c	0x26017	155671	Mekkare
+s2c	0x26050	155728	monyash
+s2c	0x26091	155793	keerah
+s2c	0x260ce	155854	SAD'
+s2c	0x26171	156017	athianae
+s2c	0x261ed	156141	Rakohamm
+s2c	0x26302	156418	<ohamm
+s2c	0x26328	156456	bubb
+s2c	0x263a7	156583	=ohamm
+s2c	0x26448	156744	Eohamm
+s2c	0x264ba	156858	0athiana
+s2c	0x2667e	157310	Rakoha
+s2c	0x26b60	158560	<0><1:15>
+s2c	0x26c0d	158733	>sTi
+s2c	0x276ba	161466	sq`b
+s2c	0x27ac7	162503	>nVictu
+s2c	0x27b83	162691	>nVictu
+s2c	0x27b98	162712	NV|VI`
+s2c	0x27bda	162778	>nVictu
+s2c	0x27ce1	163041	sq`b
+s2c	0x27e04	163332	sq`b
+s2c	0x27fce	163790	>nVictu
+s2c	0x27fe3	163811	NV|VI`
+s2c	0x28019	163865	NonVictus
+s2c	0x2803d	163901	Ermitage
+s2c	0x28052	163922	EzeKi!L
+s2c	0x28086	163974	Ermitage
+s2c	0x28105	164101	Murr
+s2c	0x28112	164114	fury
+s2c	0x28140	164160	Murr
+s2c	0x2815a	164186	exchange
+s2c	0x281a3	164259	exchange
+s2c	0x281c5	164293	Ermitage
+s2c	0x281da	164314	EzeKi!L
+s2c	0x2820e	164366	Ermitage
+s2c	0x28230	164400	Aura
+s2c	0x28241	164417	mehale
+s2c	0x28273	164467	Aura
+s2c	0x2828d	164493	Ermitage
+s2c	0x282a2	164514	EzeKi!L
+s2c	0x282d6	164566	Ermitage
+s2c	0x282f8	164600	VoidBorn
+s2c	0x2833d	164669	VoidBorn
+s2c	0x2835f	164703	Improv
+s2c	0x2839e	164766	Improv
+s2c	0x283be	164798	exchange
+s2c	0x28407	164871	exchange
+s2c	0x28429	164905	SQUAD
+s2c	0x28438	164920	sq`bb
+s2c	0x28468	164968	SQUAD
+s2c	0x28488	165000	lverine
+s2c	0x2849b	165019	kirishim
+s2c	0x284d7	165079	lverine
+s2c	0x284f7	165111	Murr
+s2c	0x28504	165124	fury
+s2c	0x28532	165170	Murr
+s2c	0x2854c	165196	exchange
+s2c	0x28595	165269	exchange
+s2c	0x285b7	165303	exchange
+s2c	0x28600	165376	exchange
+s2c	0x28622	165410	exchange
+s2c	0x2866b	165483	exchange
+s2c	0x2868d	165517	Eternals
+s2c	0x286a8	165544	g_Hack
+s2c	0x286c9	165577	DarkSide
+s2c	0x286ea	165610	Eternals
+s2c	0x2870c	165644	Order
+s2c	0x2873a	165690	Murr
+s2c	0x28753	165715	Order
+s2c	0x2877a	165754	Aura
+s2c	0x28787	165767	mehale
+s2c	0x287cf	165839	exchange
+s2c	0x2882a	165930	VoidBorn
+s2c	0x28881	166017	Eternals
+s2c	0x28898	166040	g_Hack
+s2c	0x288e0	166112	Ermitage
+s2c	0x288f1	166129	EzeKi!L
+s2c	0x2893b	166203	Improv
+s2c	0x2898c	166284	Order
+s2c	0x289dd	166365	Murr
+s2c	0x289e6	166374	fury
+s2c	0x28a2a	166442	SQUAD
+s2c	0x28a35	166453	sq`bb
+s2c	0x28a7b	166523	NonVictus
+s2c	0x28a8e	166542	NV|VI`KA
+s2c	0x28ae7	166631	Inebriatd
+s2c	0x28b37	166711	ENGU
+s2c	0x28b40	166720	MegaLodoN
+s2c	0x28b92	166802	lverine
+s2c	0x28ba1	166817	kirishim
+s2c	0x28c44	166980	Overwrite
+s2c	0x28c57	166999	hrilow
+s2c	0x28ca3	167075	DarkSide
+s2c	0x28cb4	167092	@LiOn@
+s2c	0x2914c	168268	sascha17[3]
+s2c	0x29494	169108	SQWOZCRNG[3]
+s2c	0x29b98	170904	Aura
+s2c	0x29bb1	170929	exchange
+s2c	0x29bed	170989	VoidBorn
+s2c	0x29c0e	171022	Eternals
+s2c	0x29c4a	171082	Ermitage
+s2c	0x29c6b	171115	Improv
+s2c	0x29ca5	171173	Order
+s2c	0x29dc6	171462	Murr
+s2c	0x29dd3	171475	fury
+s2c	0x29e01	171521	Murr
+s2c	0x29e1b	171547	Eternals
+s2c	0x29e36	171574	g_Hack
+s2c	0x29e68	171624	Eternals
+s2c	0x29e8a	171658	Order
+s2c	0x29ec9	171721	Order
+s2c	0x29ee5	171749	Murr
+s2c	0x29ef2	171762	fury
+s2c	0x29f20	171808	Murr
+s2c	0x29f3a	171834	Order
+s2c	0x29f79	171897	Order
+s2c	0x29f95	171925	Ermitage
+s2c	0x29faa	171946	EzeKi!L
+s2c	0x29fde	171998	Ermitage
+s2c	0x2a000	172032	SQUAD
+s2c	0x2a00f	172047	sq`bb
+s2c	0x2a03f	172095	SQUAD
+s2c	0x2a05b	172123	Order
+s2c	0x2a09a	172186	Order
+s2c	0x2a0b6	172214	exchange
+s2c	0x2a0ff	172287	exchange
+s2c	0x2a121	172321	Aura
+s2c	0x2a132	172338	mehale
+s2c	0x2a164	172388	Aura
+s2c	0x2a17e	172414	Ermitage
+s2c	0x2a193	172435	EzeKi!L
+s2c	0x2a1c7	172487	Ermitage
+s2c	0x2a1e9	172521	Aura
+s2c	0x2a1fa	172538	mehale
+s2c	0x2a22c	172588	Aura
+s2c	0x2a246	172614	Improv
+s2c	0x2a285	172677	Improv
+s2c	0x2a2a5	172709	exchange
+s2c	0x2a2ee	172782	exchange
+s2c	0x2a310	172816	Ermitage
+s2c	0x2a325	172837	EzeKi!L
+s2c	0x2a359	172889	Ermitage
+s2c	0x2a37b	172923	VoidBorn
+s2c	0x2a3c0	172992	VoidBorn
+s2c	0x2a3e2	173026	exchange
+s2c	0x2a41a	173082	NonVictus
+s2c	0x2a43d	173117	exchange
+s2c	0x2a45f	173151	exchange
+s2c	0x2a4b4	173236	exchange
+s2c	0x2a4d6	173270	NonVictus
+s2c	0x2a4ed	173293	NV|VI`KA
+s2c	0x2a514	173332	ENGU
+s2c	0x2a52d	173357	NonVictus
+s2c	0x2a551	173393	Murr
+s2c	0x2a55e	173406	fury
+s2c	0x2a57f	173439	lverine
+s2c	0x2a59e	173470	Murr
+s2c	0x2a5ea	173546	Overwrite
+s2c	0x2a627	173607	SQUAD
+s2c	0x2a636	173622	sq`bb
+s2c	0x2a666	173670	SQUAD
+s2c	0x2a682	173698	Ermitage
+s2c	0x2a697	173719	EzeKi!L
+s2c	0x2a6cb	173771	Ermitage
+s2c	0x2a74a	173898	SQUAD
+s2c	0x2a759	173913	sq`bb
+s2c	0x2a789	173961	SQUAD
+s2c	0x2a7a5	173989	Order
+s2c	0x2a7e4	174052	Order
+s2c	0x2a800	174080	Improv
+s2c	0x2a83f	174143	Improv
+s2c	0x2a85f	174175	Order
+s2c	0x2a89e	174238	Order
+s2c	0x2a8ba	174266	VoidBorn
+s2c	0x2a8ff	174335	VoidBorn
+s2c	0x2a921	174369	NonVictus
+s2c	0x2a938	174392	NV|VI`KA
+s2c	0x2a96e	174446	NonVictus
+s2c	0x2a992	174482	Ermitage
+s2c	0x2a9a7	174503	EzeKi!L
+s2c	0x2a9db	174555	Ermitage
+s2c	0x2aa5a	174682	Murr
+s2c	0x2aa67	174695	fury
+s2c	0x2aa95	174741	Murr
+s2c	0x2aaaf	174767	exchange
+s2c	0x2aaf8	174840	exchange
+s2c	0x2ab1a	174874	Ermitage
+s2c	0x2ab2f	174895	EzeKi!L
+s2c	0x2ab63	174947	Ermitage
+s2c	0x2ab85	174981	Aura
+s2c	0x2ab96	174998	mehale
+s2c	0x2abc8	175048	Aura
+s2c	0x2abe2	175074	Ermitage
+s2c	0x2abf7	175095	EzeKi!L
+s2c	0x2ac2b	175147	Ermitage
+s2c	0x2ac4d	175181	VoidBorn
+s2c	0x2ac92	175250	VoidBorn
+s2c	0x2acb4	175284	Improv
+s2c	0x2acf3	175347	Improv
+s2c	0x2ad13	175379	exchange
+s2c	0x2ad5c	175452	exchange
+s2c	0x2ad7e	175486	SQUAD
+s2c	0x2ad8d	175501	sq`bb
+s2c	0x2adbd	175549	SQUAD
+s2c	0x2addd	175581	lverine
+s2c	0x2adf0	175600	kirishim
+s2c	0x2ae2c	175660	lverine
+s2c	0x2ae4c	175692	Murr
+s2c	0x2ae59	175705	fury
+s2c	0x2ae87	175751	Murr
+s2c	0x2aea1	175777	exchange
+s2c	0x2aeea	175850	exchange
+s2c	0x2af0c	175884	exchange
+s2c	0x2af55	175957	exchange
+s2c	0x2af77	175991	exchange
+s2c	0x2afc0	176064	exchange
+s2c	0x2afe2	176098	Eternals
+s2c	0x2affd	176125	g_Hack
+s2c	0x2b01e	176158	DarkSide
+s2c	0x2b03f	176191	Eternals
+s2c	0x2b061	176225	Order
+s2c	0x2b08f	176271	Murr
+s2c	0x2b0a8	176296	Order
+s2c	0x2b2d8	176856	Murr
+s2c	0x2c4f0	181488	ebo[3]
+s2c	0x2c5f0	181744	Murphy``[3]
+s2c	0x2c73d	182077	J210
+s2c	0x2c877	182391	QMS,
+s2c	0x2c904	182532	Seijaku[3]
+s2c	0x2cc1c	183324	SAD'[3]
+s2c	0x2cd1e	183582	monyash[3]
+s2c	0x2ce26	183846	~JK~[3]
+s2c	0x2cf24	184100	VierGl[3]
+s2c	0x2d02a	184362	babyTrap
+s2c	0x2d136	184630	amatae[3]
+s2c	0x2d240	184896	oFiK_[3]
+s2c	0x2d34c	185164	sha[3]
+s2c	0x2d44c	185420	Mekkare[3]
+s2c	0x2d550	185680	Gammler[3]
+s2c	0x2d654	185940	avakado[3]
+s2c	0x2d75c	186204	Marienn[3]
+s2c	0x2f194	192916	<0><1:1>
+s2c	0x2f306	193286	&ͽ��
+s2c	0x2f441	193601	&ͽ@
+s2c	0x2f44f	193615	���A
+s2c	0x2f5f0	194032	&ͽ��
+s2c	0x2f79c	194460	���A
+s2c	0x2f859	194649	���A
+s2c	0x2fa8b	195211	���A
+s2c	0x2fb6d	195437	&ͽ@
+s2c	0x2fb7b	195451	���A
+s2c	0x2fc3e	195646	���A
+s2c	0x300fa	196858	<0><1:49>
+s2c	0x3056f	197999	&ͽ��
+s2c	0x30654	198228	&ͽ@
+s2c	0x30bb8	199608	SQWOZCRNG[3]
+s2c	0x31097	200855	&ͽ��
+s2c	0x3117c	201084	&ͽ@
+s2c	0x319f1	203249	&ͽ��
+s2c	0x31acc	203468	&ͽ@
+s2c	0x321eb	205291	&ͽ�A
+s2c	0x321f9	205305	,��@
+s2c	0x32388	205704	�Խ@
+s2c	0x3285d	206941	&ͽ��
+s2c	0x330f4	209140	&ͽ�A
+s2c	0x33102	209154	,��@
+s2c	0x332c7	209607	&ͽ��
+s2c	0x335fb	210427	�Խ@
+s2c	0x338cf	211151	&ͽ�A
+s2c	0x33dee	212462	    eternals(
+s2c	0x33e0e	212494	)pw   ts(
+s2c	0x33e26	212518	)eternals(
+s2c	0x33e44	212548	)pw(
+s2c	0x33f96	212886	_diona
+s2c	0x34000	212992	Niri
+s2c	0x34033	213043	hiiri
+s2c	0x34068	213096	Chu`ka
+s2c	0x340d4	213204	Sway
+s2c	0x3410d	213261	innamoon
+s2c	0x34148	213320	Auridar
+s2c	0x34181	213377	kodzhi
+s2c	0x341be	213438	g_Hack
+s2c	0x34203	213507	_sirius
+s2c	0x34212	213522	Crag
+s2c	0x3423c	213564	SQWOZCRNG
+s2c	0x342b2	213682	J_Epstein
+s2c	0x34328	213800	m0lly
+s2c	0x3435f	213855	idnight'
+s2c	0x343a0	213920	Valeyard
+s2c	0x343dd	213981	ythraul
+s2c	0x34545	214341	inny
+s2c	0x3457e	214398	tMeGo
+s2c	0x345b7	214455	DRYL9
+s2c	0x345ec	214508	AstrAlex
+s2c	0x34629	214569	xwell
+s2c	0x34660	214624	Evighed
+s2c	0x34699	214681	GuttIer
+s2c	0x34713	214803	oFiK_
+s2c	0x34748	214856	hotwheels
+s2c	0x34789	214921	trek
+s2c	0x3483a	215098	D~MaX
+s2c	0x348aa	215210	FrozeN
+s2c	0x348e1	215265	ramisa
+s2c	0x34953	215379	Marienn
+s2c	0x34a47	215623	Vincent22
+s2c	0x34a84	215684	MorgenMuf
+s2c	0x34ac1	215745	luarhty
+s2c	0x34c2b	216107	STARFIRE
+s2c	0x34c66	216166	jipers`
+s2c	0x34d36	216374	~Fram
+s2c	0x34d73	216435	eomy
+s2c	0x34db7	216503	)))2
+s2c	0x34de1	216545	Ardashir
+s2c	0x34e1c	216604	Wundrfls
+s2c	0x34e57	216663	Huyasee
+s2c	0x34e90	216720	Manh
+s2c	0x34f12	216850	rSm1l
+s2c	0x34f4f	216911	Sinigal
+s2c	0x35051	217169	Anhedoni
+s2c	0x3508e	217230	Murphy``
+s2c	0x35108	217352	rfolg~
+s2c	0x35143	217411	lial
+s2c	0x35176	217462	bokoru
+s2c	0x351e6	217574	OzZzOp
+s2c	0x352a1	217761	KurWaBobR
+s2c	0x352b4	217780	GuttIer
+s2c	0x3531f	217887	Tasukete
+s2c	0x3538f	217999	Mandrgora
+s2c	0x35405	218117	Murava
+s2c	0x35473	218227	avakado
+s2c	0x354b0	218288	Samedi
+s2c	0x354e7	218343	amatae
+s2c	0x3551e	218398	FuRIa
+s2c	0x35555	218453	rior
+s2c	0x355c3	218563	lexyr
+s2c	0x35641	218689	Fix_prospero
+s2c	0x3568c	218764	Dream_
+s2c	0x356c7	218823	Angel_Fox
+s2c	0x35743	218947	jiangui
+s2c	0x35784	219012	ma'petite
+s2c	0x357c9	219081	Liridas
+s2c	0x358b3	219315	xctn
+s2c	0x358e6	219366	JohnPsina
+s2c	0x3597b	219515	VI_KA
+s2c	0x35a1b	219675	byvshiy
+s2c	0x35acc	219852	btchtrahr
+s2c	0x35b46	219974	indl
+s2c	0x35b7b	220027	KissMy@ss
+s2c	0x35bb8	220088	#Kass
+s2c	0x35c38	220216	LukaMagi
+s2c	0x35c77	220279	amtrs
+s2c	0x35d30	220464	Tevan
+s2c	0x35d69	220521	Il_Furto
+s2c	0x35de7	220647	Aono
+s2c	0x35e18	220696	Seijaku
+s2c	0x35e57	220759	~JK~
+s2c	0x35f0a	220938	Nequit
+s2c	0x35f19	220953	rior
+s2c	0x35f45	220997	Positive_
+s2c	0x36004	221188	vacuus
+s2c	0x36013	221203	riora
+s2c	0x3603f	221247	TeiZeL
+s2c	0x3604c	221260	Liridas
+s2c	0x3607c	221308	PrlzRaK
+s2c	0x3608b	221323	Liridas
+s2c	0x360bb	221371	Havoku
+s2c	0x360c8	221384	Liridas
+s2c	0x360f8	221432	Tigr
+s2c	0x3610b	221451	Liridas
+s2c	0x3614c	221516	Liridas
+s2c	0x3617c	221564	MonkeyDon
+s2c	0x3618f	221583	Liridas
+s2c	0x361c8	221640	Liridas
+s2c	0x361f8	221688	Rossiel'
+s2c	0x36209	221705	Liridas
+s2c	0x36239	221753	Incarnat
+s2c	0x3624c	221772	Liridas
+s2c	0x3627c	221820	mzhchnk
+s2c	0x362c1	221889	llen
+s2c	0x362f4	221940	Nictech
+s2c	0x36303	221955	Holoc
+s2c	0x36335	222005	Mekkare
+s2c	0x3636e	222062	monyash
+s2c	0x363af	222127	keerah
+s2c	0x363ec	222188	SAD'
+s2c	0x3648f	222351	athianae
+s2c	0x3650b	222475	Rakohamm
+s2c	0x36546	222534	Rmdy
+s2c	0x36579	222585	rina
+s2c	0x365e5	222693	lnsann
+s2c	0x36657	222807	bobbLn
+s2c	0x366fc	222972	bobyTeepm
+s2c	0x367da	223194	VtkeG
+s2c	0x36811	223249	Vnntk
+s2c	0x3684a	223306	Szhtog
+s2c	0x368ba	223418	aoqdlbqoa
+s2c	0x36961	223585	Gohalnr
+s2c	0x3864a	230986	&ͽ��
+s2c	0x38728	231208	&ͽ�A
+s2c	0x38c9f	232607	&ͽ��
+s2c	0x38d7d	232829	&ͽ�A
+s2c	0x3a280	238208	&ͽ��
+s2c	0x3a375	238453	&ͽ�A
+s2c	0x3add9	241113	&ͽ��
+s2c	0x3aec1	241345	&ͽ�A
+s2c	0x3b94c	244044	&ͽ��
+s2c	0x3ba48	244296	&ͽ�A
+s2c	0x3c3b1	246705	&ͽ��
+s2c	0x3c4d0	246992	&ͽ�
+s2c	0x3da48	252488	&ͽ�
+s2c	0x3dc7b	253051	&ͽ��
+s2c	0x3e8ce	256206	&ͽ��
+s2c	0x3e9ca	256458	&ͽ�
+s2c	0x3efbc	257980	&ͽ��
+s2c	0x3f0b8	258232	&ͽ�
+s2c	0x3f613	259603	<0><1:1>
+s2c	0x3fbe6	261094	&ͽ��
+s2c	0x3fce2	261346	&ͽ�
+s2c	0x4080c	264204	&ͽ��
+s2c	0x40908	264456	&ͽ�
+s2c	0x41374	267124	&ͽ��
+s2c	0x41470	267376	&ͽ�
+s2c	0x42255	270933	&ͽ��
+s2c	0x4235b	271195	&ͽ�
+s2c	0x43613	275987	 ***
+s2c	0x43d73	277875	&ͽ��
+s2c	0x43e82	278146	&ͽ�
+s2c	0x44a5d	281181	<0><0:1>
+s2c	0x459be	285118	&ͽ��
+s2c	0x45aba	285370	&ͽ�
+s2c	0x4700f	290831	<0><1:35>
+s2c	0x4b94c	309580	&ͽ��
+s2c	0x5813f	360767	<0><3:26>
+s2c	0x58153	360787	<0><3:26>
+s2c	0x58167	360807	<0><3:26>
+s2c	0x5b729	374569	<0><0:9>
+s2c	0x5bc21	375841	<0><1:1>
+s2c	0x5ea48	387656	&ͽ��
+s2c	0x5f7c4	391108	&ͽ��
+s2c	0x606b0	394928	�A,H
+s2c	0x60e22	396834	�A,H
+s2c	0x62d00	404736	^6CD8FF
+s2c	0x62d4a	404810	: {local_var:2}. 
+s2c	0x62dd2	404946	 {local_var:1} 
+s2c	0x63a83	408195	�A,��
+s2c	0x63f4b	409419	�A��
+s2c	0x64c30	412720	��J��
+s2c	0x64d4a	413002	�#.�
+s2c	0x64e39	413241	&ͽ��
+s2c	0x64fed	413677	�A���
+s2c	0x65596	415126	��J���
+s2c	0x656ba	415418	�#.��
+s2c	0x657c0	415680	&ͽ��
+s2c	0x658e5	415973	�A���
+s2c	0x65be1	416737	�#.��
+s2c	0x65fc6	417734	�A����
+s2c	0x664d6	419030	heavy
+s2c	0x66d01	421121	�#.��
+s2c	0x66fc3	421827	�A��
+s2c	0x6750d	423181	�#.��
+s2c	0x67f02	425730	�A��
+s2c	0x68036	426038	�#.����
+s2c	0x681f4	426484	�A��
+s2c	0x68200	426496	# ��
+s2c	0x68b38	428856	�#.����
+s2c	0x69a82	432770	�A��
+s2c	0x69a8c	432780	J���
+s2c	0x69bc9	433097	�#.����
+s2c	0x6a47f	435327	�#.����
+s2c	0x6acc3	437443	�#.����
+s2c	0x6b5bd	439741	�A����
+s2c	0x6b70a	440074	�#.����
+s2c	0x6c1fa	442874	�#.����
+s2c	0x6c977	444791	�#.����
+s2c	0x6cb9a	445338	�A��
+s2c	0x6cba6	445350	# ����
+s2c	0x6dde8	450024	�A��
+s2c	0x6df5d	450397	�#.����
+s2c	0x6e06a	450666	&ͽ��
+s2c	0x6e092	450706	����
+s2c	0x6ea60	453216	ᵶ��
+s2c	0x6ebb2	453554	�A��
+s2c	0x6ebbe	453566	 ��#
+s2c	0x6f978	457080	�A��
+s2c	0x6f982	457090	J���
+s2c	0x6facc	457420	ᵶ��
+s2c	0x70737	460599	ᵶ��
+s2c	0x711a8	463272	J���
+s2c	0x71337	463671	ᶈ�
+s2c	0x7145b	463963	&ͽ��
+s2c	0x71681	464513	 ��#
+s2c	0x72291	467601	&ͽ��
+s2c	0x7249c	468124	 ��#
+s2c	0x72811	469009	J���
+s2c	0x72997	469399	ሊ�
+s2c	0x73001	471041	�A��
+s2c	0x732ae	471726	&ͽ��
+s2c	0x73491	472209	 ��#�
+s2c	0x737e9	473065	ሊ�
+s2c	0x73953	473427	<0><0:0> 
+s2c	0x73d45	474437	�A��
+s2c	0x73eee	474862	ሊ�
+s2c	0x74424	476196	ሊ�
+s2c	0x74930	477488	ሊ�
+s2c	0x74a29	477737	&ͽ��
+s2c	0x74a51	477777	��,�
+s2c	0x75143	479555	ሊ�
+s2c	0x7595d	481629	ሊ�
+s2c	0x75d0d	482573	���J
+s2c	0x764fc	484604	ሊ�
+s2c	0x768d9	485593	ሊ�
+s2c	0x76da9	486825	툊�l
+s2c	0x76f82	487298	�A��
+s2c	0x770e4	487652	ሊ�
+s2c	0x78b18	494360	툊l
+s2c	0x78d32	494898	�ሊ
+s2c	0x78f93	495507	ᶈ�
+s2c	0x790c3	495811	&ͽ��
+s2c	0x790eb	495851	,���
+s2c	0x794e0	496864	�J��
+s2c	0x79a41	498241	툊l
+s2c	0x7a449	500809	툊l
+s2c	0x7a680	501376	ᶈ�
+s2c	0x7a76f	501615	&ͽ��
+s2c	0x7b101	504065	���툊l
+s2c	0x7b4d0	505040	ᶈ�
+s2c	0x7b90d	506125	ᶈ�
+s2c	0x7bc7b	507003	����l
+s2c	0x7bfd0	507856	�A���
+s2c	0x7c138	508216	ᶈ�
+s2c	0x7c53d	509245	ᶈ�
+s2c	0x7c990	510352	����l
+s2c	0x7cce7	511207	ᶈ�
+s2c	0x7d208	512520	ᶈ�
+s2c	0x7d9a5	514469	����
+s2c	0x7dc34	515124	ᶈ�
+s2c	0x7dd37	515383	&ͽ��
+s2c	0x7e4af	517295	����
+s2c	0x7e7b0	518064	ᶈ�
+s2c	0x7ed1e	519454	ᶈ�
+s2c	0x7f13b	520507	����
+s2c	0x7f42f	521263	�A���
+s2c	0x7f579	521593	ᶈ�
+s2c	0x7f948	522568	���J
+s2c	0x7fa67	522855	ᶈ�
+s2c	0x81247	528967	����
+s2c	0x8156f	529775	J���
+s2c	0x818ed	530669	&ͽ�
+s2c	0x81c2a	531498	�J��
+s2c	0x8217e	532862	����
+s2c	0x8264e	534094	&ͽ��
+s2c	0x840fb	540923	�����
+s2c	0x84d0f	544015	����
+s2c	0x84eab	544427	�ሊ
+s2c	0x8528f	545423	ᶈ�
+s2c	0x85394	545684	&ͽ��
+s2c	0x853ba	545722	����
+s2c	0x85677	546423	&ͽ�
+s2c	0x85695	546453	��퇚
+s2c	0x85796	546710	����
+s2c	0x85b19	547609	J���
+s2c	0x860c0	549056	����
+s2c	0x86461	549985	ሊ�
+s2c	0x86771	550769	ሊ�
+s2c	0x86897	551063	&ͽ��
+s2c	0x86b34	551732	&ͽ�
+s2c	0x875eb	554475	����
+s2c	0x878fe	555262	�A��J
+s2c	0x87a46	555590	ሊ�
+s2c	0x883b7	558007	����
+s2c	0x88805	559109	�A��J�
+s2c	0x88a48	559688	&ͽ��
+s2c	0x8902e	561198	J���
+s2c	0x895ae	562606	����
+s2c	0x897de	563166	ሊ�
+s2c	0x8b9c7	571847	� .��
+s2c	0x8bb07	572167	�AJ�
+s2c	0x8bb11	572177	 .��
+s2c	0x8bd37	572727	 .��
+s2c	0x8be59	573017	&ͽ��
+s2c	0x8be7f	573055	� .��
+s2c	0x8c15a	573786	&ͽ�
+s2c	0x8c178	573816	� .��
+s2c	0x8c2b0	574128	��� .��
+s2c	0x8c81d	575517	� .��
+s2c	0x8c954	575828	� .��
+s2c	0x8d0ac	577708	� .��
+s2c	0x8d2dc	578268	 .��
+s2c	0x8d42c	578604	 .���
+s2c	0x8d52d	578861	&ͽ��
+s2c	0x8d553	578899	 .���
+s2c	0x8d846	579654	�� .���
+s2c	0x8dc15	580629	 .��J�
+s2c	0x8dd42	580930	 .��
+s2c	0x8e182	582018	����
+s2c	0x8e410	582672	� .���
+s2c	0x8e5a7	583079	 .���
+s2c	0x8ea9a	584346	 .���
+s2c	0x8f0da	585946	����
+s2c	0x8f91e	588062	 .���
+s2c	0x901ce	590286	����
+s2c	0x90640	591424	 .��J
+s2c	0x907fb	591867	 .��
+s2c	0x90906	592134	&ͽ��
+s2c	0x9092c	592172	 .���
+s2c	0x90a77	592503	�� .���
+s2c	0x90e9f	593567	 .��J�
+s2c	0x90fd4	593876	 .��
+s2c	0x9143c	595004	����
+s2c	0x9174f	595791	� .���
+s2c	0x91936	596278	 .���
+s2c	0x91d60	597344	� .���
+s2c	0x92198	598424	����
+s2c	0x923f0	599024	�A .��J
+s2c	0x925af	599471	 .���
+s2c	0x92a24	600612	� .���
+s2c	0x92f48	601928	����
+s2c	0x932fa	602874	 .��
+s2c	0x93405	603141	&ͽ��
+s2c	0x9342b	603179	 .���
+s2c	0x9355c	603484	�� .���
+s2c	0x9388f	604303	 .��J�
+s2c	0x939bb	604603	� .��
+s2c	0x93f9f	606111	�����
+s2c	0x941be	606654	� .���
+s2c	0x9431f	607007	�A .��J�
+s2c	0x944be	607422	 .���
+s2c	0x94661	607841	�� .���L<
+s2c	0x94c48	609352	� .���
+s2c	0x952ad	610989	�����
+s2c	0x96629	615977	� .���
+s2c	0x968b5	616629	�A .J�
+s2c	0x96b4d	617293	&ͽ��
+s2c	0x96b73	617331	 .���
+s2c	0x96cab	617643	&ͽ�
+s2c	0x96e20	618016	�� .���<
+s2c	0x9726c	619116	J���
+s2c	0x9734f	619343	ሊ�
+s2c	0x9777f	620415	����
+s2c	0x97a2c	621100	᠈�
+s2c	0x97f15	622357	&ͽ��
+s2c	0x98079	622713	&ͽ�
+s2c	0x98192	622994	�� ��<�
+s2c	0x985ec	624108	J���
+s2c	0x98707	624391	ሊ�
+s2c	0x98e2a	626218	ሊ�
+s2c	0x99153	627027	&ͽ��
+s2c	0x99751	628561	��� .
+s2c	0x9983e	628798	ሊ�
+s2c	0x99cf6	630006	���O
+s2c	0x9a036	630838	ሊ� .
+s2c	0x9a174	631156	�� .
+s2c	0x9a30a	631562	��� .
+s2c	0x9a40b	631819	&ͽ��
+s2c	0x9a850	632912	&ͽ�
+s2c	0x9a86e	632942	�� .
+s2c	0x9a965	633189	�� ��<�.
+s2c	0x9af67	634727	��� .J
+s2c	0x9b495	636053	���O
+s2c	0x9b894	637076	�� .J
+s2c	0x9ba25	637477	�� .�
+s2c	0x9bb30	637744	&ͽ��
+s2c	0x9bb5c	637788	, .�
+s2c	0x9bced	638189	�� ��<.�
+s2c	0x9c00c	638988	�� .J�
+s2c	0x9c152	639314	ሊ .�
+s2c	0x9c5bc	640444	O�툊
+s2c	0x9c813	641043	ሊ .�
+s2c	0x9ca17	641559	&ͽ��
+s2c	0x9ca3d	641597	��, .�
+s2c	0x9d05f	643167	ሊ .�
+s2c	0x9d9db	645595	ሊ .�
+s2c	0x9de09	646665	ሊ .�
+s2c	0x9e224	647716	O툊
+s2c	0x9e6ca	648906	�A�� .J
+s2c	0x9e84e	649294	ሊ .
+s2c	0x9e98a	649610	&ͽ��
+s2c	0x9e9b0	649648	��, .�
+s2c	0x9eb3a	650042	�� ��<.�
+s2c	0x9ef98	651160	�� .J�
+s2c	0x9f0da	651482	ሊ .�
+s2c	0x9f4e4	652516	���l
+s2c	0x9f4ee	652526	O툊
+s2c	0x9f729	653097	ሊ .�
+s2c	0x9f841	653377	�A�� .J�
+s2c	0x9f9bb	653755	ሊ .�
+s2c	0xa0217	655895	���l
+s2c	0xa056a	656746	ሊ .�
+s2c	0xa0dbf	658879	ሊ .�
+s2c	0xa160b	661003	�A�� .
+s2c	0xa1749	661321	ሊ .
+s2c	0xa184e	661582	&ͽ��
+s2c	0xa1874	661620	��, .�
+s2c	0xa19ab	661931	�� <.�
+s2c	0xa1e8d	663181	�� .J�
+s2c	0xa238f	664463	���O�
+s2c	0xa263d	665149	ሊ .�
+s2c	0xa2788	665480	ሊ .�
+s2c	0xa28a2	665762	&ͽ��
+s2c	0xa28c8	665800	�� .�
+s2c	0xa2e6a	667242	��J�
+s2c	0xa3424	668708	����
+s2c	0xa36d1	669393	ሊ�
+s2c	0xa3846	669766	�A��
+s2c	0xa39bf	670143	ሊ�
+s2c	0xa3ab0	670384	&ͽ��
+s2c	0xa3c1c	670748	&ͽ�
+s2c	0xa4783	673667	����
+s2c	0xa4b1d	674589	ሊ�
+s2c	0xa4c9a	674970	�A��
+s2c	0xa4df6	675318	ሊ�
+s2c	0xa4edd	675549	&ͽ��
+s2c	0xa59ea	678378	����
+s2c	0xa5ca8	679080	ሊ�
+s2c	0xa60d4	680148	���J
+s2c	0xa675c	681820	����
+s2c	0xa745b	685147	����
+s2c	0xa7881	686209	�A��J
+s2c	0xa7a0e	686606	ሊ�
+s2c	0xa7b0d	686861	&ͽ��
+s2c	0xa8079	688249	��J�
+s2c	0xa86e8	689896	����
+s2c	0xa8964	690532	ሊ�
+s2c	0xa8a9f	690847	�A��J�
+s2c	0xa8bdd	691165	ሊ�
+s2c	0xa95db	693723	����
+s2c	0xa98e8	694504	ሊ�
+s2c	0xaac86	699526	&ͽ��
+s2c	0xaae1b	699931	&ͽ�
+s2c	0xac733	706355	&ͽ�
+s2c	0xaec41	715841	᠈�
+s2c	0xaf10e	717070	&ͽ��
+s2c	0xaf269	717417	&ͽ�
+s2c	0xb010a	721162	ሊ�
+s2c	0xb02e6	721638	ሊ�
+s2c	0xb099c	723356	ሊ�
+s2c	0xb12e3	725731	ሊ�
+s2c	0xb187a	727162	ሊ�
+s2c	0xb2803	731139	&ͽ��
+s2c	0xb2947	731463	&ͽ�
+s2c	0xb2963	731491	����
+s2c	0xb3058	733272	��J�
+s2c	0xb38c0	735424	ሊ�
+s2c	0xb3a34	735796	��J�
+s2c	0xb3b80	736128	ሊ�
+s2c	0xb3f40	737088	��J�
+s2c	0xb406e	737390	ሊ�
+s2c	0xb47f3	739315	ሊ�
+s2c	0xb4cf7	740599	ሊ�
+s2c	0xb5276	742006	����
+s2c	0xb569e	743070	�A��
+s2c	0xb5904	743684	&ͽ��
+s2c	0xb5a4d	744013	&ͽ�
+s2c	0xb5a69	744041	����
+s2c	0xb6023	745507	��J�
+s2c	0xb6207	745991	ሊ�
+s2c	0xb6644	747076	����
+s2c	0xb68da	747738	ሊ�
+s2c	0xb7068	749672	ሊ�
+s2c	0xb7778	751480	����
+s2c	0xb80fb	753915	����
+s2c	0xb965b	759387	᠈�
+s2c	0xb9c95	760981	&ͽ��
+s2c	0xb9e17	761367	&ͽ�
+s2c	0xb9e33	761395	����
+s2c	0xba144	762180	>���
+s2c	0xba40c	762892	J���
+s2c	0xba62b	763435	ሊ�
+s2c	0xba945	764229	����
+s2c	0xbac38	764984	ሊ�
+s2c	0xbadcf	765391	�#.�
+s2c	0xbb44f	767055	ሊ�
+s2c	0xbb6de	767710	����
+s2c	0xbb9f9	768505	�#.�
+s2c	0xbbe4a	769610	ሊ�
+s2c	0xbc2de	770782	����
+s2c	0xbcb2b	772907	ሊ�
+s2c	0xbcc62	773218	�#.�
+s2c	0xbcd49	773449	&ͽ��
+s2c	0xbcea4	773796	&ͽ�
+s2c	0xbd143	774467	>���
+s2c	0xbd402	775170	J���
+s2c	0xbd61b	775707	ሊ�
+s2c	0xbdea5	777893	��J�
+s2c	0xbe03c	778300	�#.�
+s2c	0xbe62d	779821	ሊ�
+s2c	0xbef09	782089	�#.�
+s2c	0xbf3ce	783310	���J
+s2c	0xbf500	783616	# ��
+s2c	0xbf65e	783966	ሊ�
+s2c	0xbfd62	785762	�A��
+s2c	0xbfed7	786135	�#.�
+s2c	0xbffc8	786376	&ͽ��
+s2c	0xc00e9	786665	&ͽ�
+s2c	0xc03de	787422	>���
+s2c	0xc06d4	788180	��J�
+s2c	0xc07b9	788409	# ��
+s2c	0xc08d0	788688	ሊ�
+s2c	0xc0f17	790295	ሊ�
+s2c	0xc14d0	791760	�# ��
+s2c	0xc18d6	792790	���lO
+s2c	0xc1ca4	793764	�#.�
+s2c	0xc2124	794916	ሊ�
+s2c	0xc25f7	796151	���lO
+s2c	0xc4171	803185	&ͽ��
+s2c	0xc4292	803474	&ͽ�
+s2c	0xc43ed	803821	# ���
+s2c	0xc463a	804410	ӈ��
+s2c	0xc4905	805125	J���
+s2c	0xc49e6	805350	�# �
+s2c	0xc4f79	806777	���O
+s2c	0xc520c	807436	ሊ�
+s2c	0xc5e5a	810586	���O
+s2c	0xc7032	815154	<0><1:35>
+s2c	0xc7f5b	819035	J���
+s2c	0xc82cf	819919	# ���
+s2c	0xc921b	823835	&ͽ��
+s2c	0xc939a	824218	&ͽ�
+s2c	0xc94e6	824550	# ��
+s2c	0xc9a32	825906	J���
+s2c	0xc9b13	826131	�# �
+s2c	0xca304	828164	ሊ�
+s2c	0xcb39a	832410	�A��
+s2c	0xcb4c4	832708	ሊ�
+s2c	0xcb97d	833917	���J
+s2c	0xcbaa6	834214	ሊ�
+s2c	0xcc0bd	835773	����
+s2c	0xcc6d2	837330	&ͽ��
+s2c	0xcc7fd	837629	&ͽ�
+s2c	0xcc979	838009	# ���
+s2c	0xccdbf	839103	��J�
+s2c	0xccea0	839328	�# �
+s2c	0xcd573	841075	����
+s2c	0xcd8ad	841901	ሊ�
+s2c	0xcda1d	842269	�A��
+s2c	0xcea00	846336	����
+s2c	0xcef7b	847739	&ͽ�
+s2c	0xcef97	847767	���퇚
+s2c	0xcffbc	851900	&ͽ��
+s2c	0xd0112	852242	&ͽ�
+s2c	0xd0291	852625	# ���
+s2c	0xd06fb	853755	��J�
+s2c	0xd106b	856171	ሊ�
+s2c	0xd32cd	864973	᠈�
+s2c	0xd363d	865853	&ͽ��
+s2c	0xd37b6	866230	&ͽ�
+s2c	0xd37d2	866258	����
+s2c	0xd3a35	866869	'�>��
+s2c	0xd3d3d	867645	J���
+s2c	0xd4bc3	871363	&ͽ��
+s2c	0xd4ce4	871652	&ͽ�
+s2c	0xd4d00	871680	����
+s2c	0xd4fdb	872411	'>��
+s2c	0xd52ed	873197	J���
+s2c	0xd5b98	875416	ሊ�
+s2c	0xd612e	876846	'>���
+s2c	0xd71a6	881062	'>���
+s2c	0xd7cef	883951	�A��
+s2c	0xd7f96	884630	&ͽ��
+s2c	0xd810d	885005	&ͽ�
+s2c	0xd8129	885033	����
+s2c	0xd8475	885877	'>���
+s2c	0xd9110	889104	ሊ�
+s2c	0xd922c	889388	�A��
+s2c	0xd97eb	890859	���J
+s2c	0xdb877	899191	&ͽ��
+s2c	0xdb998	899480	&ͽ�
+s2c	0xdb9b4	899508	����
+s2c	0xdbc83	900227	'>���
+s2c	0xdbf38	900920	��J�
+s2c	0xdc8f3	903411	ሊ�
+s2c	0xdca60	903776	�A��
+s2c	0xdeaa8	912040	����
+s2c	0xded14	912660	᠈�
+s2c	0xdee77	913015	J���
+s2c	0xdf0d5	913621	&ͽ��
+s2c	0xdf264	914020	&ͽ�
+s2c	0xdf280	914048	����
+s2c	0xdf69b	915099	'>���
+s2c	0xdf985	915845	J���
+s2c	0xe00ac	917676	����
+s2c	0xe064f	919119	&ͽ��
+s2c	0xe0784	919428	&ͽ�
+s2c	0xe07a0	919456	����
+s2c	0xe0aa1	920225	'>���
+s2c	0xe0d92	920978	J���
+s2c	0xe14c3	922819	����
+s2c	0xe171f	923423	ሊ�
+s2c	0xe25e2	927202	����
+s2c	0xe2b35	928565	ሊ�
+s2c	0xe2dbe	929214	&ͽ��
+s2c	0xe2f46	929606	&ͽ�
+s2c	0xe3105	930053	>���
+s2c	0xe3950	932176	����
+s2c	0xe419a	934298	&ͽ��
+s2c	0xe42fc	934652	&ͽ�
+s2c	0xe45b6	935350	>���
+s2c	0xe4899	936089	J���
+s2c	0xe52b9	938681	ሊ�
+s2c	0xe57a4	939940	ሊ�
+s2c	0xe609d	942237	�A��J
+s2c	0xe6253	942675	ሊ�
+s2c	0xe6799	944025	ሊ�
+s2c	0xe6f98	946072	ሊ�
+s2c	0xe7399	947097	&ͽ��
+s2c	0xe7504	947460	&ͽ�
+s2c	0xe780b	948235	>���
+s2c	0xe7ab6	948918	��J�
+s2c	0xe7ccc	949452	ሊ�
+s2c	0xe849c	951452	ሊ�
+s2c	0xe85c0	951744	�A��J�
+s2c	0xe8761	952161	ሊ�
+s2c	0xe8c3a	953402	ሊ�
+s2c	0xea679	960121	᠈�
+s2c	0xea79d	960413	�AJ�
+s2c	0xeaa71	961137	&ͽ��
+s2c	0xeabcf	961487	&ͽ�
+s2c	0xead31	961841	>���
+s2c	0xeafdc	962524	J���
+s2c	0xeb689	964233	 40% 
+s2c	0xebe4a	966218	ሊ�
+s2c	0xebf31	966449	&ͽ��
+s2c	0xec070	966768	&ͽ�
+s2c	0xec306	967430	>���
+s2c	0xec5b1	968113	J���
+s2c	0xec845	968773	ሊ�
+s2c	0xecfc5	970693	ሊ�
+s2c	0xed15c	971100	ሊ�
+s2c	0xed5e1	972257	ሊ�
+s2c	0xee741	976705	ሊ�
+s2c	0xef1a1	979361	ሊ�
+s2c	0xef288	979592	&ͽ��
+s2c	0xef40c	979980	&ͽ�
+s2c	0xef712	980754	>���
+s2c	0xefa6b	981611	J���
+s2c	0xefce0	982240	ሊ�
+s2c	0xf04db	984283	ሊ�
+s2c	0xf0686	984710	ሊ�
+s2c	0xf124b	987723	�A��J
+s2c	0xf13e9	988137	ሊ�
+s2c	0xf1883	989315	ሊ�
+s2c	0xf22bc	991932	ሊ�
+s2c	0xf2514	992532	&ͽ��
+s2c	0xf2670	992880	&ͽ�
+s2c	0xf29f2	993778	>���
+s2c	0xf2c9d	994461	J���
+s2c	0xf361f	996895	�A��J�
+s2c	0xf3cd0	998608	ሊ�
+s2c	0xf449a	1000602	ሊ�
+s2c	0xf4626	1000998	&ͽ�
+s2c	0xf4642	1001026	���퇚
+s2c	0xf4e21	1003041	>���
+s2c	0xf50cc	1003724	���J
+s2c	0xf51c3	1003971	᠈�
+s2c	0xf531c	1004316	 *****
+s2c	0xf5a11	1006097	᠈�
+s2c	0xf5f0c	1007372	&ͽ��
+s2c	0xf6062	1007714	&ͽ�
+s2c	0xf607e	1007742	��퇠
+s2c	0xf631b	1008411	<0><0:35>
+s2c	0xf63b3	1008563	>���
+s2c	0xf665e	1009246	��J�
+s2c	0xf6ed1	1011409	����
+s2c	0xf7194	1012116	ሊ�
+s2c	0xf73c9	1012681	ሊ�
+s2c	0xf750c	1013004	&ͽ�
+s2c	0xf79ec	1014252	ሊ�
+s2c	0xf7e25	1015333	���lO
+s2c	0xf81db	1016283	ሊ�
+s2c	0xf830a	1016586	&ͽ�
+s2c	0xf8bf6	1018870	ሊ�
+s2c	0xf91e1	1020385	���lO
+s2c	0xf9431	1020977	ሊ�
+s2c	0xf9995	1022357	&ͽ��
+s2c	0xf9b3d	1022781	&ͽ�
+s2c	0xf9e6c	1023596	>���
+s2c	0xfa14f	1024335	��J�
+s2c	0xfa3c8	1024968	ሊ�
+s2c	0xfa8d1	1026257	���lO
+s2c	0xfabb9	1027001	ሊ�
+s2c	0xfad1a	1027354	ሊ�
+s2c	0xfb644	1029700	���l
+s2c	0xfba19	1030681	ሊ�
+s2c	0xfbef8	1031928	ሊ�
+s2c	0xfc7e0	1034208	ሊ�
+s2c	0xfc8c5	1034437	�A��J
+s2c	0xfca1f	1034783	ሊ�
+s2c	0xfcafc	1035004	&ͽ��
+s2c	0xfcc90	1035408	&ͽ�
+s2c	0xfcf54	1036116	>���
+s2c	0xfd1ff	1036799	��J�
+s2c	0xfd43c	1037372	ሊ�
+s2c	0xfd9a4	1038756	�����
+s2c	0xfdc1f	1039391	�A��J�
+s2c	0xfdd5b	1039707	ሊ�
+s2c	0xfe218	1040920	ሊ�
+s2c	0xfe7f9	1042425	�����
+s2c	0xfeb17	1043223	ሊ�
+s2c	0xffa76	1047158	����
+s2c	0xffd22	1047842	�A��
+s2c	0x100017	1048599	ሊ�
+s2c	0x1000f4	1048820	&ͽ��
+s2c	0x100245	1049157	&ͽ�
+s2c	0x100558	1049944	>���
+s2c	0x10116e	1053038	ሊ�
+s2c	0x1015f0	1054192	����
+s2c	0x101879	1054841	ሊ�
+s2c	0x1019de	1055198	ሊ�
+s2c	0x101fd4	1056724	ሊ�
+s2c	0x1024ae	1057966	����
+s2c	0x1027be	1058750	ሊ�
+s2c	0x102ccc	1060044	ሊ�
+s2c	0x103f8a	1064842	����
+s2c	0x10433c	1065788	ሊ�
+s2c	0x104580	1066368	ሊ�
+s2c	0x10465d	1066589	&ͽ��
+s2c	0x1047b6	1066934	&ͽ�
+s2c	0x1047d2	1066962	����
+s2c	0x104adb	1067739	>���
+s2c	0x104e2c	1068588	J���
+s2c	0x1050c5	1069253	ሊ�
+s2c	0x105511	1070353	����
+s2c	0x105859	1071193	�#.
+s2c	0x105ad0	1071824	>���
+s2c	0x1062da	1073882	����
+s2c	0x1065fe	1074686	&ͽ�
+s2c	0x106b4d	1076045	ሊ�
+s2c	0x1076a7	1078951	ሊ�
+s2c	0x10778c	1079180	�A��
+s2c	0x1078fd	1079549	�#.�
+s2c	0x1079da	1079770	&ͽ��
+s2c	0x107add	1080029	&ͽ�
+s2c	0x108076	1081462	J���
+s2c	0x108b13	1084179	�#.�
+s2c	0x108ddd	1084893	>��'
+s2c	0x109153	1085779	ሊ�
+s2c	0x109cd8	1088728	��'�>
+s2c	0x10a021	1089569	ሊ�
+s2c	0x10af6d	1093485	�#.�
+s2c	0x10b46e	1094766	��'>
+s2c	0x10b741	1095489	J���
+s2c	0x10c063	1097827	ሊ�
+s2c	0x10c174	1098100	�A��
+s2c	0x10c324	1098532	�#.�
+s2c	0x10c5cc	1099212	��'>
+s2c	0x10c994	1100180	ሊ�
+s2c	0x10d0dd	1102045	�#.�
+s2c	0x10d403	1102851	��'>
+s2c	0x10d854	1103956	ሊ�
+s2c	0x10f54f	1111375	ሊ�
+s2c	0x10f82e	1112110	�#.���
+s2c	0x1100fe	1114366	��J�
+s2c	0x110321	1114913	ሊ�
+s2c	0x110aa4	1116836	J���
+s2c	0x110c45	1117253	�#.���
+s2c	0x1110eb	1118443	ሊ�
+s2c	0x1119c6	1120710	�#.���
+s2c	0x112aa0	1125024	�#.���
+s2c	0x112da6	1125798	����
+s2c	0x1131e5	1126885	ሊ�
+s2c	0x113ae8	1129192	�#.���
+s2c	0x113f9c	1130396	ሊ�
+s2c	0x1144f9	1131769	���O
+s2c	0x1147c9	1132489	�#.���
+s2c	0x114a24	1133092	����
+s2c	0x114db5	1134005	ሊ�
+s2c	0x114edf	1134303	 ********
+s2c	0x1156d4	1136340	�A��
+s2c	0x115968	1137000	'����=
+s2c	0x115de4	1138148	ሊ�
+s2c	0x116497	1139863	Evighed[3]
+s2c	0x116644	1140292	�A��
+s2c	0x116786	1140614	�#.���
+s2c	0x116bc0	1141696	'����>
+s2c	0x117720	1144608	�#.���
+s2c	0x117972	1145202	����>
+s2c	0x117c81	1145985	ሊ�
+s2c	0x11982f	1153071	᠈�
+s2c	0x119d50	1154384	���퇚
+s2c	0x11a093	1155219	��>��
+s2c	0x11a398	1155992	J���
+s2c	0x11ae51	1158737	᠈�
+s2c	0x11b018	1159192	����
+s2c	0x11bce5	1162469	J���
+s2c	0x11c32b	1164075	���J
+s2c	0x11cf50	1167184	᠈�
+s2c	0x11d54e	1168718	���J
+s2c	0x11dbde	1170398	튈O
+s2c	0x11dfdb	1171419	᠈�
+s2c	0x11eb12	1174290	���l
+s2c	0x11eb20	1174304	튈O
+s2c	0x11edf5	1175029	᠈�
+s2c	0x11f7e8	1177576	���lt튈O
+s2c	0x11faa5	1178277	᠈�
+s2c	0x120389	1180553	���t튈O
+s2c	0x1207af	1181615	�A��
+s2c	0x12095f	1182047	᠈�
+s2c	0x120d94	1183124	���J
+s2c	0x120efb	1183483	᠈�
+s2c	0x1212fe	1184510	���t튈O
+s2c	0x12169a	1185434	᠈�
+s2c	0x1221a9	1188265	���t�O
+s2c	0x123af3	1194739	��>��
+s2c	0x123e51	1195601	�J��
+s2c	0x12458a	1197450	����
+s2c	0x1247a9	1197993	᠈�
+s2c	0x124c02	1199106	����
+s2c	0x125264	1200740	<0><0:1>
+s2c	0x125276	1200758	<0><0:1>
+s2c	0x125288	1200776	<0><0:1>
+s2c	0x1256d5	1201877	����
+s2c	0x125911	1202449	J���
+s2c	0x12674a	1206090	����
+s2c	0x126e2b	1207851	��>���
+s2c	0x12787f	1210495	����
+s2c	0x127f53	1212243	<0><5:48>
+s2c	0x1281e2	1212898	���J
+s2c	0x1287df	1214431	����
+s2c	0x12a4d8	1221848	�A��
+s2c	0x12a9bf	1223103	��>��
+s2c	0x12b336	1225526	�A��
+s2c	0x12e1b7	1237431	�A��
+s2c	0x12f2d1	1241809	�#.
+s2c	0x130110	1245456	�A��
+s2c	0x130b7f	1248127	����
+s2c	0x130e0a	1248778	<0><5:1>
+s2c	0x130e1c	1248796	<0><5:36>
+s2c	0x130ed4	1248980	�#.
+s2c	0x131b72	1252210	����
+s2c	0x131ea5	1253029	�#.
+s2c	0x1322fb	1254139	���J
+s2c	0x13295b	1255771	����
+s2c	0x132c97	1256599	�A��
+s2c	0x132dd9	1256921	�#.
+s2c	0x133833	1259571	����
+s2c	0x133b9c	1260444	�#.
+s2c	0x134719	1263385	����
+s2c	0x134bf4	1264628	�#.
+s2c	0x134fe5	1265637	��>���
+s2c	0x135343	1266499	���J�
+s2c	0x135467	1266791	����
+s2c	0x13559e	1267102	᠈��
+s2c	0x135d2a	1269034	����
+s2c	0x136098	1269912	᠈��
+s2c	0x13624a	1270346	�A��
+s2c	0x1363f8	1270776	�#.�
+s2c	0x136575	1271157	����
+s2c	0x1366cb	1271499	����
+s2c	0x136afe	1272574	��>��
+s2c	0x137566	1275238	�J��
+s2c	0x137c9c	1277084	����
+s2c	0x13808d	1278093	ᠵ�
+s2c	0x1381c1	1278401	J���
+s2c	0x138328	1278760	�#.�
+s2c	0x138aed	1280749	ᠵ�
+s2c	0x138ffd	1282045	����
+s2c	0x1393f4	1283060	ᠵ�
+s2c	0x1398cb	1284299	ᠵ�
+s2c	0x13a8d4	1288404	����
+s2c	0x13ac42	1289282	����
+s2c	0x13ad74	1289588	ᠵ�
+s2c	0x13af71	1290097	�����
+s2c	0x13b05d	1290333	�����
+s2c	0x13b30f	1291023	��>����
+s2c	0x13b60a	1291786	�J����
+s2c	0x13b727	1292071	ᠵ�
+s2c	0x13bf32	1294130	ᠵ���
+s2c	0x13c164	1294692	�����퇚
+s2c	0x13c545	1295685	ᠵ���
+s2c	0x13cb57	1297239	����
+s2c	0x13cb6d	1297261	�l���
+s2c	0x13cef7	1298167	����
+s2c	0x13d45c	1299548	ᠵ���
+s2c	0x13db87	1301383	����
+s2c	0x13e02a	1302570	ᠵ�
+s2c	0x13e1f0	1303024	ᠵ���
+s2c	0x13e5fd	1304061	�����
+s2c	0x13e7f8	1304568	ᠵ���
+s2c	0x13ef3c	1306428	ᠵ���
+s2c	0x13f408	1307656	�����J
+s2c	0x13f4ff	1307903	ᠵ���
+s2c	0x13feba	1310394	ᠵ���
+s2c	0x140aaf	1313455	�A����
+s2c	0x140be7	1313767	ᠵ���
+s2c	0x14113f	1315135	ᠵ���
+s2c	0x1417c9	1316809	ᠵ�
+s2c	0x1419cc	1317324	ᠵ���
+s2c	0x141f9e	1318814	ᠵ���
+s2c	0x142ba7	1321895	ᠵ���
+s2c	0x144781	1329025	ᠵ���
+s2c	0x14487a	1329274	�A��
+s2c	0x1449d7	1329623	ᠵ���
+s2c	0x144ada	1329882	�����
+s2c	0x144bd3	1330131	������
+s2c	0x144db1	1330609	�����
+s2c	0x144f9f	1331103	��>����
+s2c	0x145280	1331840	���J��
+s2c	0x145379	1332089	�����
+s2c	0x14551e	1332510	ᠵ���
+s2c	0x145d0e	1334542	�A��
+s2c	0x145f4e	1335118	ᠵ���
+s2c	0x146ae1	1338081	ᠵ���
+s2c	0x146d68	1338728	��>����
+s2c	0x1470f9	1339641	ᠵ���
+s2c	0x147e0d	1342989	ᠵ���
+s2c	0x1480cf	1343695	��>����
+s2c	0x148491	1344657	ᠵ���
+s2c	0x1490c5	1347781	ᠵ���
+s2c	0x1497d5	1349589	������
+s2c	0x149a16	1350166	�A��
+s2c	0x149a20	1350176	��J�
+s2c	0x149bbf	1350591	ᠵ���
+s2c	0x149dfb	1351163	��>����'
+s2c	0x14a106	1351942	�����
+s2c	0x14a764	1353572	������
+s2c	0x14aa8c	1354380	�A����J�
+s2c	0x14abf0	1354736	ᠵ���
+s2c	0x14adce	1355214	�浶��'=
+s2c	0x14b0a1	1355937	�����J
+s2c	0x14b218	1356312	ᠵ���
+s2c	0x14b6c6	1357510	����
+s2c	0x14b9fd	1358333	�A����
+s2c	0x14bb35	1358645	ᠵ���
+s2c	0x14bcfe	1359102	�����
+s2c	0x14bf7f	1359743	�消�'=
+s2c	0x14c31d	1360669	����J
+s2c	0x14c441	1360961	����
+s2c	0x14c59b	1361307	ᠶ��
+s2c	0x14c94a	1362250	����
+s2c	0x14cd76	1363318	ᠶ��
+s2c	0x14cf3f	1363775	�A���
+s2c	0x14d0d5	1364181	ᠶ��
+s2c	0x14d244	1364548	����
+s2c	0x14d3d1	1364945	����
+s2c	0x14d514	1365268	����
+s2c	0x14d6ab	1365675	�戊'=
+s2c	0x14d9db	1366491	���J
+s2c	0x14dcb1	1367217	᠈�
+s2c	0x14e12d	1368365	����O
+s2c	0x14e4c8	1369288	᠈�
+s2c	0x150284	1376900	��'=
+s2c	0x15054d	1377613	�J��
+s2c	0x151af4	1383156	J���
+s2c	0x151dd8	1383896	ሊ�
+s2c	0x15267d	1386109	ሊ�
+s2c	0x1530ca	1388746	ሊ�
+s2c	0x1539a5	1391013	ሊ�
+s2c	0x15404b	1392715	�'=���
+s2c	0x154ca5	1395877	ሊ�%! .
+s2c	0x154dcc	1396172	��J��%! .
+s2c	0x154f30	1396528	ሊ�%! .
+s2c	0x155051	1396817	��,�%! .
+s2c	0x1551dd	1397213	���%! .
+s2c	0x155309	1397513	���%! .
+s2c	0x155490	1397904	�'=���%! .
+s2c	0x155777	1398647	J���%! .
+s2c	0x155884	1398916	�# %!.
+s2c	0x1559ba	1399226	ሊ�
+s2c	0x1559c4	1399236	%! .
+s2c	0x1561ac	1401260	ሊ� .
+s2c	0x1562bf	1401535	��J�� .
+s2c	0x1564b7	1402039	ሊ� .
+s2c	0x1565c4	1402308	��,� .
+s2c	0x1566c7	1402567	��� .
+s2c	0x1567e2	1402850	��� .
+s2c	0x156a7c	1403516	�'=��� .
+s2c	0x156db1	1404337	J��� .
+s2c	0x156edf	1404639	�# .
+s2c	0x157032	1404978	ሊ�
+s2c	0x1577f3	1406963	ሊ� .%!
+s2c	0x15791a	1407258	��J�� .%!
+s2c	0x157aa6	1407654	ሊ� .%!
+s2c	0x157bbd	1407933	��,� .%!
+s2c	0x157cd4	1408212	��� .%!
+s2c	0x157dc9	1408457	��� .%!
+s2c	0x158b7c	1411964	ሊ� .
+s2c	0x158db6	1412534	�A��� .
+s2c	0x158f20	1412896	ሊ� .
+s2c	0x159056	1413206	��,� .
+s2c	0x159159	1413465	��� .
+s2c	0x15926c	1413740	��� .
+s2c	0x1593e3	1414115	�=��� .%!
+s2c	0x1596c0	1414848	��� .%!
+s2c	0x1597c3	1415107	�# .%!
+s2c	0x1598d6	1415382	ሊ� .
+s2c	0x15a3cc	1418188	ሊ� .%!
+s2c	0x15a563	1418595	� .#
+s2c	0x15a734	1419060	�=��� .
+s2c	0x15a9fd	1419773	��� .J
+s2c	0x15aaf6	1420022	�# .
+s2c	0x15ac1d	1420317	ሊ� .
+s2c	0x15b508	1422600	ሊ� .
+s2c	0x15b651	1422929	�A��� .
+s2c	0x15b7e1	1423329	� .#%!
+s2c	0x15b8ee	1423598	��,� .%!
+s2c	0x15ba05	1423877	��� .%!
+s2c	0x15bbc3	1424323	��� .%!
+s2c	0x15bdc7	1424839	�=��� .%!
+s2c	0x15c050	1425488	��� .J%!
+s2c	0x15c190	1425808	�# .%!
+s2c	0x15c2bb	1426107	ሊ� .
+s2c	0x15d044	1429572	�A��� .
+s2c	0x15d1eb	1429995	� .#
+s2c	0x15d2e4	1430244	��� .
+s2c	0x15d3dd	1430493	��� .
+s2c	0x15d53b	1430843	��� .
+s2c	0x15d6c3	1431235	�=��� .
+s2c	0x15d981	1431937	��� .J
+s2c	0x15dab1	1432241	�# .
+s2c	0x15dc22	1432610	ሊ� .
+s2c	0x15e16b	1433963	���l
+s2c	0x15e4d9	1434841	ሊ� .%!
+s2c	0x15e61d	1435165	�A��� .
+s2c	0x15e79b	1435547	� .#%!
+s2c	0x15e8a8	1435816	��� .%!
+s2c	0x15e9b5	1436085	��� .%!
+s2c	0x15eaaa	1436330	��� .%!
+s2c	0x15ed03	1436931	�=��� .%!
+s2c	0x15efe0	1437664	��� .J%!
+s2c	0x15f120	1437984	�# .%!
+s2c	0x15f2b4	1438388	ሊ� .
+s2c	0x15f6b3	1439411	O�t�
+s2c	0x15f9f5	1440245	ሊ� .
+s2c	0x15fb65	1440613	�A��� .
+s2c	0x15fcbb	1440955	� .#
+s2c	0x15fdbe	1441214	��� .
+s2c	0x15feee	1441518	��� .
+s2c	0x160085	1441925	��� .
+s2c	0x160222	1442338	�=��� .
+s2c	0x160522	1443106	��� .J
+s2c	0x16061b	1443355	�# .
+s2c	0x160806	1443846	ሊ� .
+s2c	0x162396	1450902	� .%!��
+s2c	0x1624b7	1451191	�A� .
+s2c	0x1624c3	1451203	%!��
+s2c	0x162633	1451571	� .#%!��
+s2c	0x162754	1451860	� .%!��
+s2c	0x162861	1452129	� .%!��
+s2c	0x16299c	1452444	� .%!��
+s2c	0x162bb5	1452981	�=� .%!��
+s2c	0x162f00	1453824	� .J%!��
+s2c	0x163040	1454144	�# .%!��
+s2c	0x163188	1454472	ሊ� .
+s2c	0x163a40	1456704	� .��
+s2c	0x163b70	1457008	�A� .
+s2c	0x163cca	1457354	� .#��
+s2c	0x163e00	1457664	� .��
+s2c	0x163f30	1457968	� .��
+s2c	0x1640d3	1458387	� .��
+s2c	0x164326	1458982	�=� .��
+s2c	0x16465e	1459806	� .J��
+s2c	0x164757	1460055	�# .��
+s2c	0x1648c7	1460423	ሊ� .
+s2c	0x164fda	1462234	� .��%!
+s2c	0x165138	1462584	�A� .
+s2c	0x165144	1462596	��%!
+s2c	0x16533f	1463103	� .#��%!
+s2c	0x165460	1463392	� .��%!
+s2c	0x16556d	1463661	� .��%!
+s2c	0x1656ad	1463981	� .��%!
+s2c	0x165ad1	1465041	� .#
+s2c	0x1660d7	1466583	� .��
+s2c	0x1663be	1467326	�A� .��
+s2c	0x166532	1467698	� .#��
+s2c	0x166649	1467977	� .��
+s2c	0x166779	1468281	� .��
+s2c	0x166891	1468561	� .��
+s2c	0x166ae6	1469158	�=� .��%!
+s2c	0x166dc3	1469891	� .J��%!
+s2c	0x166ed0	1470160	� .#%!
+s2c	0x16700b	1470475	ሊ� .
+s2c	0x1675f3	1471987	� .��%!
+s2c	0x1678ce	1472718	�=� .��
+s2c	0x167b6d	1473389	� .J��
+s2c	0x167caf	1473711	� .#
+s2c	0x167de9	1474025	ሊ� .
+s2c	0x168647	1476167	� .��
+s2c	0x168771	1476465	�A� .��
+s2c	0x168986	1476998	� .#��%!
+s2c	0x168ad5	1477333	� .��%!
+s2c	0x168bfa	1477626	� .��%!
+s2c	0x168cef	1477871	� .��%!
+s2c	0x168f9a	1478554	�=� .��%!
+s2c	0x169284	1479300	� .��%!
+s2c	0x1693b9	1479609	� .#%!
+s2c	0x16955d	1480029	ሊ� .
+s2c	0x16a194	1483156	�A� .��
+s2c	0x16a353	1483603	� .#��
+s2c	0x16a49c	1483932	� .��
+s2c	0x16a595	1484181	� .��
+s2c	0x16a6ad	1484461	� .��
+s2c	0x16a8df	1485023	�=� .��
+s2c	0x16aba8	1485736	� .��J
+s2c	0x16acbb	1486011	� .#
+s2c	0x16adc8	1486280	� .
+s2c	0x16b70c	1488652	� .��%!
+s2c	0x16b89b	1489051	�A� .��
+s2c	0x16b8ab	1489067	J�%!
+s2c	0x16bad6	1489622	� .#��%!
+s2c	0x16bc2f	1489967	� .��%!
+s2c	0x16bda3	1490339	� .��%!퇚
+s2c	0x16bece	1490638	� .��%!
+s2c	0x16c0fa	1491194	�=� .��%!
+s2c	0x16c3d7	1491927	� .��J%!
+s2c	0x16c59c	1492380	� .#
+s2c	0x16c713	1492755	� .
+s2c	0x16ce20	1494560	� .��
+s2c	0x16d008	1495048	�A� .��
+s2c	0x16d1e0	1495520	� .#��
+s2c	0x16d356	1495894	� .��
+s2c	0x16d484	1496196	� .���
+s2c	0x16d5fb	1496571	� .��
+s2c	0x16d8b4	1497268	�= .��
+s2c	0x16dbda	1498074	 .��J
+s2c	0x16f966	1505638	� .%!��
+s2c	0x16fac6	1505990	�A .
+s2c	0x16fad0	1506000	%!��
+s2c	0x16fcb8	1506488	� .#
+s2c	0x16fcc2	1506498	%!��
+s2c	0x16fe40	1506880	 .%!��
+s2c	0x16ffaf	1507247	 .�%!��
+s2c	0x170110	1507600	 .%!��
+s2c	0x1702c3	1508035	�= .%!��
+s2c	0x170596	1508758	 .J%!
+s2c	0x1706ab	1509035	%!��
+s2c	0x170cfb	1510651	����
+s2c	0x170ec7	1511111	� .��
+s2c	0x1710a4	1511588	�A .
+s2c	0x1711e2	1511906	� .#��
+s2c	0x1712e5	1512165	 .��
+s2c	0x17141f	1512479	 .���
+s2c	0x171565	1512805	 .��
+s2c	0x17178b	1513355	�= .��
+s2c	0x171b7b	1514363	 .#��
+s2c	0x172522	1516834	� .��%!
+s2c	0x172688	1517192	�A .
+s2c	0x172692	1517202	��%!
+s2c	0x17280b	1517579	� .#��%!
+s2c	0x172946	1517894	 .��%!
+s2c	0x172a94	1518228	 .���%!
+s2c	0x172bd2	1518546	 .��%!
+s2c	0x17384b	1521739	� .��
+s2c	0x173ae3	1522403	�A .��J
+s2c	0x173c39	1522745	� .��
+s2c	0x173d9b	1523099	 .��
+s2c	0x173e95	1523349	 .���
+s2c	0x173fe0	1523680	 .��
+s2c	0x1741a4	1524132	�= .��%!
+s2c	0x1744a9	1524905	��%!
+s2c	0x1745ae	1525166	 .#��%!
+s2c	0x174f90	1527696	� .��%!
+s2c	0x1751b7	1528247	� .��
+s2c	0x17546e	1528942	�= .��
+s2c	0x17572d	1529645	 .J��
+s2c	0x175853	1529939	 .#��
+s2c	0x1761dc	1532380	� .��
+s2c	0x17632e	1532718	�A .��J
+s2c	0x1764cf	1533135	� .��
+s2c	0x1765e6	1533414	 .��%!
+s2c	0x176749	1533769	 .���%!
+s2c	0x1768bf	1534143	 .��%!
+s2c	0x176a69	1534569	�= .��%!
+s2c	0x176da5	1535397	 .J��%!
+s2c	0x176ea8	1535656	 .#��%!
+s2c	0x177af0	1538800	�A .��J�
+s2c	0x177e2a	1539626	� .��
+s2c	0x177f23	1539875	 .��
+s2c	0x178012	1540114	 .���
+s2c	0x178139	1540409	 .��
+s2c	0x1784d8	1541336	�= .���
+s2c	0x1787eb	1542123	 .J��
+s2c	0x1788da	1542362	 .#��
+s2c	0x178f08	1543944	�����
+s2c	0x179250	1544784	� .��%!
+s2c	0x179372	1545074	�A .��J�
+s2c	0x179565	1545573	� .��
+s2c	0x1796e5	1545957	 .��%!
+s2c	0x1797f3	1546227	 .���%!
+s2c	0x179952	1546578	 .��
+s2c	0x179adb	1546971	�= .���%!
+s2c	0x179db8	1547704	 .��%!
+s2c	0x179eb1	1547953	 .#��%!
+s2c	0x17a451	1549393	�����
+s2c	0x17a81a	1550362	� .��
+s2c	0x17a943	1550659	�A .��J�
+s2c	0x17ab06	1551110	� .��
+s2c	0x17abff	1551359	 .��
+s2c	0x17ad25	1551653	 .���
+s2c	0x17ae1e	1551902	 .��
+s2c	0x17b03a	1552442	�= .���
+s2c	0x17b322	1553186	 .��J
+s2c	0x17b96d	1554797	�����
+s2c	0x17bcac	1555628	� .��%!
+s2c	0x17d1ac	1561004	�A .
+s2c	0x17d1b6	1561014	%!��
+s2c	0x17d2f8	1561336	� .%!
+s2c	0x17d442	1561666	 .%!��
+s2c	0x17d57c	1561980	 .�%!��
+s2c	0x17d677	1562231	%!��
+s2c	0x17d859	1562713	�= .�%!��
+s2c	0x17db36	1563446	 .J%!��
+s2c	0x17dc39	1563705	 .#%!
+s2c	0x17dda7	1564071	%!��
+s2c	0x17e362	1565538	�����
+s2c	0x17e67b	1566331	� .��
+s2c	0x17e7a1	1566625	�A .
+s2c	0x17ea2b	1567275	 .��
+s2c	0x17eb88	1567624	 .���
+s2c	0x17eca3	1567907	 .��
+s2c	0x17efb6	1568694	�= .��
+s2c	0x17f283	1569411	 .J��
+s2c	0x17f855	1570901	�����
+s2c	0x17fa9b	1571483	� .��%!
+s2c	0x17fbed	1571821	�A .
+s2c	0x17fbf7	1571831	��%!
+s2c	0x17fdca	1572298	� .��%!
+s2c	0x17fed7	1572567	 .��%!
+s2c	0x1800ac	1573036	 .���%!
+s2c	0x180214	1573396	 .��%!
+s2c	0x180d01	1576193	� .��
+s2c	0x180ed5	1576661	�A .
+s2c	0x18109a	1577114	� .��
+s2c	0x1811f3	1577459	 .��
+s2c	0x181630	1578544	 .���
+s2c	0x1818f2	1579250	 .��
+s2c	0x181a62	1579618	�=��
+s2c	0x183ded	1588717	�=��
+s2c	0x184445	1590341	����
+s2c	0x18517c	1593724	����
+s2c	0x1854de	1594590	ሊ%! .
+s2c	0x185664	1594980	�A��
+s2c	0x18566e	1594990	%! .
+s2c	0x18582a	1595434	�#.%! 
+s2c	0x18592d	1595693	��%! .
+s2c	0x185ad0	1596112	��%! .
+s2c	0x185c0b	1596427	��%! .
+s2c	0x185d92	1596818	�=��
+s2c	0x185da0	1596832	'%! .
+s2c	0x186091	1597585	J��%! .
+s2c	0x186194	1597844	#%! .
+s2c	0x1862f2	1598194	��%! .
+s2c	0x186b28	1600296	ሊ .
+s2c	0x186c81	1600641	�A��
+s2c	0x186e48	1601096	�#. 
+s2c	0x186f6e	1601390	�� .
+s2c	0x1870ee	1601774	�� .
+s2c	0x18722e	1602094	�� .
+s2c	0x1873c0	1602496	�=��
+s2c	0x1876b3	1603251	J�� .
+s2c	0x187887	1603719	�� .
+s2c	0x187d9f	1605023	�����O
+s2c	0x1880ec	1605868	ሊ .%!
+s2c	0x18822b	1606187	�A��
+s2c	0x188235	1606197	 .%!J
+s2c	0x18846f	1606767	�#. %!
+s2c	0x1885e0	1607136	�� .%!
+s2c	0x1886f7	1607415	�� .%!
+s2c	0x18884c	1607756	�� .%!
+s2c	0x189d65	1613157	�=' .
+s2c	0x189d73	1613171	%!��
+s2c	0x18a067	1613927	 .%!��
+s2c	0x18a1ca	1614282	# .%!��
+s2c	0x18a308	1614600	� .%!��
+s2c	0x18a79e	1615774	�����O
+s2c	0x18aa39	1616441	� .��
+s2c	0x18ad6d	1617261	�#. ��
+s2c	0x18af73	1617779	 .��
+s2c	0x18b04a	1617994	 .��
+s2c	0x18b1f3	1618419	�' .
+s2c	0x18b50c	1619212	 .��J
+s2c	0x18b5fb	1619451	# .��
+s2c	0x18b78c	1619852	� .��
+s2c	0x18bda7	1621415	�����O
+s2c	0x18c138	1622328	� .��%!
+s2c	0x18c249	1622601	���%!
+s2c	0x18c465	1623141	�#. ��%!
+s2c	0x18c5a1	1623457	��%!
+s2c	0x18c760	1623904	 .��%!
+s2c	0x18c84b	1624139	 .��%!
+s2c	0x18ca1a	1624602	�' .��>%!
+s2c	0x18cd93	1625491	 .��J%!
+s2c	0x18ce96	1625750	# .��%!
+s2c	0x18cfb7	1626039	� .��%!
+s2c	0x18d459	1627225	���O
+s2c	0x18d719	1627929	� .��
+s2c	0x18da6c	1628780	�#. ��
+s2c	0x18dc8c	1629324	 .��
+s2c	0x18de86	1629830	 .��
+s2c	0x18e03e	1630270	�' .��>
+s2c	0x18e307	1630983	 .��J
+s2c	0x18e447	1631303	# .��
+s2c	0x18e90d	1632525	� .��
+s2c	0x18f010	1634320	���O
+s2c	0x18f020	1634336	����t
+s2c	0x18f2d7	1635031	� .��%!
+s2c	0x18f460	1635424	 .J���%!
+s2c	0x18f607	1635847	�#. ��
+s2c	0x18f738	1636152	��%!
+s2c	0x18f9b7	1636791	 .��%!
+s2c	0x190167	1638759	���Ol
+s2c	0x19046b	1639531	� .��
+s2c	0x1906be	1640126	 .J���
+s2c	0x19082c	1640492	�#. ��
+s2c	0x190939	1640761	 .��
+s2c	0x190a6a	1641066	 .��
+s2c	0x190bc3	1641411	 .��%!
+s2c	0x190d41	1641793	�' .��>
+s2c	0x191052	1642578	 .��J%!
+s2c	0x1911c1	1642945	# .���%!
+s2c	0x19137b	1643387	� .��%!
+s2c	0x191654	1644116	���l
+s2c	0x1918e0	1644768	� .��%!
+s2c	0x191a20	1645088	 .��
+s2c	0x191c12	1645586	�#. ��
+s2c	0x191e0d	1646093	 .��
+s2c	0x191ff4	1646580	�' .��>
+s2c	0x1922fa	1647354	 .��J
+s2c	0x192401	1647617	# .���
+s2c	0x192584	1648004	� .��
+s2c	0x192cd4	1649876	� .��
+s2c	0x192e14	1650196	�A .��
+s2c	0x192f93	1650579	�#. ��
+s2c	0x1930b4	1650868	 .��%!
+s2c	0x1931b7	1651127	 .��%!
+s2c	0x193302	1651458	 .��%!
+s2c	0x1934c5	1651909	�' .��>
+s2c	0x1937f0	1652720	 .��J%!
+s2c	0x193928	1653032	 .�%!#
+s2c	0x193b00	1653504	� .��%!
+s2c	0x1941f5	1655285	�A .��
+s2c	0x194355	1655637	�#. ��
+s2c	0x19446c	1655916	 .��
+s2c	0x194565	1656165	 .��
+s2c	0x194715	1656597	 .��
+s2c	0x194870	1656944	�' .��>
+s2c	0x194b57	1657687	 .��J
+s2c	0x194c46	1657926	 .�#
+s2c	0x194d8f	1658255	� .��
+s2c	0x1951cc	1659340	�����t��l
+s2c	0x1954ce	1660110	� .��%!
+s2c	0x195606	1660422	�A .��
+s2c	0x195883	1661059	�#. ��
+s2c	0x1959b3	1661363	 .��%!
+s2c	0x195ab6	1661622	 .��%!
+s2c	0x195c36	1662006	 .��%!
+s2c	0x195db2	1662386	�' .��>
+s2c	0x1960d0	1663184	 .��J%!
+s2c	0x196227	1663527	 .�#%!
+s2c	0x196390	1663888	� .��%!
+s2c	0x196d54	1666388	�����t�l
+s2c	0x197079	1667193	� .��
+s2c	0x1971cb	1667531	�A .��
+s2c	0x1973b2	1668018	�#. ��
+s2c	0x1974bf	1668287	 .��
+s2c	0x19760b	1668619	 .��
+s2c	0x19777f	1668991	 .��
+s2c	0x1979c6	1669574	�' .��>
+s2c	0x197d3b	1670459	 .��J
+s2c	0x197e2a	1670698	 .�#
+s2c	0x1980a6	1671334	� .��
+s2c	0x19838b	1672075	�����t�l
+s2c	0x198626	1672742	� .��%!
+s2c	0x19875e	1673054	�A .��
+s2c	0x198927	1673511	�#. ��
+s2c	0x198a52	1673810	 .��%!
+s2c	0x198c0c	1674252	 .��%!퇚
+s2c	0x198daf	1674671	 .��%!
+s2c	0x198fc2	1675202	�' .��>
+s2c	0x1992a9	1675945	 .��%!
+s2c	0x1993d3	1676243	 .�#%!
+s2c	0x19996a	1677674	�����t�l
+s2c	0x199cdd	1678557	� .��
+s2c	0x199dcc	1678796	�A .��
+s2c	0x19a071	1679473	�#. ��
+s2c	0x19a17e	1679742	 .��
+s2c	0x19a44e	1680462	 .��
+s2c	0x19a720	1681184	� .��>
+s2c	0x19aa1e	1681950	 .��J
+s2c	0x19ab0d	1682189	 .�#
+s2c	0x19abfb	1682427	� .��%!
+s2c	0x19c443	1688643	����l
+s2c	0x19c7aa	1689514	� .%!��
+s2c	0x19c8ad	1689773	�A .
+s2c	0x19c8b7	1689783	J�%!��
+s2c	0x19cab6	1690294	�#. 
+s2c	0x19cac0	1690304	%!��
+s2c	0x19cbe1	1690593	 .%!��
+s2c	0x19ccef	1690863	 .�%!��
+s2c	0x19ce9c	1691292	 .%!��
+s2c	0x19d261	1692257	 .J��
+s2c	0x19d365	1692517	� .��
+s2c	0x19d707	1693447	���l
+s2c	0x19db95	1694613	� .��
+s2c	0x19dd0a	1694986	�A .
+s2c	0x19dd14	1694996	J���
+s2c	0x19def9	1695481	�#. 
+s2c	0x19e006	1695750	 .��
+s2c	0x19e0f5	1695989	 .���
+s2c	0x19e224	1696292	 .��
+s2c	0x19e467	1696871	� .��>
+s2c	0x19e740	1697600	 .J��%!
+s2c	0x19e843	1697859	 .�#%!
+s2c	0x19e9c7	1698247	� .��%!
+s2c	0x19ed30	1699120	���l
+s2c	0x19f0de	1700062	�A .
+s2c	0x19f534	1701172	� .��>
+s2c	0x19f81d	1701917	 .J��
+s2c	0x19f90c	1702156	 .�#
+s2c	0x19fa3c	1702460	� .��
+s2c	0x1a008c	1704076	�����O
+s2c	0x1a031f	1704735	� .��%!
+s2c	0x1a0490	1705104	�A .��
+s2c	0x1a0790	1705872	 .��%!
+s2c	0x1a08ca	1706186	 .���%!
+s2c	0x1a0a4a	1706570	 .��%!
+s2c	0x1a0c12	1707026	� .��>%!
+s2c	0x1a0f4b	1707851	 .J��%!
+s2c	0x1a104e	1708110	 .�#%!
+s2c	0x1a118f	1708431	� .��%!
+s2c	0x1a15f3	1709555	�����O
+s2c	0x1a1943	1710403	� .��
+s2c	0x1a1a4a	1710666	�A .��
+s2c	0x1a1d02	1711362	 .��
+s2c	0x1a1e28	1711656	 .���
+s2c	0x1a1fe9	1712105	 .��
+s2c	0x1a21a3	1712547	� .��>
+s2c	0x1a247a	1713274	 .J��
+s2c	0x1a2569	1713513	 .�#
+s2c	0x1a2657	1713751	� .��
+s2c	0x1a2b0b	1714955	�����O
+s2c	0x1a2e48	1715784	� .��%!
+s2c	0x1a2f4b	1716043	�A .��
+s2c	0x1a3225	1716773	 .��%!
+s2c	0x1a33cd	1717197	 .���%!
+s2c	0x1a3564	1717604	 .��%!
+s2c	0x1a370a	1718026	� .��>
+s2c	0x1a3a57	1718871	 .J��%!
+s2c	0x1a3b5a	1719130	 .�#%!
+s2c	0x1a3ca4	1719460	� .��%!
+s2c	0x1a45d0	1721808	�����O
+s2c	0x1a48e6	1722598	� .��
+s2c	0x1a4a0c	1722892	�A .��
+s2c	0x1a4c97	1723543	 .��
+s2c	0x1a4dd6	1723862	 .���
+s2c	0x1a4eba	1724090	 .��
+s2c	0x1a5058	1724504	� .>
+s2c	0x1a53c1	1725377	 .J��
+s2c	0x1a54b0	1725616	 .�#
+s2c	0x1a56a2	1726114	� .��
+s2c	0x1a5ae4	1727204	�����
+s2c	0x1a5ddb	1727963	� .��%!
+s2c	0x1a5f3a	1728314	�A .��
+s2c	0x1a60ac	1728684	��%!
+s2c	0x1a6249	1729097	 .��%!
+s2c	0x1a63af	1729455	 .���%!
+s2c	0x1a64df	1729759	 .��%!
+s2c	0x1a66bb	1730235	� .>
+s2c	0x1a69cc	1731020	 .J��%!
+s2c	0x1a6b29	1731369	 .�#%!
+s2c	0x1a6ea6	1732262	����
+s2c	0x1a71fc	1733116	� .��
+s2c	0x1a7352	1733458	�A .��
+s2c	0x1a75d3	1734099	 .��
+s2c	0x1a76c2	1734338	 .���
+s2c	0x1a7914	1734932	 .��
+s2c	0x1a7b88	1735560	� .>
+s2c	0x1a7ea6	1736358	 .J��
+s2c	0x1a7f95	1736597	 .�#
+s2c	0x1a80cc	1736908	� .��%!
+s2c	0x1a85ef	1738223	����
+s2c	0x1a9db4	1744308	� .%!��
+s2c	0x1a9eee	1744622	�A .��
+s2c	0x1a9efc	1744636	J�%!
+s2c	0x1aa056	1744982	%!��
+s2c	0x1aa16f	1745263	 .��%!
+s2c	0x1aa32a	1745706	 .�%!��
+s2c	0x1aa46a	1746026	 .��
+s2c	0x1aa60d	1746445	� .>
+s2c	0x1aa8fc	1747196	 .��
+s2c	0x1aaa16	1747478	 .�#
+s2c	0x1aab04	1747716	� .��
+s2c	0x1aae6f	1748591	����
+s2c	0x1ab273	1749619	� .��
+s2c	0x1ab3d0	1749968	�A .��
+s2c	0x1ab660	1750624	 .��
+s2c	0x1ab7e7	1751015	 .���
+s2c	0x1ab8ff	1751295	 .��%!
+s2c	0x1aba32	1751602	� .>
+s2c	0x1aba3e	1751614	��%!
+s2c	0x1abd10	1752336	 .��J%!
+s2c	0x1abe13	1752595	 .�#%!
+s2c	0x1abf94	1752980	� .��%!
+s2c	0x1ac3ae	1754030	����
+s2c	0x1ac5d1	1754577	�A .��
+s2c	0x1ac97d	1755517	 .��
+s2c	0x1acad3	1755859	� .>
+s2c	0x1acdaa	1756586	 .��J
+s2c	0x1acece	1756878	 .�#
+s2c	0x1ad035	1757237	� .��
+s2c	0x1ad38b	1758091	����
+s2c	0x1adc2b	1760299	� .��%!
+s2c	0x1add93	1760659	�A .��
+s2c	0x1ae05f	1761375	 .��%!
+s2c	0x1ae179	1761657	 .���%!
+s2c	0x1ae282	1761922	 .��%!
+s2c	0x1ae479	1762425	� .>
+s2c	0x1ae485	1762437	��%!
+s2c	0x1ae84d	1763405	 .��J%!
+s2c	0x1ae950	1763664	 .�#%!
+s2c	0x1aea52	1763922	� .��%!
+s2c	0x1aef34	1765172	����
+s2c	0x1af1e0	1765856	� .��
+s2c	0x1af2cf	1766095	�A .��
+s2c	0x1af5c8	1766856	 .��
+s2c	0x1af6b7	1767095	 .��
+s2c	0x1af7c8	1767368	 .��
+s2c	0x1af953	1767763	� .>
+s2c	0x1afc75	1768565	 .��J
+s2c	0x1afd64	1768804	 .�#
+s2c	0x1afea1	1769121	� .��
+s2c	0x1b06b3	1771187	� .��%!
+s2c	0x1b07ce	1771470	�A .��
+s2c	0x1b0b11	1772305	 .��%!
+s2c	0x1b0c96	1772694	 .��%!
+s2c	0x1b0d84	1772932	 .��%!
+s2c	0x1b0f2f	1773359	� .>
+s2c	0x1b0f3b	1773371	��%!
+s2c	0x1b12b6	1774262	 .��J%!
+s2c	0x1b13b9	1774521	 .�#%!
+s2c	0x1b1529	1774889	� .��%!
+s2c	0x1b1d60	1776992	� .��
+s2c	0x1b1e86	1777286	�A .��J
+s2c	0x1b21bf	1778111	 .��
+s2c	0x1b2367	1778535	 .��
+s2c	0x1b24e6	1778918	 .��
+s2c	0x1b2686	1779334	� .>
+s2c	0x1b29e4	1780196	 .��J
+s2c	0x1b2ad3	1780435	 .�#
+s2c	0x1b2ca3	1780899	� .��
+s2c	0x1b33f7	1782775	�A��J
+s2c	0x1b46df	1787615	�A��J�
+s2c	0x1b66bf	1795775	�AJ�
+s2c	0x1b807d	1802365	ሊ)
+s2c	0x1ba3cb	1811403	ሊ)
+s2c	0x1bcaf4	1821428	ሊ)
+s2c	0x1bd204	1823236	�A��J
+s2c	0x1bdc15	1825813	l툾
+s2c	0x1bded1	1826513	ሊ%! .
+s2c	0x1be061	1826913	�A��J�
+s2c	0x1be06f	1826927	%! .
+s2c	0x1be25b	1827419	�#.%! 
+s2c	0x1be368	1827688	��%! .
+s2c	0x1be4b6	1828022	��%! .
+s2c	0x1be608	1828360	��%! .
+s2c	0x1be7ef	1828847	��%! .
+s2c	0x1bead2	1829586	��J%! .
+s2c	0x1bebd5	1829845	�# %!.
+s2c	0x1bed1d	1830173	ሊ)
+s2c	0x1bed29	1830185	%! .
+s2c	0x1bf546	1832262	ሊ .
+s2c	0x1bf635	1832501	�A��J�
+s2c	0x1bf7f0	1832944	�#. 
+s2c	0x1bf8e9	1833193	�� .
+s2c	0x1bf9d8	1833432	�� .
+s2c	0x1c0c8d	1838221	 .��
+s2c	0x1c11e5	1839589	 .��
+s2c	0x1c14cc	1840332	J .��
+s2c	0x1c15f0	1840624	�# .
+s2c	0x1c1736	1840950	 .��
+s2c	0x1c1df7	1842679	� .��%!
+s2c	0x1c1f00	1842944	 .��%!
+s2c	0x1c20b2	1843378	�#. ��%!
+s2c	0x1c21c9	1843657	 .��%!
+s2c	0x1c232c	1844012	 .��%!퇚
+s2c	0x1c2449	1844297	 .��%!
+s2c	0x1c286b	1845355	 .��
+s2c	0x1c3026	1847334	� .��
+s2c	0x1c316a	1847658	 .��
+s2c	0x1c33d2	1848274	�#. ��
+s2c	0x1c34df	1848543	 .��
+s2c	0x1c364e	1848910	 .���
+s2c	0x1c3793	1849235	 .��
+s2c	0x1c39de	1849822	 .��%!
+s2c	0x1c3cf8	1850616	J .��%!
+s2c	0x1c3dfb	1850875	�# .%!
+s2c	0x1c3f35	1851189	 .��
+s2c	0x1c4421	1852449	�튈
+s2c	0x1c4689	1853065	� .��%!
+s2c	0x1c47ca	1853386	 .��%!
+s2c	0x1c496f	1853807	�#. ��
+s2c	0x1c52bf	1856191	 .��
+s2c	0x1c558e	1856910	J .��
+s2c	0x1c56be	1857214	�# .
+s2c	0x1c57dc	1857500	 .��
+s2c	0x1c5bda	1858522	�튈�
+s2c	0x1c6019	1859609	� .��
+s2c	0x1c61ed	1860077	 .��
+s2c	0x1c6384	1860484	�#. ��
+s2c	0x1c64a5	1860773	 .��%!
+s2c	0x1c65f3	1861107	 .�%!
+s2c	0x1c6741	1861441	 .��%!
+s2c	0x1c6991	1862033	 .��%!
+s2c	0x1c6cab	1862827	 .��
+s2c	0x1c6dae	1863086	�# .%!
+s2c	0x1c6eca	1863370	 .��
+s2c	0x1c726a	1864298	�튈
+s2c	0x1c7641	1865281	�#. ��
+s2c	0x1c7744	1865540	 .��
+s2c	0x1c7a27	1866279	 .��
+s2c	0x1c7ca1	1866913	�> .��
+s2c	0x1c7ff2	1867762	 .��
+s2c	0x1c80eb	1868011	�# .
+s2c	0x1c825c	1868380	 .��
+s2c	0x1c8b9e	1870750	� .��%!
+s2c	0x1c8d06	1871110	 .��
+s2c	0x1c8ed9	1871577	�#. ��%!
+s2c	0x1c8ffa	1871866	 .��%!
+s2c	0x1c917f	1872255	 .�%!
+s2c	0x1c92ae	1872558	 .��%!
+s2c	0x1c94d0	1873104	�> .��
+s2c	0x1c982a	1873962	 .��
+s2c	0x1c9937	1874231	�# .%!
+s2c	0x1c9b16	1874710	�) .��
+s2c	0x1ca177	1876343	� .��
+s2c	0x1ca2a6	1876646	�A .��
+s2c	0x1ca438	1877048	�#. ��
+s2c	0x1ca545	1877317	 .��
+s2c	0x1ca780	1877888	 .��
+s2c	0x1caa32	1878578	�> .��
+s2c	0x1cad1d	1879325	 .��J
+s2c	0x1cae0c	1879564	�# .
+s2c	0x1caf74	1879924	�) .��
+s2c	0x1cb510	1881360	�����
+s2c	0x1cb7cf	1882063	� .��%!
+s2c	0x1cb8ea	1882346	�A .��J�
+s2c	0x1cba7c	1882748	�#. ��%!
+s2c	0x1cbb93	1883027	 .��%!
+s2c	0x1cbce4	1883364	 .�%!
+s2c	0x1cbded	1883629	 .��%!
+s2c	0x1cc0a8	1884328	�> .��
+s2c	0x1cc3a7	1885095	 .��J%!
+s2c	0x1cc4aa	1885354	�# .%!
+s2c	0x1cc683	1885827	�) .��
+s2c	0x1cca6b	1886827	����
+s2c	0x1ccd21	1887521	� .��
+s2c	0x1cce36	1887798	�A .��J�
+s2c	0x1ccfb4	1888180	�#. ��
+s2c	0x1cd0c1	1888449	 .��
+s2c	0x1cd373	1889139	 .��
+s2c	0x1cd6c6	1889990	�> .��
+s2c	0x1cd9b1	1890737	 .��J
+s2c	0x1cdaa0	1890976	�# .
+s2c	0x1cdc24	1891364	�) .��
+s2c	0x1ce5a1	1893793	����
+s2c	0x1ce850	1894480	� .��%!
+s2c	0x1ce96b	1894763	�A .��
+s2c	0x1ceae9	1895145	�#. ��%!
+s2c	0x1cec00	1895424	 .��%!
+s2c	0x1cedc0	1895872	 .�%!
+s2c	0x1ceebb	1896123	 .��%!
+s2c	0x1cf101	1896705	�> .��'
+s2c	0x1cf3e4	1897444	�# .
+s2c	0x1cf844	1898564	����
+s2c	0x1cfb9c	1899420	� .��
+s2c	0x1cfd5f	1899871	�A .��
+s2c	0x1cfec9	1900233	�#. ��
+s2c	0x1cffd6	1900502	 .��
+s2c	0x1d01f4	1901044	 .��
+s2c	0x1d03d0	1901520	� .��'=%!
+s2c	0x1d06b8	1902264	 .��J%!
+s2c	0x1d07f2	1902578	�# .
+s2c	0x1d09e4	1903076	� .��
+s2c	0x1d0f7e	1904510	����
+s2c	0x1d1520	1905952	� .��'=
+s2c	0x1d17e9	1906665	 .��J
+s2c	0x1d18d8	1906904	�# .
+s2c	0x1d1a1b	1907227	� .��
+s2c	0x1d324a	1913418	����
+s2c	0x1d3616	1914390	� .��%!
+s2c	0x1d3767	1914727	�A .
+s2c	0x1d393f	1915199	�. ��%!
+s2c	0x1d3a4c	1915468	 .��%!
+s2c	0x1d3bd1	1915857	 .���%!
+s2c	0x1d3cc9	1916105	 .��%!
+s2c	0x1d3f06	1916678	� .'=��
+s2c	0x1d41ed	1917421	 .J��%!
+s2c	0x1d444d	1918029	��%!
+s2c	0x1d489a	1919130	����
+s2c	0x1d4ba4	1919908	� .��
+s2c	0x1d4cca	1920202	�A .
+s2c	0x1d4e20	1920544	�. ��
+s2c	0x1d4f23	1920803	 .��
+s2c	0x1d50db	1921243	 .���
+s2c	0x1d51bf	1921471	 .��
+s2c	0x1d536f	1921903	� .'=��
+s2c	0x1d5642	1922626	 .J��
+s2c	0x1d573c	1922876	� .#
+s2c	0x1d5c84	1924228	����
+s2c	0x1d6107	1925383	� .��%!
+s2c	0x1d620a	1925642	�A .
+s2c	0x1d63ab	1926059	�. ��%!
+s2c	0x1d64b8	1926328	 .��%!
+s2c	0x1d6629	1926697	 .���%!
+s2c	0x1d6771	1927025	 .��%!
+s2c	0x1d6986	1927558	� .'=��
+s2c	0x1d6ccf	1928399	 .��%!
+s2c	0x1d6dfd	1928701	� .#%!
+s2c	0x1d6f3e	1929022	��%!
+s2c	0x1d73e4	1930212	����
+s2c	0x1d7634	1930804	� .��
+s2c	0x1d7756	1931094	�A .��J
+s2c	0x1d78ac	1931436	�. ��
+s2c	0x1d79af	1931695	 .��
+s2c	0x1d7aed	1932013	 .��
+s2c	0x1d7c02	1932290	 .��
+s2c	0x1d7dc4	1932740	� .'=��
+s2c	0x1d80ce	1933518	 .��J
+s2c	0x1d81bd	1933757	� .#
+s2c	0x1d8820	1935392	����
+s2c	0x1d8af2	1936114	� .��%!
+s2c	0x1d8c84	1936516	�A .��J�
+s2c	0x1d8e2e	1936942	�. ��%!
+s2c	0x1d8f3b	1937211	 .��%!
+s2c	0x1d906e	1937518	 .��%!
+s2c	0x1d9295	1938069	 .��%!
+s2c	0x1d94b7	1938615	� .'=��
+s2c	0x1d979e	1939358	 .��J%!
+s2c	0x1d98d4	1939668	� .#%!
+s2c	0x1d9aaf	1940143	��%!
+s2c	0x1d9ffd	1941501	����
+s2c	0x1da34a	1942346	� .��
+s2c	0x1da457	1942615	�A .��J�
+s2c	0x1da608	1943048	�. ��
+s2c	0x1da70b	1943307	 .��
+s2c	0x1da822	1943586	 .��
+s2c	0x1da96f	1943919	 .��
+s2c	0x1dac59	1944665	� .'=��
+s2c	0x1daf2c	1945388	 .��J
+s2c	0x1db01b	1945627	� .#
+s2c	0x1db878	1947768	����
+s2c	0x1dbb00	1948416	� .��%!
+s2c	0x1dbc6d	1948781	�A .��
+s2c	0x1dbe91	1949329	�. ��
+s2c	0x1dbfa8	1949608	 .��%!
+s2c	0x1dc0bf	1949887	 .��%!
+s2c	0x1dc1c1	1950145	 .��%!
+s2c	0x1dc3b7	1950647	� .'=��
+s2c	0x1dcfe6	1953766	� .��
+s2c	0x1dd1cb	1954251	�A .��
+s2c	0x1dd335	1954613	�. ��
+s2c	0x1dd42e	1954862	 .��
+s2c	0x1dd56f	1955183	 .��
+s2c	0x1dd661	1955425	 .��
+s2c	0x1dd846	1955910	� .'=��%!
+s2c	0x1ddb3b	1956667	 .��J%!
+s2c	0x1ddc3e	1956926	� .#%!
+s2c	0x1dddab	1957291	��%!
+s2c	0x1de564	1959268	�. ��
+s2c	0x1de8cb	1960139	� .=��
+s2c	0x1debd9	1960921	 .��J
+s2c	0x1decc8	1961160	� .#
+s2c	0x1dee38	1961528	� .��
+s2c	0x1df88e	1964174	� .��%!
+s2c	0x1dfa06	1964550	�A .��
+s2c	0x1dfba2	1964962	�. ��%!
+s2c	0x1dfce6	1965286	 .��%!
+s2c	0x1dfe30	1965616	 .��%!
+s2c	0x1dfff6	1966070	 .��%!
+s2c	0x1e020f	1966607	� .��=%!
+s2c	0x1e04e2	1967330	 .��J%!
+s2c	0x1e05e5	1967589	� .#%!
+s2c	0x1e06fb	1967867	� .��%!
+s2c	0x1e0e9b	1969819	<0><5:39>
+s2c	0x1e0ef8	1969912	� .��
+s2c	0x1e1046	1970246	�A .��
+s2c	0x1e11ed	1970669	�. ��
+s2c	0x1e1309	1970953	 .��
+s2c	0x1e147f	1971327	 .��
+s2c	0x1e1649	1971785	 .��
+s2c	0x1e1808	1972232	� .��=
+s2c	0x1e1afe	1972990	 .��J
+s2c	0x1e1bed	1973229	� .#
+s2c	0x1e1cef	1973487	� .��
+s2c	0x1e27b1	1976241	� .��%!
+s2c	0x1e2934	1976628	�A .��
+s2c	0x1e2b07	1977095	�. ��%!
+s2c	0x1e2c14	1977364	 .��%!
+s2c	0x1e2dc1	1977793	 .��%!
+s2c	0x1e2f1a	1978138	 .��%!
+s2c	0x1e31cc	1978828	� .��=%!
+s2c	0x1e34d7	1979607	 .��J%!
+s2c	0x1e3646	1979974	 .#%!
+s2c	0x1e3772	1980274	� .��%!
+s2c	0x1e42f2	1983218	� .��
+s2c	0x1e4430	1983536	�A .��
+s2c	0x1e45e6	1983974	�. ��
+s2c	0x1e46e9	1984233	 .��
+s2c	0x1e485f	1984607	 .��
+s2c	0x1e4964	1984868	 .��
+s2c	0x1e4c17	1985559	� .��=
+s2c	0x1e4f00	1986304	 .��J
+s2c	0x1e510a	1986826	� .��
+s2c	0x1e58b8	1988792	� .��%!
+s2c	0x1e5a3d	1989181	�A .��
+s2c	0x1e5a4b	1989195	J�%!
+s2c	0x1e5c02	1989634	�. ��
+s2c	0x1e5d55	1989973	 .��%!
+s2c	0x1e5e8f	1990287	 .��%!
+s2c	0x1e5f7d	1990525	 .��%!
+s2c	0x1e62cb	1991371	� .��=%!
+s2c	0x1e659e	1992094	 .��%!
+s2c	0x1e66a2	1992354	 .#%!
+s2c	0x1e6804	1992708	� .��%!
+s2c	0x1e6e53	1994323	� .��
+s2c	0x1e6fe0	1994720	�A .��
+s2c	0x1e71cc	1995212	�. ��
+s2c	0x1e72ed	1995501	 .��
+s2c	0x1e73dc	1995740	 .��
+s2c	0x1e758f	1996175	 .��
+s2c	0x1e786d	1996909	� .��=
+s2c	0x1e7b2c	1997612	 .��J
+s2c	0x1e7cff	1998079	� .��
+s2c	0x1e842c	1999916	� .��%!
+s2c	0x1e85a2	2000290	�A .��%!
+s2c	0x1e8738	2000696	�. ��
+s2c	0x1e8863	2000995	 .��%!
+s2c	0x1e899d	2001309	 .��%!
+s2c	0x1e8b00	2001664	 .��%!
+s2c	0x1e945b	2004059	� .��
+s2c	0x1e9570	2004336	�A .��
+s2c	0x1e96a8	2004648	�. ��
+s2c	0x1e97d8	2004952	 .��
+s2c	0x1e98d1	2005201	 .��
+s2c	0x1e9a0c	2005516	 .��
+s2c	0x1e9bcf	2005967	戊=
+s2c	0x1eaa07	2009607	�A��
+s2c	0x1ecf7b	2019195	��퇚
+s2c	0x1ed3bc	2020284	�=��
+s2c	0x1ee243	2024003	���
+s2c	0x1ee6d3	2025171	ሊ)
+s2c	0x1ef68d	2029197	���l
+s2c	0x1efafd	2030333	ሊ%! .
+s2c	0x1f00c5	2031813	J���%! .
+s2c	0x1f0254	2032212	�#.%! 
+s2c	0x1f0357	2032471	��%! .
+s2c	0x1f0471	2032753	�%! .
+s2c	0x1f05f7	2033143	��%! .
+s2c	0x1f080c	2033676	�=��%! .
+s2c	0x1f0ae2	2034402	J��%! .
+s2c	0x1f0be5	2034661	 #�%!.
+s2c	0x1f0d48	2035016	ሊ)
+s2c	0x1f0d52	2035026	%! .
+s2c	0x1f114c	2036044	���l
+s2c	0x1f14f3	2036979	ሊ .
+s2c	0x1f16b1	2037425	J��� .
+s2c	0x1f1823	2037795	�#. 
+s2c	0x1f1912	2038034	�� .
+s2c	0x1f1be5	2038757	�� .
+s2c	0x1f1da4	2039204	�=�� .
+s2c	0x1f21b3	2040243	J�� .
+s2c	0x1f22ba	2040506	 #�.
+s2c	0x1f23f0	2040816	ሊ)
+s2c	0x1f2976	2042230	���l
+s2c	0x1f2b8c	2042764	ሊ .%!
+s2c	0x1f2d26	2043174	�� .%!
+s2c	0x1f2f65	2043749	�#. %!
+s2c	0x1f3068	2044008	�� .%!
+s2c	0x1f316e	2044270	� .%!
+s2c	0x1f32ae	2044590	�� .%!
+s2c	0x1f3488	2045064	�=�� .%!
+s2c	0x1f3d62	2047330	ሊ .
+s2c	0x1f3eaf	2047663	�� .
+s2c	0x1f40fd	2048253	�#. 
+s2c	0x1f422d	2048557	�� .
+s2c	0x1f44a3	2049187	�� .
+s2c	0x1f46d4	2049748	�=�� .
+s2c	0x1f49de	2050526	�� .%!
+s2c	0x1f4ad7	2050775	 #�.%!
+s2c	0x1f4caa	2051242	ሊ)
+s2c	0x1f4cb4	2051252	 .%!
+s2c	0x1f4ffd	2052093	����
+s2c	0x1f52eb	2052843	ሊ .%!
+s2c	0x1f545f	2053215	�A�� .
+s2c	0x1f55e0	2053600	�#. 
+s2c	0x1f5a2f	2054703	�� .J
+s2c	0x1f5b1e	2054942	 #�.
+s2c	0x1f5c80	2055296	ሊ)
+s2c	0x1f6017	2056215	����
+s2c	0x1f6426	2057254	ሊ .
+s2c	0x1f659b	2057627	�A�� .
+s2c	0x1f6705	2057989	�#. %!
+s2c	0x1f683f	2058303	�� .%!
+s2c	0x1f69ea	2058730	� .%!
+s2c	0x1f6bb0	2059184	�� .%!
+s2c	0x1f6d44	2059588	�=�� .%!
+s2c	0x1f702f	2060335	�� .J%!
+s2c	0x1f7132	2060594	 #�.%!
+s2c	0x1f72f5	2061045	ሊ)
+s2c	0x1f72ff	2061055	 .%!
+s2c	0x1f768d	2061965	����
+s2c	0x1f79b4	2062772	�#. 
+s2c	0x1f7ae4	2063076	�� .
+s2c	0x1f8d76	2067830	<0><1:4>
+s2c	0x1f8df0	2067952	� .��
+s2c	0x1f9166	2068838	 .��
+s2c	0x1f9316	2069270	�= .��
+s2c	0x1f960f	2070031	 .J��
+s2c	0x1f9735	2070325	 #�.��
+s2c	0x1f98d9	2070745	 .��
+s2c	0x1f9cd1	2071761	����
+s2c	0x1fa025	2072613	� .��%!
+s2c	0x1fa1b9	2073017	�A .
+s2c	0x1fa1c7	2073031	���%!
+s2c	0x1fa345	2073413	�#. ��%!
+s2c	0x1fa515	2073877	�� .
+s2c	0x1fa636	2074166	� .��%!
+s2c	0x1fa7f6	2074614	 .��%!
+s2c	0x1fa9d9	2075097	�= .��%!
+s2c	0x1facc4	2075844	 .J��%!
+s2c	0x1fadfe	2076158	 #�.��%!
+s2c	0x1faff8	2076664	�) .��%!
+s2c	0x1fb5b6	2078134	����
+s2c	0x1fb904	2078980	� .��
+s2c	0x1fba63	2079331	�A .
+s2c	0x1fbc18	2079768	�#. ��
+s2c	0x1fbd25	2080037	�� .
+s2c	0x1fbe8f	2080399	� .��
+s2c	0x1fbff4	2080756	 .��
+s2c	0x1fc195	2081173	�= .��
+s2c	0x1fc499	2081945	 .J��
+s2c	0x1fc588	2082184	 #�.��
+s2c	0x1fc6be	2082494	�) .��
+s2c	0x1fcb3d	2083645	����O
+s2c	0x1fcde2	2084322	� .��%!
+s2c	0x1fd008	2084872	�A .
+s2c	0x1fd012	2084882	J���%!
+s2c	0x1fd180	2085248	�#. ��
+s2c	0x1fd2a1	2085537	�� .
+s2c	0x1fd433	2085939	� .��%!
+s2c	0x1fd5c6	2086342	 .��%!
+s2c	0x1fdca0	2088096	�= .��%!
+s2c	0x1fdf8b	2088843	 .J��%!
+s2c	0x1fe08e	2089102	 #�.��%!
+s2c	0x1fe255	2089557	�) .��%!
+s2c	0x1fe62a	2090538	����O
+s2c	0x1fe8cb	2091211	� .��
+s2c	0x1fea23	2091555	�A .
+s2c	0x1fea2d	2091565	J���
+s2c	0x1fec04	2092036	�#. ��
+s2c	0x1fed1b	2092315	�� .
+s2c	0x1fee62	2092642	� .��
+s2c	0x1ff04d	2093133	 .��
+s2c	0x1ff31d	2093853	�= .��
+s2c	0x1ff613	2094611	 .J��
+s2c	0x1ff770	2094960	 #�.��
+s2c	0x1ff9d9	2095577	�) .��
+s2c	0x1ffd21	2096417	����O
+s2c	0x1fff6d	2097005	� .��%!
+s2c	0x2000cc	2097356	�A .
+s2c	0x2000d6	2097366	��%!
+s2c	0x2002af	2097839	....
+s2c	0x200327	2097959	�#. ��
+s2c	0x200452	2098258	�� .%!
+s2c	0x2005a0	2098592	� .��%!
+s2c	0x2006a9	2098857	 .��%!
+s2c	0x200e02	2100738	����
+s2c	0x2010d8	2101464	� .��
+s2c	0x201224	2101796	�A .
+s2c	0x2014a2	2102434	�#. ��
+s2c	0x2015af	2102703	�� .
+s2c	0x2016a1	2102945	 .��
+s2c	0x201778	2103160	 .��
+s2c	0x20192a	2103594	�= .��%!
+s2c	0x201bfd	2104317	 .J��%!
+s2c	0x201d6c	2104684	 �.#%!
+s2c	0x201f9c	2105244	� .��%!
+s2c	0x202392	2106258	����
+s2c	0x202652	2106962	� .��%!
+s2c	0x20278d	2107277	�A .��%!
+s2c	0x202912	2107666	�#. ��
+s2c	0x202bdf	2108383	�= .��
+s2c	0x202e9e	2109086	 .J��
+s2c	0x202f8d	2109325	 �.#
+s2c	0x20313c	2109756	� .��
+s2c	0x2035c9	2110921	����
+s2c	0x203958	2111832	� .��
+s2c	0x203a8e	2112142	�A .��
+s2c	0x203c0c	2112524	�#. ��
+s2c	0x203d2d	2112813	�� .%!
+s2c	0x203e51	2113105	 .��%!
+s2c	0x204018	2113560	 .��%!
+s2c	0x204226	2114086	�= .��%!
+s2c	0x2044f9	2114809	 .��%!
+s2c	0x204627	2115111	 �.#%!
+s2c	0x2047bf	2115519	� .��%!
+s2c	0x204a99	2116249	����
+s2c	0x204ea9	2117289	�#. ��
+s2c	0x204fc0	2117568	�� .
+s2c	0x2050e9	2117865	 .��
+s2c	0x20522e	2118190	 .��
+s2c	0x2053bc	2118588	�= .��
+s2c	0x20567b	2119291	 .��J
+s2c	0x20576a	2119530	 �.#
+s2c	0x205c6b	2120811	� .��
+s2c	0x206246	2122310	����
+s2c	0x206628	2123304	� .��%!
+s2c	0x2067ba	2123706	�A .��
+s2c	0x20695b	2124123	�#. ��
+s2c	0x206a7c	2124412	 .%!
+s2c	0x206bbd	2124733	 .��%!
+s2c	0x206cf3	2125043	 .��%!
+s2c	0x206f96	2125718	�= .��%!
+s2c	0x207269	2126441	 .��J%!
+s2c	0x20736c	2126700	 �.#%!
+s2c	0x2074ba	2127034	� .��%!
+s2c	0x207cdb	2129115	� .��
+s2c	0x207e92	2129554	�A .��
+s2c	0x20806a	2130026	�. ��
+s2c	0x20828c	2130572	 .��
+s2c	0x208363	2130787	 .��
+s2c	0x2085fc	2131452	�= .��
+s2c	0x208950	2132304	 .��J
+s2c	0x208a3f	2132543	 �.#
+s2c	0x208c79	2133113	� .��
+s2c	0x2092b2	2134706	� .��%!
+s2c	0x2093f5	2135029	�A .��
+s2c	0x209403	2135043	J�%!
+s2c	0x2095be	2135486	�. ��
+s2c	0x2096df	2135775	 .%!
+s2c	0x2098f2	2136306	 .��%!
+s2c	0x209a09	2136585	 .��%!
+s2c	0x209c9f	2137247	�= .��%!
+s2c	0x209fa9	2138025	 .��J%!
+s2c	0x20a0ac	2138284	 �.#%!
+s2c	0x20a396	2139030	� .��%!
+s2c	0x20bc31	2145329	� .��
+s2c	0x20bd9e	2145694	�A .
+s2c	0x20bda8	2145704	J���
+s2c	0x20c038	2146360	 .��
+s2c	0x20c152	2146642	 .��
+s2c	0x20c2b9	2147001	 .��
+s2c	0x20c601	2147841	�= .ӈ�
+s2c	0x20c8ca	2148554	 .J��
+s2c	0x20c9b9	2148793	 �.#��
+s2c	0x20cc78	2149496	� .��
+s2c	0x20d3f9	2151417	� .��%!
+s2c	0x20d55d	2151773	�A .
+s2c	0x20d567	2151783	��%!
+s2c	0x20d716	2152214	��%!
+s2c	0x20d82f	2152495	 .��%!
+s2c	0x20d949	2152777	 .��%!
+s2c	0x20daab	2153131	 .��%!
+s2c	0x20e5ce	2155982	� .��
+s2c	0x20e6ee	2156270	�A .
+s2c	0x20eb0f	2157327	 .��
+s2c	0x20ec72	2157682	 .��
+s2c	0x20ed49	2157897	 .��
+s2c	0x20eeaf	2158255	�= .ӈ�%!
+s2c	0x20f1b6	2159030	 .J��%!
+s2c	0x20f2f0	2159344	 �.#��%!
+s2c	0x20f519	2159897	� .��%!
+s2c	0x20fbf0	2161648	� .��%!
+s2c	0x20fd70	2162032	�A .��%!
+s2c	0x2101d2	2163154	�= .ӈ�
+s2c	0x21049b	2163867	 .J��
+s2c	0x2105a2	2164130	 �.#��
+s2c	0x2107a9	2164649	� .��
+s2c	0x210e28	2166312	� .��
+s2c	0x210f61	2166625	�A .��
+s2c	0x211218	2167320	 .��%!
+s2c	0x2113cd	2167757	 .��%!
+s2c	0x21155c	2168156	 .��%!
+s2c	0x2117aa	2168746	�= .��%!
+s2c	0x211acd	2169549	 .J��%!
+s2c	0x211bd0	2169808	 �.#��%!
+s2c	0x211db5	2170293	� .��%!
+s2c	0x2125db	2172379	 .��
+s2c	0x212742	2172738	 .��
+s2c	0x212885	2173061	 .��
+s2c	0x212a78	2173560	�= .��
+s2c	0x212d37	2174263	 .J��
+s2c	0x212e26	2174502	 �.#��
+s2c	0x212ffa	2174970	� .��
+s2c	0x213ca2	2178210	� .��%!
+s2c	0x213db9	2178489	�A .��
+s2c	0x2140e0	2179296	 .��%!
+s2c	0x21421d	2179613	 .��%!
+s2c	0x21432e	2179886	 .��
+s2c	0x2145da	2180570	�= .��
+s2c	0x2148fc	2181372	 .��%!
+s2c	0x214a14	2181652	 �.#��%!
+s2c	0x215422	2184226	� .��
+s2c	0x215557	2184535	�A .��
+s2c	0x2157f1	2185201	 .��
+s2c	0x2158f7	2185463	 .��
+s2c	0x215ad4	2185940	 .��
+s2c	0x215c95	2186389	�= .��
+s2c	0x215f6c	2187116	 .��J
+s2c	0x216092	2187410	 �.#��
+s2c	0x2166e5	2189029	����t
+s2c	0x2169b9	2189753	� .��%!
+s2c	0x216b2f	2190127	�A .��
+s2c	0x216b3d	2190141	J�%!
+s2c	0x216d0a	2190602	��%!
+s2c	0x216e23	2190883	 .��%!
+s2c	0x216fab	2191275	 .��%!
+s2c	0x2170cd	2191565	 .��
+s2c	0x2172b9	2192057	�= .��
+s2c	0x2175d0	2192848	 .��J%!
+s2c	0x217708	2193160	 �.%!#
+s2c	0x218db6	2198966	����t
+s2c	0x21964b	2201163	�A .
+s2c	0x219655	2201173	J���
+s2c	0x2198d6	2201814	 .��
+s2c	0x219a93	2202259	 .��퇚
+s2c	0x219eb2	2203314	�= .��
+s2c	0x21a1d4	2204116	 .J��
+s2c	0x21a2c3	2204355	 �.#
+s2c	0x21a6e9	2205417	����t
+s2c	0x21a9da	2206170	��%!
+s2c	0x21abb4	2206644	�A .
+s2c	0x21abbe	2206654	��%!
+s2c	0x21ad08	2206984	��%!
+s2c	0x21ae17	2207255	 .��%!
+s2c	0x21b00f	2207759	 .���%!
+s2c	0x21b16d	2208109	 .��%!
+s2c	0x21b304	2208516	�= .��'
+s2c	0x21b8ad	2209965	����
+s2c	0x21bd33	2211123	�A .
+s2c	0x21c02d	2211885	 .��
+s2c	0x21c218	2212376	 .��
+s2c	0x21c429	2212905	戊'=
+s2c	0x21cd3f	2215231	���
+s2c	0x21dc56	2219094	戊'=
+s2c	0x21eba9	2223017	戊'=
+s2c	0x21efde	2224094	ሊ)
+s2c	0x21fc85	2227333	戊'=
+s2c	0x22055c	2229596	�A��J
+s2c	0x221a93	2235027	ሊ)
+s2c	0x222159	2236761	�A��J�
+s2c	0x22416f	2244975	�AJ�
+s2c	0x224d21	2247969	�#��
+s2c	0x22547b	2249851	����O
+s2c	0x225bfb	2251771	�'=��
+s2c	0x22618d	2253197	����l
+s2c	0x2264a1	2253985	�.#��
+s2c	0x226919	2255129	�'=��%! .
+s2c	0x226bf6	2255862	J��%! .
+s2c	0x226d45	2256197	�#��%! .
+s2c	0x226ea0	2256544	��%! .
+s2c	0x22727a	2257530	����l
+s2c	0x227822	2258978	ሊ%! .
+s2c	0x22793f	2259263	��%! .
+s2c	0x227d2d	2260269	�.#��
+s2c	0x227e4e	2260558	��%! .
+s2c	0x227fb7	2260919	���%! .
+s2c	0x22819c	2261404	��%! .
+s2c	0x2283d0	2261968	�'=�� .
+s2c	0x22874b	2262859	J�� .
+s2c	0x22883a	2263098	�#�� .
+s2c	0x2289e8	2263528	�� .
+s2c	0x228ce7	2264295	����l
+s2c	0x228f73	2264947	ሊ .
+s2c	0x2290b9	2265273	�� .
+s2c	0x22937b	2265979	�.#�� 
+s2c	0x22947e	2266238	�� .
+s2c	0x2295de	2266590	��� .
+s2c	0x2296f2	2266866	�� .
+s2c	0x22998b	2267531	�=�� .%!�
+s2c	0x229d3d	2268477	J�� .%!
+s2c	0x229ecc	2268876	�#�� .%!
+s2c	0x22a083	2269315	�� .%!
+s2c	0x22a363	2270051	����l
+s2c	0x22a6ca	2270922	ሊ .%!
+s2c	0x22a830	2271280	�� .
+s2c	0x22a9d5	2271701	�.#�� 
+s2c	0x22ac02	2272258	�=�� .�
+s2c	0x22af07	2273031	J�� .
+s2c	0x22b02b	2273323	� .#
+s2c	0x22b17d	2273661	�� .
+s2c	0x22b558	2274648	����
+s2c	0x22b9a5	2275749	ሊ .
+s2c	0x22bb32	2276146	�� .
+s2c	0x22bd13	2276627	�.#�� %!
+s2c	0x22be4e	2276942	�� .%!
+s2c	0x22bf88	2277256	�� .%!
+s2c	0x22c087	2277511	�� .%!
+s2c	0x22c29e	2278046	�=�� .�%!
+s2c	0x22c5ca	2278858	J�� .%!
+s2c	0x22c6cd	2279117	� .#%!
+s2c	0x22c84f	2279503	�� .%!
+s2c	0x22d216	2282006	�A�� .J
+s2c	0x22d36c	2282348	�.#�� 
+s2c	0x22d487	2282631	�� .
+s2c	0x22d576	2282870	�� .
+s2c	0x22d6a8	2283176	�� .
+s2c	0x22d88f	2283663	�=�� .�
+s2c	0x22db3b	2284347	J�� .
+s2c	0x22dc5f	2284639	� .#
+s2c	0x22ddbe	2284990	�� .
+s2c	0x22e6a7	2287271	ሊ .%!
+s2c	0x22e7aa	2287530	�A�� .J�
+s2c	0x22e91e	2287902	�.#�� %!
+s2c	0x22ea43	2288195	�� .%!
+s2c	0x22eb98	2288536	�� .%!
+s2c	0x22ed07	2288903	�� .%!
+s2c	0x22eea9	2289321	�=�� .�%!
+s2c	0x22f1bb	2290107	J�� .%!
+s2c	0x22f2be	2290366	� .#%!
+s2c	0x22f415	2290709	�� .%!
+s2c	0x22fae0	2292448	ሊ .
+s2c	0x22fc70	2292848	�A�� .J�
+s2c	0x22fdbc	2293180	�.#�� 
+s2c	0x22ff48	2293576	�� .
+s2c	0x230113	2294035	�� .
+s2c	0x2313bb	2298811	 .��
+s2c	0x231928	2300200	�= .∊
+s2c	0x231c05	2300933	J .��
+s2c	0x231cf4	2301172	� .#��
+s2c	0x232021	2301985	 .��
+s2c	0x232315	2302741	���O�
+s2c	0x2326f0	2303728	� .��%!
+s2c	0x232825	2304037	�A .J�
+s2c	0x232833	2304051	��%!
+s2c	0x232a24	2304548	��%!
+s2c	0x232b33	2304819	 .%!
+s2c	0x232c59	2305113	 .��%!
+s2c	0x232d7b	2305403	 .��%!
+s2c	0x232ff3	2306035	�= .∊%!
+s2c	0x233352	2306898	 .��%!
+s2c	0x2334ba	2307258	� .#��%!
+s2c	0x233afe	2308862	� .��
+s2c	0x233c1f	2309151	�A .
+s2c	0x233e30	2309680	�. ��
+s2c	0x23414f	2310479	 .��
+s2c	0x234271	2310769	 .��
+s2c	0x234542	2311490	�= .∊
+s2c	0x2348b5	2312373	 .��J
+s2c	0x2349bc	2312636	� .#��
+s2c	0x234b6d	2313069	 .��%!
+s2c	0x234e86	2313862	����
+s2c	0x23517d	2314621	� .��%!
+s2c	0x235370	2315120	�A .
+s2c	0x23537a	2315130	��%!
+s2c	0x2354ef	2315503	�. ��%!
+s2c	0x235609	2315785	 .%!
+s2c	0x235762	2316130	 .��%!
+s2c	0x2358b3	2316467	 .��%!
+s2c	0x236243	2318915	� .#��
+s2c	0x2363e4	2319332	 .��
+s2c	0x236858	2320472	����
+s2c	0x236cf1	2321649	� .��
+s2c	0x236f02	2322178	�A .
+s2c	0x23708b	2322571	�. ��
+s2c	0x237273	2323059	 .��
+s2c	0x2373c1	2323393	 .��
+s2c	0x23756f	2323823	�= .∊%!
+s2c	0x2378cb	2324683	 .��J%!
+s2c	0x2379ce	2324942	� .#��
+s2c	0x237b80	2325376	 .��%!
+s2c	0x237fa9	2326441	����
+s2c	0x23833b	2327355	� .��%!
+s2c	0x238575	2327925	�. ��
+s2c	0x238940	2328896	�= .∊
+s2c	0x238d0f	2329871	 .��J
+s2c	0x238dfe	2330110	� .#��
+s2c	0x238f4d	2330445	 .��
+s2c	0x239354	2331476	����
+s2c	0x23974a	2332490	� .��
+s2c	0x239867	2332775	�A .
+s2c	0x239a38	2333240	�. ��
+s2c	0x239b66	2333542	 .%!
+s2c	0x239c8c	2333836	 .��%!
+s2c	0x239dec	2334188	 .��%!
+s2c	0x23a03e	2334782	�= .��%!
+s2c	0x23a358	2335576	 .��J%!
+s2c	0x23a45b	2335835	� .#��
+s2c	0x23a72d	2336557	� .��%!
+s2c	0x23aad3	2337491	����
+s2c	0x23adf3	2338291	�A .��J�
+s2c	0x23af6b	2338667	�. ��
+s2c	0x23b1a1	2339233	 .��
+s2c	0x23b2af	2339503	 .��
+s2c	0x23b519	2340121	�= .��
+s2c	0x23b8bd	2341053	 .��J
+s2c	0x23b9ac	2341292	� .#��
+s2c	0x23bb3e	2341694	� .��
+s2c	0x23bf6c	2342764	����
+s2c	0x23c235	2343477	� .��%!
+s2c	0x23c3bc	2343868	�A .��J�
+s2c	0x23c55c	2344284	�. ��
+s2c	0x23c6c1	2344641	 .%!
+s2c	0x23c7c8	2344904	 .��%!
+s2c	0x23c8f0	2345200	 .��%!
+s2c	0x23cc27	2346023	�= .��%!
+s2c	0x23cf22	2346786	 .��J%!
+s2c	0x23d025	2347045	� .#��%!
+s2c	0x23d240	2347584	� .��%!
+s2c	0x23d3fb	2348027	<0><1:34>
+s2c	0x23d58e	2348430	����
+s2c	0x23d90d	2349325	� .��
+s2c	0x23da98	2349720	�A .��J�
+s2c	0x23dc7a	2350202	�. ��
+s2c	0x23de51	2350673	 .��
+s2c	0x23df28	2350888	 .��
+s2c	0x23e18b	2351499	�= .��
+s2c	0x23e48a	2352266	 .��J
+s2c	0x23e579	2352505	� .#��
+s2c	0x23e6c9	2352841	� .��
+s2c	0x23f5e2	2356706	� .��%!
+s2c	0x23f7ad	2357165	�A .��
+s2c	0x23f94d	2357581	�. ��%!
+s2c	0x23fa67	2357863	 .%!
+s2c	0x23fb8d	2358157	 .��%!
+s2c	0x23fd62	2358626	 .��%!
+s2c	0x23ff01	2359041	�= .��%!
+s2c	0x240231	2359857	 .��J
+s2c	0x24033e	2360126	� .#��%!
+s2c	0x2404e7	2360551	� .��%!
+s2c	0x2408bf	2361535	������
+s2c	0x240c10	2362384	� .��
+s2c	0x240d94	2362772	�A .��
+s2c	0x240f17	2363159	�. ��
+s2c	0x2410ee	2363630	 .��
+s2c	0x241272	2364018	 .��
+s2c	0x241540	2364736	�= .��
+s2c	0x241836	2365494	 .��J
+s2c	0x24192f	2365743	� .#��
+s2c	0x241b23	2366243	� .��
+s2c	0x241f5b	2367323	������
+s2c	0x2421e7	2367975	� .��%!
+s2c	0x24236f	2368367	�A .��
+s2c	0x2424cf	2368719	�. ��%!
+s2c	0x2425f3	2369011	 .%!
+s2c	0x242750	2369360	 .��%!
+s2c	0x2428a7	2369703	 .��%!
+s2c	0x242c92	2370706	 .��
+s2c	0x242db6	2370998	� .#
+s2c	0x2435b1	2373041	������
+s2c	0x2438b9	2373817	� .��
+s2c	0x243aac	2374316	�A .
+s2c	0x243e7f	2375295	 .��
+s2c	0x243fd8	2375640	 .��
+s2c	0x2441c5	2376133	�= .��%!
+s2c	0x24453e	2377022	 .��
+s2c	0x24464b	2377291	� .#%!
+s2c	0x244791	2377617	� .��%!
+s2c	0x244ad0	2378448	������
+s2c	0x244dd2	2379218	� .��%!
+s2c	0x244f50	2379600	�. ��
+s2c	0x2452a5	2380453	�= .��
+s2c	0x2455bd	2381245	 .��J
+s2c	0x2456f9	2381561	� .#
+s2c	0x24580a	2381834	� .��
+s2c	0x245bc6	2382790	������
+s2c	0x245f22	2383650	� .��
+s2c	0x2460ba	2384058	�A .
+s2c	0x2460c8	2384072	���%!
+s2c	0x2462f4	2384628	�. ��
+s2c	0x246452	2384978	 .%!
+s2c	0x2465af	2385327	 .��%!
+s2c	0x2466e5	2385637	 .��%!
+s2c	0x24699e	2386334	�= .��%!
+s2c	0x246cf3	2387187	 .��J%!
+s2c	0x246df6	2387446	� .#%!
+s2c	0x246f44	2387780	� .��%!
+s2c	0x24742d	2389037	������
+s2c	0x247824	2390052	�A .J���
+s2c	0x247988	2390408	�. ��
+s2c	0x247baa	2390954	 .��
+s2c	0x247d7a	2391418	 .��
+s2c	0x247edc	2391772	�= .��
+s2c	0x248285	2392709	 .��J
+s2c	0x2483e1	2393057	� .#�
+s2c	0x24852c	2393388	� .��
+s2c	0x24899c	2394524	������
+s2c	0x248c60	2395232	� .��%!
+s2c	0x248e0c	2395660	�A .J���
+s2c	0x248f6c	2396012	�. ��%!
+s2c	0x249086	2396294	 .%!
+s2c	0x249194	2396564	 .��%!
+s2c	0x2492bb	2396859	 .��%!
+s2c	0x249523	2397475	�= .��%!
+s2c	0x249888	2398344	 .��J%!
+s2c	0x24998b	2398603	� .#�%!
+s2c	0x249b74	2399092	� .��%!
+s2c	0x249f2e	2400046	�����
+s2c	0x249f3a	2400058	��O��
+s2c	0x24a1d7	2400727	� .��
+s2c	0x24a32f	2401071	�A .J���
+s2c	0x24a4b5	2401461	�. ��
+s2c	0x24a74a	2402122	 .��퇚
+s2c	0x24a8f8	2402552	 .��
+s2c	0x24abb1	2403249	�= .��
+s2c	0x24aebb	2404027	 .��J
+s2c	0x24afaa	2404266	� .#�
+s2c	0x24b2e1	2405089	� .��
+s2c	0x24bb45	2407237	����
+s2c	0x24be10	2407952	� .��%!
+s2c	0x24bfea	2408426	�A .��
+s2c	0x24c136	2408758	�. ��%!
+s2c	0x24c246	2409030	 .%!
+s2c	0x24c389	2409353	 .�%!
+s2c	0x24c4d0	2409680	 .��%!
+s2c	0x24c712	2410258	�= .��%!
+s2c	0x24d35f	2413407	 .J%!
+s2c	0x24d462	2413666	� .#�%!
+s2c	0x24d89a	2414746	������O
+s2c	0x24d8b0	2414768	튈�
+s2c	0x24dc1d	2415645	� .��
+s2c	0x24dd7a	2415994	�A .��
+s2c	0x24dee4	2416356	�. ��
+s2c	0x24e216	2417174	 .��
+s2c	0x24e503	2417923	�= .��
+s2c	0x24e8e6	2418918	� .#�
+s2c	0x24ea44	2419268	� .��%!
+s2c	0x24ee91	2420369	�����O
+s2c	0x24f208	2421256	� .��%!
+s2c	0x24f3ab	2421675	�A .��
+s2c	0x24f52c	2422060	�. %!#
+s2c	0x24f691	2422417	 .%!
+s2c	0x24f780	2422656	 .�%!
+s2c	0x24f8f3	2423027	 .��%!
+s2c	0x24fd6c	2424172	� .��
+s2c	0x250276	2425462	�����O
+s2c	0x25128d	2429581	� .��
+s2c	0x251418	2429976	�A .
+s2c	0x25167d	2430589	�. #
+s2c	0x251783	2430851	 .��
+s2c	0x2518a9	2431145	 .���
+s2c	0x2519d5	2431445	 .��
+s2c	0x251b8e	2431886	�= .��%!
+s2c	0x251f1e	2432798	 .J��%!
+s2c	0x252021	2433057	� .#�%!
+s2c	0x2521f8	2433528	� .��%!
+s2c	0x252615	2434581	����
+s2c	0x252909	2435337	� .��%!
+s2c	0x252a3e	2435646	�A .
+s2c	0x252a4c	2435660	���%!
+s2c	0x252e2d	2436653	�= .��
+s2c	0x253186	2437510	 .��
+s2c	0x25326b	2437739	� .#�
+s2c	0x253401	2438145	� .��
+s2c	0x253767	2439015	����
+s2c	0x253a9a	2439834	� .��
+s2c	0x253b89	2440073	�A .
+s2c	0x254326	2442022	�=��
+s2c	0x254ba1	2444193	����
+s2c	0x25501c	2445340	�AJ���
+s2c	0x255904	2447620	����l
+s2c	0x25655e	2450782	����l
+s2c	0x256f75	2453365	ሊ)
+s2c	0x2573ff	2454527	����l
+s2c	0x257cd5	2456789	�A��
+s2c	0x258373	2458483	��# 
+s2c	0x2584ae	2458798	ሊ)
+s2c	0x25877f	2459519	���툯
+s2c	0x2591b6	2462134	���툯
+s2c	0x2597a8	2463656	%! .
+s2c	0x2598d1	2463953	��%! .
+s2c	0x2599d4	2464212	���%! .
+s2c	0x259b33	2464563	��%! .
+s2c	0x259cf7	2465015	�=��%! .
+s2c	0x259fb8	2465720	��J%! .
+s2c	0x25a146	2466118	��# %!.
+s2c	0x25a2a2	2466466	ሊ)
+s2c	0x25a2ac	2466476	%! .
+s2c	0x25a59f	2467231	���툯
+s2c	0x25ba95	2472597	�%! .��
+s2c	0x25bdc8	2473416	%! .��
+s2c	0x25bfe0	2473952	�# .��
+s2c	0x25c0e6	2474214	 .��
+s2c	0x25c220	2474528	� .��
+s2c	0x25c3c2	2474946	 .��
+s2c	0x25c571	2475377	�= .��
+s2c	0x25c8ea	2476266	J .��
+s2c	0x25c9f8	2476536	��# .
+s2c	0x25cb72	2476914	 .��
+s2c	0x25cefc	2477820	������
+s2c	0x25d42c	2479148	� .��
+s2c	0x25d553	2479443	 .��
+s2c	0x25d6de	2479838	�# .��
+s2c	0x25d836	2480182	 .��%!
+s2c	0x25d939	2480441	� .��%!
+s2c	0x25da9f	2480799	 .��%!
+s2c	0x25dd1d	2481437	�= .��%!
+s2c	0x25e023	2482211	J .��%!
+s2c	0x25e175	2482549	��# .%!
+s2c	0x25e2e3	2482915	 .��%!
+s2c	0x25e67d	2483837	����
+s2c	0x25ea32	2484786	�# .��
+s2c	0x25eba3	2485155	 .��
+s2c	0x25ec92	2485394	 .��
+s2c	0x25eea2	2485922	 .��
+s2c	0x25f08e	2486414	�= .��
+s2c	0x25f361	2487137	J .��
+s2c	0x25f450	2487376	��# .
+s2c	0x25f5b8	2487736	 .��
+s2c	0x25fc84	2489476	����
+s2c	0x25ff01	2490113	� .��%!
+s2c	0x260054	2490452	 .��%!
+s2c	0x2601d1	2490833	�# .��
+s2c	0x2605ee	2491886	 .��%!
+s2c	0x2607f0	2492400	 .��%!
+s2c	0x2609b7	2492855	 .��%!
+s2c	0x260c3e	2493502	�= .��%!
+s2c	0x260f4d	2494285	 .��%!
+s2c	0x261046	2494534	��# .%!
+s2c	0x261267	2495079	 .��%!
+s2c	0x261618	2496024	����
+s2c	0x261a8f	2497167	� .��
+s2c	0x261c22	2497570	 .��
+s2c	0x261d54	2497876	�# .��
+s2c	0x261e71	2498161	 .��
+s2c	0x261f60	2498400	 .��
+s2c	0x26204b	2498635	 .��
+s2c	0x26222f	2499119	�= .��
+s2c	0x262577	2499959	 .��J
+s2c	0x262666	2500198	��# .
+s2c	0x2627c5	2500549	 .��
+s2c	0x262cd8	2501848	����
+s2c	0x262ce2	2501858	�O��
+s2c	0x26308d	2502797	� .��%!
+s2c	0x263214	2503188	 .��%!
+s2c	0x263391	2503569	�# .��%!
+s2c	0x2634ab	2503851	 .��%!
+s2c	0x26361c	2504220	 .��%!
+s2c	0x2637cf	2504655	 .��%!
+s2c	0x263979	2505081	�= .��%!
+s2c	0x263ca4	2505892	 .��J%!
+s2c	0x263da7	2506151	��# .%!
+s2c	0x263efb	2506491	 .��%!
+s2c	0x26433c	2507580	����
+s2c	0x264350	2507600	툾��
+s2c	0x264668	2508392	� .��
+s2c	0x264821	2508833	 .��
+s2c	0x264953	2509139	�# .��
+s2c	0x264a77	2509431	 .��
+s2c	0x264b7e	2509694	 .��
+s2c	0x264cdb	2510043	 .��
+s2c	0x264f89	2510729	�= .��
+s2c	0x26531e	2511646	 .��J
+s2c	0x265474	2511988	��# .
+s2c	0x26557d	2512253	�) .��
+s2c	0x2659bd	2513341	����
+s2c	0x2659cf	2513359	툊�
+s2c	0x265cd3	2514131	� .��%!
+s2c	0x265e4f	2514511	�A .��
+s2c	0x265fb9	2514873	� .��%!
+s2c	0x26611d	2515229	 .��%!
+s2c	0x266220	2515488	 .��%!
+s2c	0x2663dc	2515932	 .��%!
+s2c	0x266646	2516550	�= .��
+s2c	0x266c90	2518160	����
+s2c	0x266f32	2518834	� .��
+s2c	0x2671b9	2519481	�A .��
+s2c	0x267379	2519929	� .��
+s2c	0x267490	2520208	 .��
+s2c	0x2675ed	2520557	 .��
+s2c	0x2676d8	2520792	 .��
+s2c	0x267928	2521384	�= .��
+s2c	0x267c27	2522151	 .��J%!
+s2c	0x267d2a	2522410	��# .%!
+s2c	0x267f10	2522896	�) .��%!
+s2c	0x26849d	2524317	����
+s2c	0x2687a8	2525096	� .��%!
+s2c	0x268958	2525528	� .��
+s2c	0x269ff1	2531313	�= .
+s2c	0x26a350	2532176	 .J��
+s2c	0x26a477	2532471	��# .
+s2c	0x26a6e2	2533090	�) .
+s2c	0x26aa71	2534001	����
+s2c	0x26ae4b	2534987	� .��
+s2c	0x26afcf	2535375	�A .
+s2c	0x26afdd	2535389	���%!
+s2c	0x26b139	2535737	� .��%!
+s2c	0x26b28b	2536075	 .��%!
+s2c	0x26b38e	2536334	 .��%!
+s2c	0x26b534	2536756	��%!
+s2c	0x26b768	2537320	�= .
+s2c	0x26b772	2537330	'��%!
+s2c	0x26baab	2538155	 .J��%!
+s2c	0x26bbae	2538414	��# .%!
+s2c	0x26bd21	2538785	�) .
+s2c	0x26bd2b	2538795	��%!
+s2c	0x26c23a	2540090	����
+s2c	0x26c5a2	2540962	�A .
+s2c	0x26c5ac	2540972	J���
+s2c	0x26c721	2541345	� .��
+s2c	0x26c84f	2541647	 .��
+s2c	0x26c93e	2541886	 .��
+s2c	0x26cc4d	2542669	�= .
+s2c	0x26cfa6	2543526	 .J��
+s2c	0x26d0b4	2543796	��# .
+s2c	0x26d724	2545444	����
+s2c	0x26dab8	2546360	� .��%!
+s2c	0x26dc24	2546724	�A .
+s2c	0x26dc2e	2546734	J���%!
+s2c	0x26ddeb	2547179	� .��%!
+s2c	0x26defb	2547451	 .��%!
+s2c	0x26e050	2547792	 .��%!
+s2c	0x26e19e	2548126	��%!
+s2c	0x26e617	2549271	�= .'��%!
+s2c	0x26eb8f	2550671	 .J��%!
+s2c	0x26ec92	2550930	��# .%!
+s2c	0x26ee34	2551348	��%!
+s2c	0x26f25f	2552415	����
+s2c	0x26f5d2	2553298	� .��
+s2c	0x26f705	2553605	�A .
+s2c	0x26f8a5	2554021	� .��
+s2c	0x26f9c0	2554304	 .��
+s2c	0x26fb1d	2554653	 .��
+s2c	0x26fe4b	2555467	� .'��
+s2c	0x270132	2556210	 .J��
+s2c	0x270256	2556502	�� .#
+s2c	0x2707fa	2557946	��t
+s2c	0x270baf	2558895	� .��%!
+s2c	0x270d08	2559240	�A .
+s2c	0x270d12	2559250	��%!
+s2c	0x270e87	2559623	� .��%!
+s2c	0x270fab	2559915	 .��%!
+s2c	0x2710e5	2560229	 .��%!
+s2c	0x271226	2560550	 .��%!
+s2c	0x27141e	2561054	� .'��
+s2c	0x27178e	2561934	 .��%!
+s2c	0x2718be	2562238	�� .#%!
+s2c	0x271a06	2562566	��%!
+s2c	0x271e4d	2563661	��t
+s2c	0x27216d	2564461	� .��
+s2c	0x2722d0	2564816	�A .
+s2c	0x2724c7	2565319	� .��
+s2c	0x272619	2565657	 .��
+s2c	0x272720	2565920	 .��
+s2c	0x272843	2566211	 .��
+s2c	0x272aaf	2566831	� .'��
+s2c	0x272db5	2567605	 .��J
+s2c	0x272ed9	2567897	�� .#
+s2c	0x2733e9	2569193	��tOl
+s2c	0x273659	2569817	� .��%!
+s2c	0x2737f7	2570231	�A .��J
+s2c	0x273998	2570648	� .��
+s2c	0x273ada	2570970	 .��%!
+s2c	0x273bdd	2571229	 .��%!
+s2c	0x273d59	2571609	 .��%!
+s2c	0x2741e8	2572776	� .��
+s2c	0x274572	2573682	�tO
+s2c	0x27499b	2574747	� .��
+s2c	0x274bd6	2575318	�A .��J
+s2c	0x274dae	2575790	� .��
+s2c	0x274ebe	2576062	 .��
+s2c	0x274fad	2576301	 .��
+s2c	0x27511f	2576671	 .��
+s2c	0x275352	2577234	� .'��
+s2c	0x2756bf	2578111	 .��J%!
+s2c	0x2757fa	2578426	�� .#%!
+s2c	0x275982	2578818	� .��
+s2c	0x276042	2580546	� .��%!
+s2c	0x276207	2580999	� .��
+s2c	0x2765a6	2581926	� .'��
+s2c	0x27692e	2582830	 .��J
+s2c	0x276a35	2583093	�� .#
+s2c	0x276b42	2583362	� .��
+s2c	0x2777f7	2586615	� .��
+s2c	0x277919	2586905	�A .��J�
+s2c	0x277ae2	2587362	� .��%!
+s2c	0x277c22	2587682	 .��%!
+s2c	0x277d25	2587941	 .��%!
+s2c	0x277e9b	2588315	 .��%!
+s2c	0x2780b8	2588856	� .'��
+s2c	0x278552	2590034	 .��J%!
+s2c	0x278655	2590293	�� .#%!
+s2c	0x2787a9	2590633	� .��
+s2c	0x278ee6	2592486	�A .��J�
+s2c	0x279032	2592818	� .��
+s2c	0x27914c	2593100	 .��
+s2c	0x27923b	2593339	 .��
+s2c	0x27938a	2593674	 .��
+s2c	0x27962c	2594348	� .'��
+s2c	0x2799d0	2595280	 .��J
+s2c	0x279abf	2595519	�� .#
+s2c	0x279c26	2595878	� .��
+s2c	0x27a787	2598791	� .��%!
+s2c	0x27a8bc	2599100	�A .��
+s2c	0x27aa08	2599432	� .��
+s2c	0x27ab55	2599765	 .��%!
+s2c	0x27acc4	2600132	 .��%!퇚
+s2c	0x27ae02	2600450	 .��%!
+s2c	0x27affc	2600956	� .'��
+s2c	0x27b2fb	2601723	 .��J%!
+s2c	0x27b436	2602038	�� .#%!
+s2c	0x27b5a7	2602407	� .��
+s2c	0x27d05e	2609246	� .��
+s2c	0x27d17f	2609535	�A .
+s2c	0x27d3e5	2610149	 .��
+s2c	0x27d6b6	2610870	 .��
+s2c	0x27d8ce	2611406	� .'=
+s2c	0x27dbc3	2612163	 .J��
+s2c	0x27dcb2	2612402	�� .#
+s2c	0x27e65f	2614879	� .��%!
+s2c	0x27e80d	2615309	�A .
+s2c	0x27e817	2615319	��%!
+s2c	0x27ead1	2616017	 .��%!
+s2c	0x27ebd4	2616276	 .�%!
+s2c	0x27ed24	2616612	 .��%!
+s2c	0x27eedb	2617051	� .=
+s2c	0x27eee7	2617063	��%!
+s2c	0x27f1ee	2617838	 .J��%!
+s2c	0x27f2f1	2618097	�� .#%!
+s2c	0x27f4a4	2618532	��%!
+s2c	0x27fc42	2620482	� .��
+s2c	0x27fdb2	2620850	�A .
+s2c	0x28003b	2621499	 .��
+s2c	0x280225	2621989	 .��
+s2c	0x280536	2622774	� .=��
+s2c	0x280833	2623539	 .J��
+s2c	0x280922	2623778	�� .#
+s2c	0x2811d4	2626004	� .��%!
+s2c	0x281340	2626368	�A .��J
+s2c	0x2814f3	2626803	� .#%!
+s2c	0x2815f9	2627065	 .��%!
+s2c	0x281702	2627330	 .�%!
+s2c	0x28186a	2627690	 .��%!
+s2c	0x281c24	2628644	 .��
+s2c	0x28249b	2630811	� .��
+s2c	0x2826e3	2631395	�A .��J
+s2c	0x282839	2631737	� .#
+s2c	0x282949	2632009	 .��
+s2c	0x282bd0	2632656	 .��
+s2c	0x282e0b	2633227	� .=��%!
+s2c	0x28314f	2634063	 .��J%!
+s2c	0x283252	2634322	�� .#%!
+s2c	0x2833cc	2634700	��%!
+s2c	0x283cb0	2636976	� .��%!
+s2c	0x283e30	2637360	�A .��J�
+s2c	0x283fb3	2637747	� .#
+s2c	0x28407b	2637947	<0><1:18>
+s2c	0x284208	2638344	� .=��
+s2c	0x284513	2639123	 .��J
+s2c	0x284602	2639362	�� .#
+s2c	0x2854ea	2643178	� .��
+s2c	0x285605	2643461	�A .��J�
+s2c	0x2857d3	2643923	� .#
+s2c	0x2858e0	2644192	 .��%!
+s2c	0x285a4b	2644555	 .�%!
+s2c	0x285b81	2644865	 .��%!
+s2c	0x285d21	2645281	� .=��%!
+s2c	0x28604d	2646093	 .��J%!
+s2c	0x286199	2646425	�� .%!#
+s2c	0x286318	2646808	��%!
+s2c	0x286aa1	2648737	�A .��J�
+s2c	0x286c43	2649155	� .#
+s2c	0x287038	2650168	 .��
+s2c	0x2871a0	2650528	� .=��
+s2c	0x287514	2651412	 .��J
+s2c	0x287603	2651651	�� .#
+s2c	0x287e5c	2653788	�A��
+s2c	0x288048	2654280	<0><0:14>
+s2c	0x288484	2655364	�=��
+s2c	0x288853	2656339	�� #
+s2c	0x28acba	2665658	�=ӈ�
+s2c	0x28cbad	2673581	<0><1:33>
+s2c	0x28e3a6	2679718	�� #
+s2c	0x28eb89	2681737	�%! .
+s2c	0x28ed5a	2682202	%! .
+s2c	0x28ee82	2682498	%! .
+s2c	0x28eff7	2682871	���%! .
+s2c	0x28f1cf	2683343	��%! .
+s2c	0x28f493	2684051	�=��%! .
+s2c	0x28f7d5	2684885	J��%! .
+s2c	0x28f8d8	2685144	�� #
+s2c	0x28fa59	2685529	%! .
+s2c	0x29008f	2687119	ሊ%! .
+s2c	0x290619	2688537	�� .
+s2c	0x29078d	2688909	�� .
+s2c	0x2909a9	2689449	�=�� .
+s2c	0x290c68	2690152	�� .
+s2c	0x290d6c	2690412	�� #
+s2c	0x290f38	2690872	ሊ)
+s2c	0x2913a5	2692005	����O
+s2c	0x291810	2693136	ሊ .
+s2c	0x2918ff	2693375	�A��J� .%!
+s2c	0x291a65	2693733	�� .%!
+s2c	0x291bbb	2694075	 .%!
+s2c	0x291cf9	2694393	�� .%!
+s2c	0x291e8a	2694794	�� .%!
+s2c	0x2920f2	2695410	�=�� .%!
+s2c	0x292448	2696264	�� .J%!
+s2c	0x29254b	2696523	�� #
+s2c	0x29274c	2697036	ሊ)
+s2c	0x292756	2697046	 .%!
+s2c	0x292b2d	2698029	����O
+s2c	0x292f5e	2699102	�A��J� .
+s2c	0x2930f4	2699508	�#�� .
+s2c	0x293219	2699801	�� .
+s2c	0x29334f	2700111	�� .
+s2c	0x2934c7	2700487	�� .
+s2c	0x29369e	2700958	�=�� .
+s2c	0x293966	2701670	�� .J
+s2c	0x293a6d	2701933	�� #.
+s2c	0x293bec	2702316	ሊ)
+s2c	0x294205	2703877	����
+s2c	0x294581	2704769	ሊ .%!
+s2c	0x2946dc	2705116	�A�� .
+s2c	0x2948f4	2705652	�#�� .
+s2c	0x294a86	2706054	�� .%!
+s2c	0x294bdf	2706399	�� .%!
+s2c	0x294d5c	2706780	�� .%!
+s2c	0x294ec8	2707144	�=�� .%!
+s2c	0x29519b	2707867	�� .J%!
+s2c	0x29530d	2708237	�� #.%!
+s2c	0x295463	2708579	ሊ)
+s2c	0x29546d	2708589	 .%!
+s2c	0x295829	2709545	����
+s2c	0x296f67	2715495	� .��
+s2c	0x297090	2715792	�A .
+s2c	0x29733e	2716478	 .��
+s2c	0x2974de	2716894	 .��
+s2c	0x2975e1	2717153	 .��
+s2c	0x2977de	2717662	�= .��
+s2c	0x297b05	2718469	 .J��
+s2c	0x297bf4	2718708	�� #.
+s2c	0x297d83	2719107	 .��
+s2c	0x29822f	2720303	�����
+s2c	0x29861a	2721306	� .��%!
+s2c	0x298789	2721673	�A .
+s2c	0x298793	2721683	��%!
+s2c	0x298948	2722120	��%!
+s2c	0x298a7a	2722426	 .��%!
+s2c	0x298bb4	2722740	 .��%!
+s2c	0x298d56	2723158	 .��%!
+s2c	0x298f83	2723715	�= .��%!
+s2c	0x2992a1	2724513	 .J��%!
+s2c	0x2993a4	2724772	�� #.%!
+s2c	0x2994cc	2725068	 .��%!
+s2c	0x299952	2726226	�����
+s2c	0x299bfe	2726910	� .��
+s2c	0x299d24	2727204	�A .
+s2c	0x29a1cf	2728399	 .��
+s2c	0x29a2fa	2728698	 .��
+s2c	0x29a41c	2728988	 .��
+s2c	0x29a782	2729858	�= .��
+s2c	0x29aa7b	2730619	 .J��
+s2c	0x29ab6a	2730858	�� #.
+s2c	0x29ac87	2731143	�) .��
+s2c	0x29b092	2732178	�����
+s2c	0x29b09e	2732190	�t�
+s2c	0x29b406	2733062	� .��%!
+s2c	0x29b58f	2733455	�A .
+s2c	0x29b733	2733875	��%!
+s2c	0x29bb7c	2734972	 .��%!
+s2c	0x29bea3	2735779	 .��%!
+s2c	0x29bfa2	2736034	 .��%!
+s2c	0x29c755	2738005	�����
+s2c	0x29c761	2738017	�t�
+s2c	0x29cb4f	2739023	� .��
+s2c	0x29cdc8	2739656	�A .
+s2c	0x29d04f	2740303	 .��
+s2c	0x29d152	2740562	 .��
+s2c	0x29d260	2740832	 .��
+s2c	0x29d3b9	2741177	�= .��%!
+s2c	0x29d73a	2742074	 .J��%!
+s2c	0x29d872	2742386	� .#%!
+s2c	0x29d9e9	2742761	�) .��%!
+s2c	0x29de21	2743841	�����
+s2c	0x29de2d	2743853	�t�
+s2c	0x29e128	2744616	� .��%!
+s2c	0x29e4c5	2745541	�= .��
+s2c	0x29e7bb	2746299	 .J��
+s2c	0x29e8c5	2746565	� .#
+s2c	0x29ea93	2747027	�) .��
+s2c	0x29ee34	2747956	�������t�
+s2c	0x29f1b5	2748853	� .��
+s2c	0x29f32a	2749226	�A .
+s2c	0x29f334	2749236	��J�%!
+s2c	0x29f606	2749958	 .��%!
+s2c	0x29f796	2750358	 .��%!
+s2c	0x29f8b8	2750648	 .��%!
+s2c	0x29fa21	2751009	�= .��%!
+s2c	0x29fd9c	2751900	 .J��%!
+s2c	0x29fed4	2752212	� .#%!
+s2c	0x2a007b	2752635	�) .��%!
+s2c	0x2a040c	2753548	�������t�
+s2c	0x2a0790	2754448	�A .��J�
+s2c	0x2a0a00	2755072	 .��
+s2c	0x2a0b29	2755369	 .��
+s2c	0x2a0d14	2755860	 .��
+s2c	0x2a0eda	2756314	�= .��
+s2c	0x2a1189	2757001	 .��
+s2c	0x2a126e	2757230	� .#
+s2c	0x2a13cd	2757581	� .��
+s2c	0x2a189b	2758811	������t�
+s2c	0x2a1bb9	2759609	� .��%!
+s2c	0x2a1d12	2759954	�A .��
+s2c	0x2a2021	2760737	 .��%!
+s2c	0x2a217a	2761082	 .��%!
+s2c	0x2a227d	2761341	 .��%!
+s2c	0x2a24d9	2761945	�= .��%!
+s2c	0x2a27cd	2762701	 .��J%!
+s2c	0x2a28d0	2762960	� .#%!
+s2c	0x2a2a69	2763369	� .��%!
+s2c	0x2a2e4c	2764364	������t�
+s2c	0x2a32e9	2765545	� .��
+s2c	0x2a33f0	2765808	�A .��
+s2c	0x2a366d	2766445	 .��
+s2c	0x2a3770	2766704	 .��
+s2c	0x2a4a42	2771522	 .��
+s2c	0x2a4e11	2772497	�= .��
+s2c	0x2a5181	2773377	 .J��
+s2c	0x2a5289	2773641	� .#��
+s2c	0x2a53bb	2773947	� .��
+s2c	0x2a5894	2775188	������
+s2c	0x2a5c55	2776149	� .��%!
+s2c	0x2a5d8f	2776463	�A .
+s2c	0x2a5d99	2776473	��%!J
+s2c	0x2a600e	2777102	#��%!
+s2c	0x2a6168	2777448	 .��%!
+s2c	0x2a62d9	2777817	 .��%!
+s2c	0x2a6446	2778182	 .��%!
+s2c	0x2a65e9	2778601	�= .��%!
+s2c	0x2a68bc	2779324	 .J��%!
+s2c	0x2a69bf	2779583	� .#��%!
+s2c	0x2a6b10	2779920	� .��%!
+s2c	0x2a7047	2781255	�����
+s2c	0x2a73e4	2782180	� .��
+s2c	0x2a7536	2782518	�A .
+s2c	0x2a77e2	2783202	 .��
+s2c	0x2a7958	2783576	 .��
+s2c	0x2a7a69	2783849	 .��
+s2c	0x2a7da1	2784673	�= .��
+s2c	0x2a80e2	2785506	 .J��
+s2c	0x2a81d1	2785745	� .#��
+s2c	0x2a830e	2786062	� .��
+s2c	0x2a86bf	2787007	�����
+s2c	0x2a8a56	2787926	� .��%!
+s2c	0x2a8b90	2788240	�A .
+s2c	0x2a8d86	2788742	#��%!
+s2c	0x2a8ee0	2789088	 .��%!
+s2c	0x2a903e	2789438	 .��%!
+s2c	0x2a913d	2789693	 .��%!
+s2c	0x2a9f37	2793271	�����
+s2c	0x2aa1d6	2793942	� .��
+s2c	0x2aa3ed	2794477	�A .
+s2c	0x2aa6f8	2795256	 .��
+s2c	0x2aa820	2795552	 .��
+s2c	0x2aa92a	2795818	 .��
+s2c	0x2aabca	2796490	�= .��%!
+s2c	0x2aaec5	2797253	 .J��%!
+s2c	0x2aafc8	2797512	� .#��%!
+s2c	0x2ab1e3	2798051	� .��%!
+s2c	0x2ab615	2799125	����
+s2c	0x2ab96d	2799981	� .��%!
+s2c	0x2aba70	2800240	�A .
+s2c	0x2aba7a	2800250	��J�
+s2c	0x2abfa2	2801570	�= .��
+s2c	0x2ac2d6	2802390	 .J��
+s2c	0x2ac3c5	2802629	� .#��
+s2c	0x2ac535	2802997	� .��
+s2c	0x2ac95c	2804060	����
+s2c	0x2acd2d	2805037	� .��
+s2c	0x2acebd	2805437	�A .
+s2c	0x2acec7	2805447	��J�%!
+s2c	0x2ad1fa	2806266	 .��%!
+s2c	0x2ad3a2	2806690	 .��%!
+s2c	0x2ad56e	2807150	 .��%!
+s2c	0x2ad6c6	2807494	�= .��%!
+s2c	0x2ada7c	2808444	 .J��%!
+s2c	0x2adb7f	2808703	� .#��%!
+s2c	0x2adcdf	2809055	� .��%!
+s2c	0x2ae067	2809959	����
+s2c	0x2ae4a9	2811049	�A .��
+s2c	0x2ae705	2811653	 .��
+s2c	0x2ae876	2812022	 .��
+s2c	0x2ae986	2812294	 .��
+s2c	0x2aeb34	2812724	�= .��
+s2c	0x2aee3e	2813502	 .J��
+s2c	0x2aef2d	2813741	� .#��
+s2c	0x2af040	2814016	� .��
+s2c	0x2af675	2815605	����
+s2c	0x2af978	2816376	� .��%!
+s2c	0x2afa8f	2816655	�A .��
+s2c	0x2afdcd	2817485	 .��%!
+s2c	0x2aff4d	2817869	 .��%!
+s2c	0x2b0095	2818197	 .��%!
+s2c	0x2b0287	2818695	�= .��%!
+s2c	0x2b05ba	2819514	 .J��%!
+s2c	0x2b06bd	2819773	� .#��%!
+s2c	0x2b07d0	2820048	� .��%!
+s2c	0x2b0b31	2820913	����
+s2c	0x2b0f85	2822021	� .��
+s2c	0x2b1173	2822515	�A .��
+s2c	0x2b135d	2823005	� .#��
+s2c	0x2b1460	2823264	 .��
+s2c	0x2b15e9	2823657	 .��
+s2c	0x2b16c0	2823872	 .��
+s2c	0x2b1861	2824289	�= .��
+s2c	0x2b1b48	2825032	 .��
+s2c	0x2b1c2d	2825261	� .#��
+s2c	0x2b1d40	2825536	� .��
+s2c	0x2b260e	2827790	����
+s2c	0x2b2a25	2828837	� .��%!
+s2c	0x2b2b47	2829127	�A .��
+s2c	0x2b2cf5	2829557	� .#��%!
+s2c	0x2b2e16	2829846	 .��%!
+s2c	0x2b2f53	2830163	 .��%!
+s2c	0x2b30c0	2830528	 .��%!
+s2c	0x2b3395	2831253	�= .��%!
+s2c	0x2b36a0	2832032	 .��J%!
+s2c	0x2b37d8	2832344	� .%!#
+s2c	0x2b390e	2832654	� .��%!
+s2c	0x2b3f5a	2834266	� .��
+s2c	0x2b4080	2834560	�A .��
+s2c	0x2b41cf	2834895	� .#��
+s2c	0x2b4309	2835209	 .��
+s2c	0x2b447a	2835578	 .��
+s2c	0x2b45d3	2835923	 .��
+s2c	0x2b485e	2836574	�= .��
+s2c	0x2b4b1d	2837277	 .��J
+s2c	0x2b4c0c	2837516	� .#
+s2c	0x2b4d56	2837846	� .��
+s2c	0x2b5488	2839688	� .��%!
+s2c	0x2b55c2	2840002	�A .��
+s2c	0x2b5725	2840357	� .��%!
+s2c	0x2b583c	2840636	 .��%!
+s2c	0x2b5964	2840932	 .��%!
+s2c	0x2b5a96	2841238	 .��%!
+s2c	0x2b75a9	2848169	��O�
+s2c	0x2b75b5	2848181	lΊt
+s2c	0x2b78da	2848986	� .��
+s2c	0x2b7a4b	2849355	�A .
+s2c	0x2b7e3a	2850362	 .��
+s2c	0x2b7fd2	2850770	 .��
+s2c	0x2b80a9	2850985	 .��
+s2c	0x2b82f5	2851573	�= .��%!
+s2c	0x2b859e	2852254	 .J��%!
+s2c	0x2b86a1	2852513	� .#%!
+s2c	0x2b87a0	2852768	� .��%!
+s2c	0x2b8d3b	2854203	lΊt
+s2c	0x2b918d	2855309	� .��%!
+s2c	0x2b9290	2855568	�A .
+s2c	0x2b929c	2855580	��%!
+s2c	0x2b93e9	2855913	� .��
+s2c	0x2b9690	2856592	�= .��
+s2c	0x2b994f	2857295	 .J��
+s2c	0x2b9a3e	2857534	� .#
+s2c	0x2b9c2b	2858027	� .��
+s2c	0x2b9fbb	2858939	O�l�t
+s2c	0x2ba339	2859833	� .��
+s2c	0x2ba502	2860290	�A .
+s2c	0x2ba6b8	2860728	� .��
+s2c	0x2ba7cf	2861007	 .��%!
+s2c	0x2ba8fa	2861306	 .��%!
+s2c	0x2baa67	2861671	 .��%!
+s2c	0x2bad45	2862405	�= .��%!
+s2c	0x2bb042	2863170	 .J��%!
+s2c	0x2bb145	2863429	� .#%!
+s2c	0x2bb276	2863734	� .��%!
+s2c	0x2bb594	2864532	O�l�t
+s2c	0x2bb9c4	2865604	�A .
+s2c	0x2bbb09	2865929	� .��
+s2c	0x2bbc02	2866178	 .��
+s2c	0x2bbdbe	2866622	 .��
+s2c	0x2bbeef	2866927	 .��
+s2c	0x2bc145	2867525	�= .��
+s2c	0x2bc473	2868339	 .J��
+s2c	0x2bc59a	2868634	� .#
+s2c	0x2bc71e	2869022	� .��
+s2c	0x2bc814	2869268	<0><1:1>
+s2c	0x2bcab6	2869942	O�lt��
+s2c	0x2bce9b	2870939	�A��
+s2c	0x2bd673	2872947	�=��
+s2c	0x2bde73	2874995	�lt��
+s2c	0x2bed6b	2878827	�lt��
+s2c	0x2bfd8e	2882958	�lt��
+s2c	0x2c03f8	2884600	�A��
+s2c	0x2c0d3d	2886973	����t��
+s2c	0x2c196c	2890092	ሊ)
+s2c	0x2c1fd0	2891728	�����
+s2c	0x2c2929	2894121	�=��
+s2c	0x2c2f3d	2895677	�����
+s2c	0x2c32c3	2896579	�A��
+s2c	0x2c39f5	2898421	ሊ)
+s2c	0x2c3ce7	2899175	�����O
+s2c	0x2c4545	2901317	�=��
+s2c	0x2c4ac0	2902720	�����O
+s2c	0x2c503f	2904127	�A��
+s2c	0x2c5049	2904137	%! .
+s2c	0x2c51e4	2904548	ሊ%! .
+s2c	0x2c52f1	2904817	��%! .
+s2c	0x2c5408	2905096	�%! .
+s2c	0x2c55f6	2905590	��%! .
+s2c	0x2c57d3	2906067	�=��
+s2c	0x2c57e3	2906083	%! .
+s2c	0x2c5afc	2906876	��J%! .
+s2c	0x2c5bff	2907135	�#%! .
+s2c	0x2c5d5d	2907485	ሊ)
+s2c	0x2c5d67	2907495	%! .
+s2c	0x2c6267	2908775	�����
+s2c	0x2c65ee	2909678	ሊ%! .
+s2c	0x2c6724	2909988	�A��
+s2c	0x2c6891	2910353	ሊ .
+s2c	0x2c698a	2910602	�� .
+s2c	0x2c6ac4	2910916	� .
+s2c	0x2c6bd7	2911191	�� .
+s2c	0x2c6dfb	2911739	�=��'
+s2c	0x2c7114	2912532	��J .
+s2c	0x2c7238	2912824	� .#
+s2c	0x2c7393	2913171	ሊ)
+s2c	0x2c78b9	2914489	�����
+s2c	0x2c7c9a	2915482	ሊ .
+s2c	0x2c7dc9	2915785	�A��
+s2c	0x2c7f69	2916201	ሊ .
+s2c	0x2c80b7	2916535	�� .%!
+s2c	0x2c81ba	2916794	� .%!
+s2c	0x2c82b0	2917040	�� .%!
+s2c	0x2c8539	2917689	戊' .=%!
+s2c	0x2c8820	2918432	��J .%!
+s2c	0x2c8923	2918691	� .#%!
+s2c	0x2c8a93	2919059	ሊ)
+s2c	0x2c8a9d	2919069	 .%!
+s2c	0x2c8d82	2919810	�����
+s2c	0x2c950e	2921742	�A��
+s2c	0x2c9678	2922104	ሊ .
+s2c	0x2c9771	2922353	�� .
+s2c	0x2c98c3	2922691	� .
+s2c	0x2c9a0b	2923019	�� .
+s2c	0x2c9c61	2923617	戊' .=
+s2c	0x2c9f0a	2924298	��J .
+s2c	0x2ca02e	2924590	� .#
+s2c	0x2ca1e3	2925027	ሊ)
+s2c	0x2ca615	2926101	�����
+s2c	0x2ca931	2926897	ሊ .%!
+s2c	0x2caa6b	2927211	�A��
+s2c	0x2caa75	2927221	 .J�%!
+s2c	0x2cabe6	2927590	ሊ .
+s2c	0x2cad6b	2927979	�� .%!
+s2c	0x2caf13	2928403	� .%!
+s2c	0x2cb0b3	2928819	�� .%!
+s2c	0x2cb276	2929270	戊' .=
+s2c	0x2cb533	2929971	��J .%!
+s2c	0x2cb636	2930230	� .#%!
+s2c	0x2cb7b7	2930615	ሊ)
+s2c	0x2cb7c1	2930625	 .%!
+s2c	0x2cbb97	2931607	�����
+s2c	0x2cc086	2932870	ሊ .
+s2c	0x2cc1de	2933214	�A��
+s2c	0x2cc1e8	2933224	 .J�
+s2c	0x2cc344	2933572	ሊ .
+s2c	0x2cc43d	2933821	�� .
+s2c	0x2cc544	2934084	� .
+s2c	0x2cc647	2934343	�� .
+s2c	0x2cc88b	2934923	戊' .=
+s2c	0x2ccb95	2935701	��J .
+s2c	0x2ccc84	2935940	� .#
+s2c	0x2cce05	2936325	ሊ)
+s2c	0x2cd1bd	2937277	<0><1:16>
+s2c	0x2cd2c0	2937536	�����
+s2c	0x2ce85b	2943067	� .%!��
+s2c	0x2cebc9	2943945	 .J�%!��
+s2c	0x2ced81	2944385	� .%!
+s2c	0x2cee98	2944664	 .%!��
+s2c	0x2cef9b	2944923	� .%!��
+s2c	0x2cf11b	2945307	 .%!��
+s2c	0x2cf37f	2945919	戊' .=
+s2c	0x2cf666	2946662	 .%!
+s2c	0x2cf769	2946921	� .#%!��
+s2c	0x2cf9a5	2947493	 .%!
+s2c	0x2cfe31	2948657	�����
+s2c	0x2d01ea	2949610	� .��
+s2c	0x2d02df	2949855	 .��
+s2c	0x2d052b	2950443	 .��
+s2c	0x2d068d	2950797	� .��
+s2c	0x2d07e8	2951144	 .��
+s2c	0x2d0b56	2952022	�' .=
+s2c	0x2d0ee4	2952932	� .#��
+s2c	0x2d112e	2953518	�) .
+s2c	0x2d151f	2954527	�����
+s2c	0x2d18c7	2955463	� .��%!
+s2c	0x2d1a55	2955861	 .��%!
+s2c	0x2d1b9e	2956190	� .��%!
+s2c	0x2d1d50	2956624	 .��%!
+s2c	0x2d1e67	2956903	� .��%!
+s2c	0x2d1f7a	2957178	 .��%!
+s2c	0x2d2650	2958928	����
+s2c	0x2d2a38	2959928	� .��
+s2c	0x2d2f70	2961264	 .��J
+s2c	0x2d30c3	2961603	� .��
+s2c	0x2d3212	2961938	 .��
+s2c	0x2d34d2	2962642	� .��
+s2c	0x2d3638	2963000	 .��
+s2c	0x2d389f	2963615	�' .=
+s2c	0x2d3b90	2964368	��J%!
+s2c	0x2d3c97	2964631	� .#��%!
+s2c	0x2d3dfb	2964987	�) .
+s2c	0x2d3e05	2964997	��%!
+s2c	0x2d414f	2965839	�����
+s2c	0x2d44ce	2966734	� .��%!
+s2c	0x2d46d5	2967253	� .��
+s2c	0x2d4a02	2968066	�' .=
+s2c	0x2d4d31	2968881	 .��J
+s2c	0x2d4e20	2969120	� .#��
+s2c	0x2d4fd8	2969560	�) .
+s2c	0x2d5308	2970376	�����
+s2c	0x2d56dc	2971356	� .��
+s2c	0x2d582b	2971691	 .��J
+s2c	0x2d59fc	2972156	� .��
+s2c	0x2d5b32	2972466	 .��%!
+s2c	0x2d5cb7	2972855	 .��%!
+s2c	0x2d5eb7	2973367	 .��%!
+s2c	0x2d60d7	2973911	�' .=%!
+s2c	0x2d63a0	2974624	 .��J%!
+s2c	0x2d64a3	2974883	� .#��%!
+s2c	0x2d667e	2975358	�) .
+s2c	0x2d6688	2975368	��%!
+s2c	0x2d6a08	2976264	�����
+s2c	0x2d6df2	2977266	 .��J
+s2c	0x2d6fe7	2977767	� .��
+s2c	0x2d7110	2978064	 .��
+s2c	0x2d7227	2978343	 .��
+s2c	0x2d7323	2978595	 .��
+s2c	0x2d7553	2979155	�' .=
+s2c	0x2d7808	2979848	 .��J
+s2c	0x2d78f7	2980087	� .#��
+s2c	0x2d7fe9	2981865	����
+s2c	0x2d843f	2982975	� .��%!
+s2c	0x2d85a7	2983335	�A .��J�
+s2c	0x2d873d	2983741	� .��%!
+s2c	0x2d888b	2984075	 .��%!
+s2c	0x2d89c5	2984389	 .��%!
+s2c	0x2d8ac4	2984644	 .��%!
+s2c	0x2d8d3f	2985279	� .=%!
+s2c	0x2d9036	2986038	 .��J%!
+s2c	0x2d9139	2986297	� .#��%!
+s2c	0x2d9292	2986642	� .��%!
+s2c	0x2d9693	2987667	����
+s2c	0x2d998c	2988428	� .��
+s2c	0x2d9a7b	2988667	�A .��J�
+s2c	0x2d9cb1	2989233	� .��
+s2c	0x2d9db4	2989492	 .��
+s2c	0x2d9eea	2989802	 .��
+s2c	0x2da06a	2990186	 .��
+s2c	0x2da2c5	2990789	� .=
+s2c	0x2da570	2991472	 .��J
+s2c	0x2da696	2991766	� .#��
+s2c	0x2da806	2992134	� .��
+s2c	0x2dac66	2993254	����
+s2c	0x2daf76	2994038	� .��%!
+s2c	0x2db104	2994436	�A .��
+s2c	0x2db2d9	2994905	� .��%!
+s2c	0x2db41d	2995229	 .��%!
+s2c	0x2db56b	2995563	 .��%!
+s2c	0x2dc82b	3000363	 .%!��
+s2c	0x2dcc27	3001383	� .=%!��
+s2c	0x2dcefa	3002106	 .J%!��
+s2c	0x2dcffd	3002365	� .#��%!
+s2c	0x2dd15e	3002718	%!��
+s2c	0x2dd42f	3003439	<0><1:16>
+s2c	0x2dd635	3003957	����
+s2c	0x2ddb14	3005204	�A .
+s2c	0x2ddc97	3005591	� .��
+s2c	0x2ddd9a	3005850	 .��
+s2c	0x2ddeb1	3006129	 .��
+s2c	0x2de199	3006873	 .��
+s2c	0x2de364	3007332	� .=��
+s2c	0x2de623	3008035	 .J��
+s2c	0x2de747	3008327	� .#
+s2c	0x2defd1	3010513	��%!
+s2c	0x2df0ea	3010794	�A .
+s2c	0x2df0f4	3010804	��%!
+s2c	0x2df284	3011204	� .��%!
+s2c	0x2df391	3011473	 .��%!
+s2c	0x2df4f3	3011827	 .��%!
+s2c	0x2df923	3012899	 .��
+s2c	0x2e018f	3015055	�A .
+s2c	0x2e0446	3015750	� .��
+s2c	0x2e0549	3016009	 .��
+s2c	0x2e064c	3016268	 .��
+s2c	0x2e0742	3016514	 .��%!
+s2c	0x2e0dfd	3018237	� .=��%!
+s2c	0x2e10a6	3018918	 .��J%!
+s2c	0x2e11de	3019230	� .#%!
+s2c	0x2e1333	3019571	��%!
+s2c	0x2e1b9f	3021727	��%!
+s2c	0x2e1ca4	3021988	�A .
+s2c	0x2e1ee0	3022560	� .��
+s2c	0x2e20bd	3023037	 .��
+s2c	0x2e2249	3023433	� .=��
+s2c	0x2e252f	3024175	 .��J
+s2c	0x2e263c	3024444	� .#
+s2c	0x2e2fb0	3026864	� .��
+s2c	0x2e30d1	3027153	�A .
+s2c	0x2e32ea	3027690	� .��
+s2c	0x2e3438	3028024	 .��%!
+s2c	0x2e3586	3028358	 .��%!
+s2c	0x2e368b	3028619	 .��%!
+s2c	0x2e3933	3029299	� .=��%!
+s2c	0x2e3c30	3030064	 .��J%!
+s2c	0x2e3d33	3030323	� .#%!
+s2c	0x2e3ea3	3030691	��%!
+s2c	0x2e4687	3032711	�A .
+s2c	0x2e4691	3032721	��J�
+s2c	0x2e47d6	3033046	� .��
+s2c	0x2e48e3	3033315	 .��
+s2c	0x2e4a73	3033715	 .��
+s2c	0x2e4b5e	3033950	 .��
+s2c	0x2e4d88	3034504	� .=��
+s2c	0x2e5047	3035207	 .��J
+s2c	0x2e5186	3035526	� .#
+s2c	0x2e579c	3037084	����
+s2c	0x2e5a7a	3037818	� .��%!
+s2c	0x2e5c0e	3038222	�A .��J�
+s2c	0x2e5d85	3038597	� .��
+s2c	0x2e5e9c	3038876	 .��%!
+s2c	0x2e5fd4	3039188	 .��%!
+s2c	0x2e61c2	3039682	 .��%!
+s2c	0x2e638a	3040138	� .=��%!
+s2c	0x2e665d	3040861	 .��J%!
+s2c	0x2e6760	3041120	� .#%!
+s2c	0x2e693b	3041595	��%!
+s2c	0x2e6d9d	3042717	����
+s2c	0x2e70b3	3043507	� .��
+s2c	0x2e7224	3043876	�A .��J�
+s2c	0x2e73aa	3044266	� .��
+s2c	0x2e74b7	3044535	 .��
+s2c	0x2e75f1	3044849	 .��
+s2c	0x2e7783	3045251	 .��
+s2c	0x2e7932	3045682	� .=��
+s2c	0x2e7bf1	3046385	 .��J
+s2c	0x2e7ce0	3046624	� .#
+s2c	0x2e835b	3048283	����
+s2c	0x2e86c7	3049159	� .��%!
+s2c	0x2e87fc	3049468	�A .��
+s2c	0x2e894b	3049803	� .��
+s2c	0x2e8a99	3050137	 .��%!
+s2c	0x2e8be1	3050465	 .��%!
+s2c	0x2e8d01	3050753	 .��%!
+s2c	0x2e8f22	3051298	� .=��%!
+s2c	0x2e91f5	3052021	 .��J%!
+s2c	0x2e92f8	3052280	� .#%!
+s2c	0x2e9436	3052598	��%!
+s2c	0x2e9ebe	3055294	����l
+s2c	0x2e9ecc	3055308	��
+s2c	0x2ea381	3056513	� .��
+s2c	0x2ea4c1	3056833	�A .��
+s2c	0x2ea5fc	3057148	� .��
+s2c	0x2ea740	3057472	 .��
+s2c	0x2ea857	3057751	 .��
+s2c	0x2ea92e	3057966	 .��
+s2c	0x2eac06	3058694	� .=��
+s2c	0x2eaede	3059422	 .��J
+s2c	0x2eafcd	3059661	� .#
+s2c	0x2eb4d0	3060944	���l
+s2c	0x2eb87c	3061884	� .��%!
+s2c	0x2eba57	3062359	�A .��
+s2c	0x2ebbdd	3062749	� .��
+s2c	0x2ebcfe	3063038	 .��%!
+s2c	0x2ebecc	3063500	 .��%!
+s2c	0x2ebfe3	3063779	 .��%!
+s2c	0x2ec7a5	3065765	���l
+s2c	0x2eca9c	3066524	� .��
+s2c	0x2ecc0c	3066892	�A .��
+s2c	0x2ecede	3067614	� .��
+s2c	0x2ecfeb	3067883	 .��
+s2c	0x2ed16e	3068270	 .��퇚
+s2c	0x2ed301	3068673	 .��
+s2c	0x2ed51b	3069211	� .=��%!
+s2c	0x2ed7ee	3069934	 .��J%!
+s2c	0x2ed917	3070231	� .#%!
+s2c	0x2edab0	3070640	��%!
+s2c	0x2ef476	3077238	� .%!��
+s2c	0x2ef5ab	3077547	�A .
+s2c	0x2ef5b9	3077561	�%!��
+s2c	0x2efb29	3078953	 .��
+s2c	0x2efd62	3079522	� .=��
+s2c	0x2f006d	3080301	 .��
+s2c	0x2f0166	3080550	� .#
+s2c	0x2f0b07	3083015	� .��
+s2c	0x2f0ca4	3083428	�A .
+s2c	0x2f0e05	3083781	��%!
+s2c	0x2f0f1a	3084058	��%!
+s2c	0x2f1061	3084385	 .�%!
+s2c	0x2f11bd	3084733	 .��%!
+s2c	0x2f144f	3085391	� .=��%!
+s2c	0x2f1722	3086114	 .��J%!
+s2c	0x2f1825	3086373	� .#
+s2c	0x2f182f	3086383	��%!
+s2c	0x2f1990	3086736	��%!
+s2c	0x2f220d	3088909	�A .
+s2c	0x2f2217	3088919	J���
+s2c	0x2f26ea	3090154	 .��
+s2c	0x2f28b8	3090616	� .=��
+s2c	0x2f2ba1	3091361	 .��J
+s2c	0x2f2c90	3091600	� .#
+s2c	0x2f3935	3094837	�AJ���
+s2c	0x2f3ecb	3096267	�=��
+s2c	0x2f46c2	3098306	O���
+s2c	0x2f57fa	3102714	O���
+s2c	0x2f5b47	3103559	�A��
+s2c	0x2f5dd1	3104209	�=���
+s2c	0x2f64af	3105967	���O���
+s2c	0x2f6f51	3108689	�=��
+s2c	0x2f77d9	3110873	������
+s2c	0x2f79ee	3111406	�A��
+s2c	0x2f8318	3113752	�����
+s2c	0x2f8c31	3116081	�# �
+s2c	0x2f8eab	3116715	ሊ)
+s2c	0x2f932a	3117866	�����
+s2c	0x2fba70	3127920	�����
+s2c	0x2fc829	3131433	�����
+s2c	0x2fcc10	3132432	J���
+s2c	0x2fd131	3133745	��%! .
+s2c	0x2fd400	3134464	��%! .
+s2c	0x2fd4f9	3134713	�# �%!.
+s2c	0x2fd71c	3135260	��%! .
+s2c	0x2fda8c	3136140	�����
+s2c	0x2fdde7	3136999	ሊ%! .
+s2c	0x2fdfde	3137502	�AJ���%! .
+s2c	0x2fe2b3	3138227	��%! .
+s2c	0x2fe468	3138664	���%! .
+s2c	0x2fe594	3138964	��%! .
+s2c	0x2fe79b	3139483	�� .
+s2c	0x2fea80	3140224	�� .J
+s2c	0x2feb6f	3140463	�# �.
+s2c	0x2fed15	3140885	�� .
+s2c	0x2ff0fc	3141884	�����
+s2c	0x2ff3f1	3142641	ሊ .
+s2c	0x2ff5ef	3143151	�A�� .
+s2c	0x2ff730	3143472	#�� 
+s2c	0x2ff837	3143735	�� .
+s2c	0x2ffa2a	3144234	��� .
+s2c	0x2ffbd9	3144665	�� .
+s2c	0x2ffd1d	3144989	�� .%!
+s2c	0x2fffec	3145708	�� .J%!
+s2c	0x3000ef	3145967	�# �.%!
+s2c	0x30039c	3146652	�� .%!
+s2c	0x300724	3147556	�����
+s2c	0x300a6e	3148398	ሊ .%!
+s2c	0x300bce	3148750	�A�� .
+s2c	0x300dd3	3149267	#�� %!
+s2c	0x300ef8	3149560	�� .%!
+s2c	0x301023	3149859	�� .
+s2c	0x3012a2	3150498	�� .
+s2c	0x30155d	3151197	�� .J
+s2c	0x30164c	3151436	�# �.
+s2c	0x301773	3151731	�� .
+s2c	0x30229d	3154589	ሊ .
+s2c	0x3025de	3155422	�A�� .
+s2c	0x302851	3156049	#�� 
+s2c	0x302958	3156312	�� .
+s2c	0x302abb	3156667	�� .%!
+s2c	0x302c90	3157136	�� .%!
+s2c	0x302ea5	3157669	�� .%!
+s2c	0x303174	3158388	�� .J%!
+s2c	0x303277	3158647	�# �.%!
+s2c	0x3033aa	3158954	�� .%!
+s2c	0x303b30	3160880	�A�� .
+s2c	0x303cc6	3161286	#�� 
+s2c	0x303eb6	3161782	�� .
+s2c	0x303fec	3162092	�� .
+s2c	0x3042da	3162842	�� .
+s2c	0x304595	3163541	�� .J
+s2c	0x304684	3163780	�# �.
+s2c	0x30485e	3164254	�� .
+s2c	0x304e58	3165784	ሊ .%!
+s2c	0x304f98	3166104	�A�� .
+s2c	0x3051a8	3166632	#�� 
+s2c	0x3052cd	3166925	�� .%!
+s2c	0x3054ac	3167404	�� .%!
+s2c	0x305634	3167796	�� .%!
+s2c	0x305803	3168259	�� .%!
+s2c	0x305b09	3169033	�� .J%!
+s2c	0x305c43	3169347	�# �.%!
+s2c	0x305d85	3169669	�� .%!
+s2c	0x30642b	3171371	ሊ .
+s2c	0x307756	3176278	�A .
+s2c	0x307ad8	3177176	�.#�� 
+s2c	0x307bdb	3177435	 .��
+s2c	0x307d51	3177809	 .��
+s2c	0x307e5b	3178075	 .��
+s2c	0x3080a5	3178661	 .��
+s2c	0x308360	3179360	 .J��
+s2c	0x30846e	3179630	�# �.
+s2c	0x308631	3180081	 .��
+s2c	0x308fa5	3182501	� .��%!
+s2c	0x3090da	3182810	�A .
+s2c	0x3090e4	3182820	J���%!
+s2c	0x30923d	3183165	�.�� 
+s2c	0x309354	3183444	 .��%!
+s2c	0x3094d9	3183833	 .��%!
+s2c	0x309613	3184147	 .��%!
+s2c	0x3098e9	3184873	 .��%!
+s2c	0x309bf0	3185648	 .J��%!
+s2c	0x309cf3	3185907	�# �.%!
+s2c	0x309e98	3186328	�) .��%!
+s2c	0x30a1e0	3187168	����
+s2c	0x30a4b7	3187895	� .��
+s2c	0x30a667	3188327	�A .
+s2c	0x30a671	3188337	J���
+s2c	0x30a864	3188836	�.�� 
+s2c	0x30a95d	3189085	 .��
+s2c	0x30aabf	3189439	 .��
+s2c	0x30abc2	3189698	 .��
+s2c	0x30aef2	3190514	 .��
+s2c	0x30b1ad	3191213	 .J��
+s2c	0x30b2d1	3191505	� �.#
+s2c	0x30b3f2	3191794	�) .��
+s2c	0x30b918	3193112	����
+s2c	0x30b92e	3193134	����
+s2c	0x30bbd6	3193814	� .��%!
+s2c	0x30bced	3194093	�A .
+s2c	0x30bcf7	3194103	J���%!
+s2c	0x30beaf	3194543	�.�� %!
+s2c	0x30bfc6	3194822	 .��%!
+s2c	0x30c0c9	3195081	 .��%!
+s2c	0x30c27b	3195515	 .��%!
+s2c	0x30ce93	3198611	����
+s2c	0x30d22b	3199531	� .��
+s2c	0x30d351	3199825	�A .
+s2c	0x30d467	3200103	<0><1:34>
+s2c	0x30d4b2	3200178	�.�� 
+s2c	0x30d5b5	3200437	 .��
+s2c	0x30d7e3	3200995	 .��
+s2c	0x30d909	3201289	 .��
+s2c	0x30db3e	3201854	 .��%!
+s2c	0x30de37	3202615	 .��%!
+s2c	0x30df65	3202917	� �.#%!
+s2c	0x30e0fa	3203322	�) .��%!
+s2c	0x30e471	3204209	�����
+s2c	0x30e7f3	3205107	� .��%!
+s2c	0x30e937	3205431	�A .
+s2c	0x30e941	3205441	��%!
+s2c	0x30ea83	3205763	�.�� %!
+s2c	0x30ebc7	3206087	 .��%!
+s2c	0x30ee56	3206742	 .��
+s2c	0x30f111	3207441	 .��J
+s2c	0x30f200	3207680	� �.#
+s2c	0x30f3e9	3208169	�) .��
+s2c	0x30fc2e	3210286	� .��
+s2c	0x30fd63	3210595	�A .
+s2c	0x30fec6	3210950	�.�� 
+s2c	0x30ffc9	3211209	 .��
+s2c	0x310189	3211657	 .��%!
+s2c	0x3102be	3211966	 .��%!
+s2c	0x3104db	3212507	 .��
+s2c	0x3107db	3213275	 .��J%!
+s2c	0x3108de	3213534	� �.#%!
+s2c	0x310aee	3214062	� .��%!
+s2c	0x310e96	3214998	��t��
+s2c	0x311266	3215974	�A .��
+s2c	0x3113d4	3216340	�.�� 
+s2c	0x311536	3216694	 .��
+s2c	0x31166e	3217006	 .��
+s2c	0x311969	3217769	 .��
+s2c	0x311c3c	3218492	 .��J
+s2c	0x311d2b	3218731	� �.#
+s2c	0x311eec	3219180	� .��
+s2c	0x312156	3219798	��t��
+s2c	0x3125d4	3220948	� .��%!
+s2c	0x312777	3221367	�A .��
+s2c	0x3128ee	3221742	�.�� 
+s2c	0x312a24	3222052	 .��%!
+s2c	0x312b72	3222386	 .��%!
+s2c	0x312cbc	3222716	 .��%!
+s2c	0x312fa2	3223458	 .��
+s2c	0x31329d	3224221	 .��J%!
+s2c	0x3133a0	3224480	� �.#%!
+s2c	0x3135ff	3225087	� .��%!
+s2c	0x313a29	3226153	��t�l
+s2c	0x313de6	3227110	� .��
+s2c	0x313f6f	3227503	�A .��
+s2c	0x3140dd	3227869	�.�� 
+s2c	0x3141e0	3228128	 .��
+s2c	0x314379	3228537	 .��
+s2c	0x3144ec	3228908	 .��
+s2c	0x315b2f	3234607	 .J��
+s2c	0x315c1e	3234846	� �.#
+s2c	0x315ee9	3235561	� .��
+s2c	0x31625f	3236447	��t�l
+s2c	0x3166aa	3237546	� .��%!
+s2c	0x31684b	3237963	�A .
+s2c	0x316857	3237975	��%!
+s2c	0x316a06	3238406	��%!
+s2c	0x316b4c	3238732	 .��%!
+s2c	0x316c96	3239062	 .��%!
+s2c	0x316de5	3239397	��%!
+s2c	0x317061	3240033	 .'��%!=
+s2c	0x317374	3240820	 .J��%!
+s2c	0x31748f	3241103	� �.#%!
+s2c	0x317691	3241617	� .��%!
+s2c	0x31797f	3242367	��t�l�
+s2c	0x317cdb	3243227	� .��
+s2c	0x317de3	3243491	�A .
+s2c	0x3180ad	3244205	 .��
+s2c	0x318232	3244594	 .��
+s2c	0x3185d3	3245523	 .'��=
+s2c	0x3188a4	3246244	 .J��
+s2c	0x318993	3246483	� �.#
+s2c	0x318c14	3247124	� .��
+s2c	0x318f77	3247991	��t��
+s2c	0x319343	3248963	� .��%!
+s2c	0x3194dd	3249373	�A .
+s2c	0x3194e9	3249385	��%!
+s2c	0x3197e6	3250150	 .��%!
+s2c	0x3198e9	3250409	 .��%!
+s2c	0x3199ee	3250670	��%!
+s2c	0x319d1c	3251484	 .'��=
+s2c	0x31a735	3254069	��t��
+s2c	0x31aa4a	3254858	� .��
+s2c	0x31abed	3255277	�A .
+s2c	0x31ae61	3255905	 .��
+s2c	0x31b027	3256359	 .��
+s2c	0x31b4e1	3257569	 .'��=
+s2c	0x31b772	3258226	 .J��%!
+s2c	0x31b875	3258485	� �.#%!
+s2c	0x31ba16	3258902	� .��%!
+s2c	0x31bc88	3259528	����
+s2c	0x31bf85	3260293	� .��%!
+s2c	0x31c11d	3260701	�A .
+s2c	0x31c445	3261509	 .��%!
+s2c	0x31c5a3	3261859	 .��%!
+s2c	0x31c742	3262274	 .��
+s2c	0x31c90d	3262733	 .'��=
+s2c	0x31cc08	3263496	 .J��
+s2c	0x31ccf7	3263735	� �.#
+s2c	0x31cf1c	3264284	� .��
+s2c	0x31d3b0	3265456	����
+s2c	0x31d75c	3266396	� .��
+s2c	0x31d888	3266696	�A .
+s2c	0x31da82	3267202	�. #
+s2c	0x31db71	3267441	 .��
+s2c	0x31dcab	3267755	 .��
+s2c	0x31de42	3268162	 .��%!
+s2c	0x31e0c4	3268804	 .'��=
+s2c	0x31e37f	3269503	 .��%!
+s2c	0x31e478	3269752	� �.#%!
+s2c	0x31e694	3270292	� .��%!
+s2c	0x31e936	3270966	����
+s2c	0x31ec47	3271751	�A .��J
+s2c	0x31edcc	3272140	�. #
+s2c	0x31ef7c	3272572	 .��
+s2c	0x31f22c	3273260	 .'��=
+s2c	0x31f4fd	3273981	 .��J
+s2c	0x31f5ec	3274220	� �.#
+s2c	0x31f7dd	3274717	� .��
+s2c	0x31ffcc	3276748	� .��%!
+s2c	0x320102	3277058	�A .��J�
+s2c	0x32028d	3277453	�. #%!
+s2c	0x320390	3277712	 .��%!
+s2c	0x3204ff	3278079	 .��퇚%!
+s2c	0x320667	3278439	 .��%!
+s2c	0x320823	3278883	 .'��=
+s2c	0x320b08	3279624	 .��J%!
+s2c	0x320c40	3279936	� �.%!#
+s2c	0x320dc7	3280327	� .��%!
+s2c	0x321154	3281236	������
+s2c	0x321469	3282025	� .��
+s2c	0x32156c	3282284	�A .��J�
+s2c	0x3216f7	3282679	�. #
+s2c	0x321891	3283089	 .��
+s2c	0x321ace	3283662	 .��
+s2c	0x321cb4	3284148	 .'��=
+s2c	0x321f9d	3284893	 .��J
+s2c	0x32208c	3285132	� �.#
+s2c	0x322206	3285510	� .��
+s2c	0x322b12	3287826	�����
+s2c	0x322b1e	3287838	�튈
+s2c	0x322ddc	3288540	� .��%!
+s2c	0x322f85	3288965	�A .��
+s2c	0x3231a1	3289505	�. #%!
+s2c	0x3232a4	3289764	 .��%!
+s2c	0x3233bb	3290043	 .�%!
+s2c	0x32350d	3290381	 .��%!
+s2c	0x32371f	3290911	 .'��=
+s2c	0x323a5a	3291738	 .��J%!
+s2c	0x323b92	3292050	� �.#%!
+s2c	0x323d21	3292449	� .��%!
+s2c	0x323f81	3293057	�����
+s2c	0x3242fc	3293948	� .��
+s2c	0x324484	3294340	�A .��
+s2c	0x3245bc	3294652	�. #
+s2c	0x3246ab	3294891	 .��
+s2c	0x324981	3295617	 .��
+s2c	0x324c98	3296408	 .'��=�
+s2c	0x324f69	3297129	 .��J
+s2c	0x325058	3297368	� �.#
+s2c	0x325283	3297923	� .��
+s2c	0x325756	3299158	�������
+s2c	0x325acb	3300043	� .��%!
+s2c	0x325be6	3300326	�A .��
+s2c	0x325dda	3300826	�. #
+s2c	0x325ee7	3301095	 .��%!
+s2c	0x326035	3301429	 .�%!
+s2c	0x3261ab	3301803	 .��%!
+s2c	0x327c49	3308617	�������
+s2c	0x327faa	3309482	� .��
+s2c	0x3280cb	3309771	�A .
+s2c	0x328206	3310086	�. #��
+s2c	0x328328	3310376	 .��
+s2c	0x3285bf	3311039	 .���
+s2c	0x3286e7	3311335	 .��
+s2c	0x32889b	3311771	 .=ӈ�%!
+s2c	0x328b8e	3312526	 .J��%!
+s2c	0x328ca5	3312805	� �.#%!
+s2c	0x328dff	3313151	� .��%!
+s2c	0x329102	3313922	������
+s2c	0x3294f2	3314930	� .��%!
+s2c	0x32963f	3315263	�A .
+s2c	0x329843	3315779	�. #��%!
+s2c	0x329997	3316119	 .��%!
+s2c	0x329c6b	3316843	 .=��
+s2c	0x329f28	3317544	 .J��
+s2c	0x32a13a	3318074	� �.#
+s2c	0x32a28e	3318414	� .��
+s2c	0x32a516	3319062	������
+s2c	0x32a839	3319865	� .��
+s2c	0x32a9b4	3320244	�A .
+s2c	0x32abaa	3320746	�. #��
+s2c	0x32accf	3321039	 .��
+s2c	0x32bbd0	3324880	�����
+s2c	0x32bfdb	3325915	�A��J
+s2c	0x32c173	3326323	�#��
+s2c	0x32c979	3328377	�����
+s2c	0x32ccca	3329226	�A��J�
+s2c	0x32d929	3332393	�����
+s2c	0x32e253	3334739	ሊ)
+s2c	0x32e4eb	3335403	�����
+s2c	0x32f608	3339784	����
+s2c	0x32fb16	3341078	�A��
+s2c	0x330397	3343255	ሊ)
+s2c	0x3303a1	3343265	%! .
+s2c	0x33077d	3344253	����O
+s2c	0x330ae8	3345128	ሊ%! .
+s2c	0x330c36	3345462	�A��
+s2c	0x330c40	3345472	%! .
+s2c	0x330edd	3346141	%! .
+s2c	0x330fed	3346413	���%! .
+s2c	0x331173	3346803	��%! .
+s2c	0x331392	3347346	=��%! .
+s2c	0x331663	3348067	��J%! .
+s2c	0x3317d9	3348441	��#%! .
+s2c	0x331928	3348776	ሊ)
+s2c	0x331c66	3349606	����
+s2c	0x3335af	3356079	�A��
+s2c	0x33375d	3356509	�#. ��
+s2c	0x333860	3356768	 .��
+s2c	0x333982	3357058	� .��
+s2c	0x333aa9	3357353	 .��
+s2c	0x333d62	3358050	= .��
+s2c	0x33401f	3358751	J .��
+s2c	0x3341e1	3359201	��# .
+s2c	0x3343ad	3359661	��%!
+s2c	0x334732	3360562	����
+s2c	0x334a3f	3361343	��%!
+s2c	0x334bb8	3361720	�A��
+s2c	0x334bc2	3361730	 .%!J
+s2c	0x334da7	3362215	�#. ��%!
+s2c	0x334ee0	3362528	 .��%!
+s2c	0x335051	3362897	 .��%!
+s2c	0x33522c	3363372	 .��%!
+s2c	0x336126	3367206	�A��
+s2c	0x3362ca	3367626	�#. ��
+s2c	0x3363fe	3367934	 .��
+s2c	0x336587	3368327	 .��
+s2c	0x3367e6	3368934	 .���
+s2c	0x336a88	3369608	= .��%!�
+s2c	0x336d98	3370392	J .��%!�
+s2c	0x336eee	3370734	�� .%!#�
+s2c	0x337045	3371077	��%!�
+s2c	0x33777a	3372922	��%!�
+s2c	0x3378d2	3373266	�A�� .J
+s2c	0x337a81	3373697	�#. ���
+s2c	0x337bcd	3374029	 .���
+s2c	0x337d3b	3374395	 .���
+s2c	0x337f8c	3374988	 .����
+s2c	0x3381e1	3375585	= .����
+s2c	0x338511	3376401	J .����
+s2c	0x3386b0	3376816	�� .#��
+s2c	0x338845	3377221	����
+s2c	0x338bcd	3378125	툊�
+s2c	0x338fd2	3379154	� .����
+s2c	0x33910a	3379466	�A�� .J��
+s2c	0x3392d5	3379925	�#. ���
+s2c	0x339476	3380342	 .����%!
+s2c	0x3395c2	3380674	 .����%!
+s2c	0x3396fd	3380989	 .����%!
+s2c	0x339916	3381526	= .����%!
+s2c	0x339bfb	3382267	J .����%!
+s2c	0x339e08	3382792	�� .#��%!
+s2c	0x33a02b	3383339	����%!
+s2c	0x33a3bb	3384251	����
+s2c	0x33a790	3385232	�A�� .J��
+s2c	0x33a8f3	3385587	�#. ����
+s2c	0x33aa0a	3385866	 .����
+s2c	0x33ab67	3386215	 .����
+s2c	0x33aca0	3386528	 .����
+s2c	0x33aec3	3387075	= .����
+s2c	0x33b194	3387796	J .����
+s2c	0x33b2ab	3388075	�� .#��
+s2c	0x33b483	3388547	�) .
+s2c	0x33b48d	3388557	����
+s2c	0x33b8dc	3389660	����
+s2c	0x33bfcd	3391437	� .����%!
+s2c	0x33c2ef	3392239	�A�� .J��
+s2c	0x33c477	3392631	�#. ����
+s2c	0x33c5ac	3392940	 .����%!
+s2c	0x33c6d7	3393239	 .����%!
+s2c	0x33c897	3393687	 .����%!
+s2c	0x33caa0	3394208	= .����%!
+s2c	0x33cd5b	3394907	 .����%!
+s2c	0x33ceeb	3395307	�� .#��%!
+s2c	0x33d04e	3395662	�) .
+s2c	0x33d058	3395672	����%!
+s2c	0x33d433	3396659	t���
+s2c	0x33d75d	3397469	� .����
+s2c	0x33d8fb	3397883	�A�� .�
+s2c	0x33db46	3398470	�#. ����
+s2c	0x33dc5d	3398749	 .����
+s2c	0x33dded	3399149	 .����
+s2c	0x33df0a	3399434	 .����
+s2c	0x33e109	3399945	= .����
+s2c	0x33e42a	3400746	 .����J
+s2c	0x33e555	3401045	�� .#��
+s2c	0x33e891	3401873	�) .����
+s2c	0x33ecdd	3402973	�����
+s2c	0x33efcf	3403727	� .����%!
+s2c	0x33f177	3404151	�A�� .�
+s2c	0x33f331	3404593	�#. ����%!
+s2c	0x33f481	3404929	 .����%!
+s2c	0x33f61e	3405342	 .����%!
+s2c	0x33f77c	3405692	 .����%!
+s2c	0x33f9df	3406303	= .����%!
+s2c	0x33fcc4	3407044	 .����J%!
+s2c	0x33fe01	3407361	�� .#��%!
+s2c	0x3402af	3408559	����
+s2c	0x340650	3409488	� .����
+s2c	0x34190e	3414286	�A .�
+s2c	0x341c88	3415176	�#. ��
+s2c	0x341da9	3415465	 .����
+s2c	0x341ed2	3415762	 .����
+s2c	0x34204e	3416142	 .����
+s2c	0x34256b	3417451	= .����
+s2c	0x342854	3418196	 .��J��
+s2c	0x3429d4	3418580	�� .#��
+s2c	0x342add	3418845	�) .��
+s2c	0x342aeb	3418859	��%!
+s2c	0x342fcf	3420111	����
+s2c	0x342fdb	3420123	t��l
+s2c	0x3431d1	3420625	� .����%!
+s2c	0x343359	3421017	�A .�
+s2c	0x343365	3421029	���%!J
+s2c	0x3435b1	3421617	�#. ��
+s2c	0x3435bf	3421631	��%!
+s2c	0x3436e6	3421926	 .����%!
+s2c	0x3437fd	3422205	 .����%!
+s2c	0x3439c9	3422665	 .����%!
+s2c	0x343edb	3423963	� .��
+s2c	0x3441d1	3424721	����
+s2c	0x3441dd	3424733	t��l
+s2c	0x344689	3425929	� .����
+s2c	0x34491f	3426591	�A .�
+s2c	0x34492b	3426603	���J
+s2c	0x344b09	3427081	�. ��
+s2c	0x344c16	3427350	 .����
+s2c	0x344d50	3427664	 .����
+s2c	0x344ea5	3428005	 .����
+s2c	0x34509a	3428506	= .����%!
+s2c	0x34537f	3429247	 .��J��%!
+s2c	0x34552b	3429675	�� .#��%!
+s2c	0x3456e9	3430121	� .��
+s2c	0x3456f5	3430133	��%!
+s2c	0x345aa2	3431074	����
+s2c	0x345e79	3432057	� .����%!
+s2c	0x3466c1	3434177	= .����
+s2c	0x346968	3434856	 .��J��
+s2c	0x346b27	3435303	�� .#��
+s2c	0x346c7b	3435643	� .��
+s2c	0x346fd3	3436499	����
+s2c	0x34748c	3437708	� .����
+s2c	0x3475df	3438047	�A .�
+s2c	0x3475eb	3438059	���J�%!
+s2c	0x347833	3438643	�. ��#%!
+s2c	0x347976	3438966	 .����%!
+s2c	0x347b12	3439378	 .����%!
+s2c	0x347c78	3439736	 .����%!
+s2c	0x347e6b	3440235	= .����%!
+s2c	0x34818e	3441038	 .��J��%!
+s2c	0x3482dc	3441372	�� .#��%!
+s2c	0x348453	3441747	� .��
+s2c	0x34845f	3441759	��%!
+s2c	0x3488f8	3442936	����t�
+s2c	0x348cc6	3443910	�A .�
+s2c	0x348cd2	3443922	���J�
+s2c	0x348f88	3444616	�. ��#
+s2c	0x349095	3444885	 .����
+s2c	0x3491ac	3445164	 .����
+s2c	0x3492e1	3445473	 .����
+s2c	0x3495be	3446206	= .����
+s2c	0x3498a7	3446951	 .��J��
+s2c	0x3499e1	3447265	�� .#��
+s2c	0x349b48	3447624	� .��
+s2c	0x349f5e	3448670	���툮
+s2c	0x34a1db	3449307	� .����%!
+s2c	0x34a395	3449749	�A .�
+s2c	0x34a3a1	3449761	���J�%!
+s2c	0x34a51d	3450141	�. ��#
+s2c	0x34a63e	3450430	 .����%!
+s2c	0x34a7f6	3450870	 .����%!
+s2c	0x34a93e	3451198	 .����%!
+s2c	0x34ac25	3451941	= .����%!
+s2c	0x34af0a	3452682	 .��J��%!
+s2c	0x34b09e	3453086	�� .#��%!
+s2c	0x34b1e7	3453415	� .��
+s2c	0x34b1f3	3453427	��%!
+s2c	0x34b48d	3454093	����
+s2c	0x34b80f	3454991	� .����
+s2c	0x34b92a	3455274	�A .����
+s2c	0x34bb75	3455861	�. ��#
+s2c	0x34bcc7	3456199	 .����
+s2c	0x34be2e	3456558	 .����
+s2c	0x34bf4b	3456843	 .����
+s2c	0x34c1fd	3457533	= .����
+s2c	0x34c506	3458310	 .��J��
+s2c	0x34c67f	3458687	�� .#��
+s2c	0x34c83f	3459135	� .��
+s2c	0x34cb63	3459939	����
+s2c	0x34cb75	3459957	����
+s2c	0x34cf31	3460913	� .����%!
+s2c	0x34d0cf	3461327	�A .����
+s2c	0x34d2dc	3461852	�. ��#
+s2c	0x34d434	3462196	 .����%!
+s2c	0x34d5cd	3462605	 .����%!
+s2c	0x34d774	3463028	 .����%!
+s2c	0x34d8cb	3463371	= .����%!
+s2c	0x34dbb0	3464112	 .����%!
+s2c	0x34dd20	3464480	�� .��%!#
+s2c	0x34debb	3464891	� .��
+s2c	0x34dec7	3464903	��%!
+s2c	0x34e13a	3465530	����O
+s2c	0x34e4d3	3466451	� .����
+s2c	0x34e60d	3466765	�A .����
+s2c	0x34e803	3467267	�. ��#
+s2c	0x34e906	3467526	 .����
+s2c	0x34eab0	3467952	 .����
+s2c	0x34ec19	3468313	 .����
+s2c	0x350087	3473543	= .����
+s2c	0x350358	3474264	 .��J��
+s2c	0x350706	3475206	� .��#
+s2c	0x350819	3475481	� .��
+s2c	0x350e39	3477049	� .��%!��
+s2c	0x350f9b	3477403	�A .��
+s2c	0x350fad	3477421	�%!��
+s2c	0x35111c	3477788	�. ��#%!��
+s2c	0x351251	3478097	 .��%!��
+s2c	0x35146b	3478635	 .��%!��
+s2c	0x3515b5	3478965	 .��%!��
+s2c	0x35174c	3479372	= .����
+s2c	0x352314	3482388	� .����
+s2c	0x352507	3482887	�A .��
+s2c	0x3526ab	3483307	�. ��#��
+s2c	0x3527c2	3483586	 .����
+s2c	0x352910	3483920	 .����
+s2c	0x352a0f	3484175	 .����
+s2c	0x352c70	3484784	= .����
+s2c	0x352f43	3485507	 .��J��%!
+s2c	0x353158	3486040	� .��#%!
+s2c	0x35327f	3486335	� .��
+s2c	0x35328b	3486347	��%!
+s2c	0x353a9b	3488411	� .����%!
+s2c	0x353c7e	3488894	�. ��#��
+s2c	0x353f77	3489655	= .����
+s2c	0x354274	3490420	 .��J��
+s2c	0x354418	3490840	� .��#
+s2c	0x354aaf	3492527	� .��
+s2c	0x355109	3494153	� .����
+s2c	0x3552d4	3494612	�A .��
+s2c	0x3552e2	3494626	J���%!
+s2c	0x35544b	3494987	�. ��#��
+s2c	0x355580	3495296	 .����
+s2c	0x355764	3495780	 .����%!
+s2c	0x35595d	3496285	 .���%!
+s2c	0x355ba4	3496868	= .���
+s2c	0x355ee0	3497696	 .�J��%!
+s2c	0x3560bd	3498173	� .�#%!
+s2c	0x35621d	3498525	� .�
+s2c	0x356227	3498535	��%!
+s2c	0x3568b9	3500217	� .���
+s2c	0x356a88	3500680	�A .�
+s2c	0x356a94	3500692	J���
+s2c	0x356c8e	3501198	�. �#��
+s2c	0x356dd0	3501520	 .���
+s2c	0x356fd5	3502037	 .���
+s2c	0x35714a	3502410	 .��
+s2c	0x35741f	3503135	= .��
+s2c	0x357767	3503975	 .J��
+s2c	0x3578ea	3504362	� .#
+s2c	0x3581b1	3506609	� .��%!
+s2c	0x35831b	3506971	�A .
+s2c	0x358325	3506981	��%!
+s2c	0x3584b3	3507379	�. #��
+s2c	0x358609	3507721	 .��
+s2c	0x3587fe	3508222	 .��%!
+s2c	0x358926	3508518	 .��%!
+s2c	0x358bad	3509165	= .��'
+s2c	0x358ea0	3509920	 .J��%!
+s2c	0x359001	3510273	� .#%!
+s2c	0x359290	3510928	��%!
+s2c	0x359384	3511172	<0><1:37>
+s2c	0x3598c7	3512519	� .��
+s2c	0x3599e8	3512808	�A .��
+s2c	0x359b5a	3513178	�. #��
+s2c	0x359c75	3513461	 .��
+s2c	0x359df7	3513847	 .��
+s2c	0x359eed	3514093	 .��
+s2c	0x35a0d1	3514577	 .��'>
+s2c	0x35a3d0	3515344	 .J��
+s2c	0x35a4bf	3515583	� .#
+s2c	0x35ae30	3518000	�O��
+s2c	0x35b11d	3518749	� .��%!
+s2c	0x35b2a1	3519137	�A .��
+s2c	0x35b446	3519558	�. #��%!
+s2c	0x35b567	3519847	 .��%!
+s2c	0x35b67e	3520126	 .��%!
+s2c	0x35b7a4	3520420	 .��%!
+s2c	0x35b950	3520848	 .��'=%!
+s2c	0x35bc35	3521589	 .J��%!
+s2c	0x35bd4c	3521868	� .#%!
+s2c	0x35c509	3523849	� .��
+s2c	0x35c6bc	3524284	�A .��
+s2c	0x35c89b	3524763	�. #��
+s2c	0x35c99e	3525022	 .��
+s2c	0x35cb1c	3525404	 .��
+s2c	0x35cc1f	3525663	 .��
+s2c	0x35cf1c	3526428	 .��'=
+s2c	0x35d1ed	3527149	 .J��
+s2c	0x35d2f0	3527408	� .#
+s2c	0x35d492	3527826	� .��%!
+s2c	0x35df70	3530608	� .��%!
+s2c	0x35e0c2	3530946	�A .��
+s2c	0x35e2f9	3531513	�. ��%!
+s2c	0x35e488	3531912	 .��%!
+s2c	0x35e640	3532352	 .��%!
+s2c	0x35e7c3	3532739	 .��%!
+s2c	0x35ea59	3533401	 .'=
+s2c	0x35ed16	3534102	 .��
+s2c	0x35ee6f	3534447	� .��
+s2c	0x35f413	3535891	� .��
+s2c	0x35f5a3	3536291	�A .��
+s2c	0x35f7b0	3536816	�. ��
+s2c	0x35f8bd	3537085	 .��
+s2c	0x35fa6a	3537514	 .��
+s2c	0x35fbc6	3537862	 .��
+s2c	0x360b95	3541909	�A��
+s2c	0x363249	3551817	J���
+s2c	0x36380d	3553293	<0><1:1>
+s2c	0x363cc6	3554502	�#��
+s2c	0x365017	3559447	����
+s2c	0x365b68	3562344	ሊ)
+s2c	0x365e9c	3563164	����
+s2c	0x3661a7	3563943	�A��
+s2c	0x36680a	3565578	'=��
+s2c	0x366ec3	3567299	�������
+s2c	0x3679c3	3570115	�������
+s2c	0x367e7b	3571323	�A��
+s2c	0x368486	3572870	ሊ)
+s2c	0x36878c	3573644	�������
+s2c	0x369a70	3578480	�������
+s2c	0x36a68b	3581579	=��#
+s2c	0x36a947	3582279	J��#
+s2c	0x36abe4	3582948	ሊ)
+s2c	0x36aef0	3583728	�����
+s2c	0x36b2ed	3584749	ሊ#
+s2c	0x36b3ea	3585002	�A��
+s2c	0x36bf06	3587846	�����
+s2c	0x36d5fd	3593725	�#��
+s2c	0x36d7b7	3594167	J�#��
+s2c	0x36de6a	3595882	=#��
+s2c	0x36e283	3596931	� #��
+s2c	0x36e77c	3598204	�����
+s2c	0x36f341	3601217	�����
+s2c	0x36f355	3601237	툊t
+s2c	0x370087	3604615	�����
+s2c	0x370095	3604629	�t�
+s2c	0x370627	3606055	ሊ#
+s2c	0x370720	3606304	�A��#
+s2c	0x370ebc	3608252	=��#
+s2c	0x37134e	3609422	� ��#
+s2c	0x371973	3610995	�����
+s2c	0x37197f	3611007	�t�l
+s2c	0x372162	3613026	J��#
+s2c	0x3725e5	3614181	����
+s2c	0x3725ef	3614191	�t�l
+s2c	0x372991	3615121	�A��#
+s2c	0x37303a	3616826	�)��#
+s2c	0x373321	3617569	����
+s2c	0x37332b	3617579	�t�l
+s2c	0x374599	3622297	����
+s2c	0x3745a3	3622307	�t�l
+s2c	0x37550c	3626252	����
+s2c	0x375516	3626262	�tl
+s2c	0x375877	3627127	ሊ#
+s2c	0x375970	3627376	�A��
+s2c	0x376049	3629129	=��#
+s2c	0x37634a	3629898	J��#
+s2c	0x3765b3	3630515	�)��#
+s2c	0x376883	3631235	�����l
+s2c	0x378550	3638608	=#��
+s2c	0x378856	3639382	J#��
+s2c	0x37894d	3639629	�)#��
+s2c	0x378e05	3640837	�����
+s2c	0x379282	3641986	J�#��
+s2c	0x379963	3643747	�#��
+s2c	0x379c69	3644521	�����
+s2c	0x37a735	3647285	#��J
+s2c	0x37aa5d	3648093	�����
+s2c	0x37bdf2	3653106	����
+s2c	0x37c124	3653924	ሊ#
+s2c	0x37c954	3656020	=��#
+s2c	0x37cd6c	3657068	��J#
+s2c	0x37cf50	3657552	ሊ#
+s2c	0x37d3bd	3658685	����
+s2c	0x37d661	3659361	��#J
+s2c	0x37df67	3661671	����
+s2c	0x37e49f	3663007	ሊ#
+s2c	0x37e891	3664017	=��#%! .
+s2c	0x37eb94	3664788	��J#%! .
+s2c	0x37eca7	3665063	#%!.
+s2c	0x37ee2e	3665454	ሊ#%! .
+s2c	0x37f32e	3666734	����
+s2c	0x37f76a	3667818	ሊ#%! .
+s2c	0x37f8f3	3668211	�A��#J
+s2c	0x37f905	3668229	%! .
+s2c	0x37facd	3668685	ሊ#%! .
+s2c	0x37fc1b	3669019	��#%! .
+s2c	0x37fd6c	3669356	��#%! .
+s2c	0x37feff	3669759	��#%! .
+s2c	0x38007c	3670140	=��# .
+s2c	0x3803d0	3670992	��J# .
+s2c	0x3804fb	3671291	� #.
+s2c	0x3805fa	3671546	ሊ# .
+s2c	0x3808a0	3672224	����
+s2c	0x380bdb	3673051	ሊ# .
+s2c	0x380d69	3673449	�A��#J�
+s2c	0x380ef9	3673849	ሊ# .
+s2c	0x380ffc	3674108	��# .
+s2c	0x3812ac	3674796	��# .
+s2c	0x3813f2	3675122	��# .
+s2c	0x381637	3675703	=��# .%!
+s2c	0x38193a	3676474	��J# .%!
+s2c	0x381a47	3676743	� #.%!
+s2c	0x381c10	3677200	ሊ# .%!
+s2c	0x381edf	3677919	����
+s2c	0x382213	3678739	ሊ .%!
+s2c	0x382316	3678998	�A��J�
+s2c	0x382324	3679012	 .%!
+s2c	0x3824c4	3679428	ሊ .
+s2c	0x3825db	3679707	�� .%!
+s2c	0x38273b	3680059	�� .퇚
+s2c	0x38292f	3680559	�� .
+s2c	0x382ad9	3680985	=�� .
+s2c	0x38400b	3686411	J .��
+s2c	0x3840fa	3686650	� .��
+s2c	0x384489	3687561	ሊ .
+s2c	0x384bb1	3689393	� .��
+s2c	0x384cd7	3689687	�AJ�
+s2c	0x384ce1	3689697	 .��
+s2c	0x384ea6	3690150	� .��
+s2c	0x384fa5	3690405	�� .
+s2c	0x3850fc	3690748	�� .�%!
+s2c	0x38524a	3691082	 .��%!
+s2c	0x38550e	3691790	= .ӈ�%!
+s2c	0x385819	3692569	J .��%!
+s2c	0x38591c	3692828	� .��%!
+s2c	0x385a7b	3693179	ሊ .%!
+s2c	0x386232	3695154	 .��
+s2c	0x3863dc	3695580	� .��
+s2c	0x38650e	3695886	�� .�
+s2c	0x38663f	3696191	 .��
+s2c	0x38682d	3696685	= .ӈ�
+s2c	0x386b26	3697446	J .��
+s2c	0x386c15	3697685	� .��
+s2c	0x386d44	3697988	ሊ .
+s2c	0x38750b	3699979	� .��%!
+s2c	0x387637	3700279	 .��%!
+s2c	0x3877ea	3700714	� .��%!
+s2c	0x3878f7	3700983	�� .%!
+s2c	0x387a8e	3701390	�� .�%!
+s2c	0x387be7	3701735	 .��%!
+s2c	0x387dee	3702254	= .ӈ�%!
+s2c	0x388101	3703041	 .��%!
+s2c	0x3881fa	3703290	� .��%!
+s2c	0x388380	3703680	ሊ .%!
+s2c	0x3891ed	3707373	� .��
+s2c	0x3892e2	3707618	 .��
+s2c	0x389462	3708002	� .��
+s2c	0x389565	3708261	�� .
+s2c	0x3897b5	3708853	 .��
+s2c	0x389986	3709318	= .ӈ�
+s2c	0x389ce7	3710183	 .��J
+s2c	0x389e08	3710472	� .��
+s2c	0x389f39	3710777	ሊ .
+s2c	0x38a626	3712550	� .��%!
+s2c	0x38a72f	3712815	 .��J
+s2c	0x38a989	3713417	� .��%!
+s2c	0x38aa96	3713686	�� .%!
+s2c	0x38aba8	3713960	 .�%!
+s2c	0x38ad48	3714376	 .��%!
+s2c	0x38af26	3714854	= .��%!
+s2c	0x38b239	3715641	 .��J%!
+s2c	0x38b371	3715953	� .%!#
+s2c	0x38b4f5	3716341	ሊ .%!
+s2c	0x38b824	3717156	��
+s2c	0x38bb4a	3717962	� .��
+s2c	0x38bc8a	3718282	 .��J
+s2c	0x38be92	3718802	� .��
+s2c	0x38bf95	3719061	�� .
+s2c	0x38c1d3	3719635	 .��
+s2c	0x38c354	3720020	= .��
+s2c	0x38c768	3721064	 .��J
+s2c	0x38c857	3721303	� .#
+s2c	0x38c9f0	3721712	ሊ .
+s2c	0x38cc65	3722341	��
+s2c	0x38cfcd	3723213	� .��%!
+s2c	0x38d0d0	3723472	�A .��J
+s2c	0x38d288	3723912	� .��
+s2c	0x38d39f	3724191	�� .%!
+s2c	0x38d4de	3724510	 .�%!
+s2c	0x38d615	3724821	 .��%!
+s2c	0x38d898	3725464	= .��
+s2c	0x38e0e0	3727584	� .��
+s2c	0x38e22d	3727917	�A .��J�
+s2c	0x38e3b0	3728304	� .��
+s2c	0x38e4c1	3728577	�� .
+s2c	0x38e8be	3729598	 .��
+s2c	0x38ea28	3729960	= .��
+s2c	0x38ed27	3730727	 .��J%!
+s2c	0x38ee2a	3730986	� .#%!
+s2c	0x38ef6f	3731311	ሊ .%!
+s2c	0x38f66a	3733098	� .��%!
+s2c	0x38f7bc	3733436	�A .��J�
+s2c	0x38f91f	3733791	� .��%!
+s2c	0x38fa36	3734070	�� .%!
+s2c	0x38fb39	3734329	 .�%!
+s2c	0x38fe3c	3735100	= .��'
+s2c	0x39022a	3736106	 .��J
+s2c	0x390356	3736406	� .#
+s2c	0x390503	3736835	ሊ .
+s2c	0x391420	3740704	� .��
+s2c	0x3916c8	3741384	�A .��J�
+s2c	0x391827	3741735	� .��
+s2c	0x391b82	3742594	 .��%!
+s2c	0x391cf1	3742961	= .��'%!
+s2c	0x392013	3743763	 .��J%!
+s2c	0x392116	3744022	� .#%!
+s2c	0x3922b6	3744438	� .%!
+s2c	0x392a1b	3746331	�A .��
+s2c	0x392bc7	3746759	 .��
+s2c	0x392d7f	3747199	= .��'
+s2c	0x393111	3748113	 .��J
+s2c	0x393200	3748352	� .#
+s2c	0x393b49	3750729	� .��%!
+s2c	0x393c4c	3750988	�A .��
+s2c	0x393dd8	3751384	� .��%!
+s2c	0x393ee5	3751653	 .%!
+s2c	0x3940f5	3752181	 .�%!
+s2c	0x394246	3752518	 .��%!
+s2c	0x3943d8	3752920	= .��'
+s2c	0x394683	3753603	 .��J%!
+s2c	0x394811	3754001	� .#%!
+s2c	0x394992	3754386	� .%!
+s2c	0x396468	3761256	� .��
+s2c	0x396583	3761539	�A .
+s2c	0x3966ff	3761919	� .��
+s2c	0x3967f8	3762168	 .��
+s2c	0x3969b5	3762613	 .���
+s2c	0x396cd2	3763410	= .'
+s2c	0x39701c	3764252	 .J��
+s2c	0x39710b	3764491	� .#��
+s2c	0x397229	3764777	� .��
+s2c	0x397937	3766583	� .��%!
+s2c	0x397a8b	3766923	�A .
+s2c	0x397a95	3766933	��%!J
+s2c	0x397c57	3767383	� .��%!
+s2c	0x397d64	3767652	 .��%!
+s2c	0x397eb7	3767991	 .���%!
+s2c	0x397fb2	3768242	��%!
+s2c	0x398231	3768881	= .'
+s2c	0x39823b	3768891	��%!
+s2c	0x398556	3769686	 .��%!
+s2c	0x398681	3769985	� .#��%!
+s2c	0x3987df	3770335	� .��%!
+s2c	0x398e1b	3771931	� .��
+s2c	0x398f1e	3772190	�A .
+s2c	0x39911f	3772703	� .��
+s2c	0x399218	3772952	 .��
+s2c	0x399352	3773266	 .��
+s2c	0x3997f9	3774457	= .'
+s2c	0x399b4e	3775310	 .��J
+s2c	0x399c3d	3775549	� .#��
+s2c	0x399d3c	3775804	� .��
+s2c	0x39a587	3777927	� .��%!
+s2c	0x39a6bf	3778239	�A .��J
+s2c	0x39a8c3	3778755	� .��%!
+s2c	0x39a9d0	3779024	 .��%!
+s2c	0x39aad3	3779283	 .��%!
+s2c	0x39ac65	3779685	��%!
+s2c	0x39b636	3782198	� .��
+s2c	0x39b739	3782457	�A .��J
+s2c	0x39b914	3782932	� .��
+s2c	0x39ba32	3783218	 .��
+s2c	0x39bc11	3783697	 .��
+s2c	0x39bd4f	3784015	 .��
+s2c	0x39bfce	3784654	= .'
+s2c	0x39c2fd	3785469	 .��J%!
+s2c	0x39c400	3785728	� .#��%!
+s2c	0x39c561	3786081	� .��%!
+s2c	0x39c806	3786758	�����O
+s2c	0x39cb95	3787669	� .��%!
+s2c	0x39ccf2	3788018	�A .��J�
+s2c	0x39ce55	3788373	� .��%!
+s2c	0x39cf99	3788697	 .��%!
+s2c	0x39d2aa	3789482	= .'��
+s2c	0x39d5f3	3790323	 .��J
+s2c	0x39d6e2	3790562	� .#��
+s2c	0x39d809	3790857	� .��
+s2c	0x39daa8	3791528	�����O
+s2c	0x39e375	3793781	� .��
+s2c	0x39e53f	3794239	�A .��J�
+s2c	0x39e6c5	3794629	� .��
+s2c	0x39e7be	3794878	 .��
+s2c	0x39e9ea	3795434	 .��%!
+s2c	0x39eb12	3795730	 .��%!
+s2c	0x39ed3b	3796283	= .'��
+s2c	0x39f0a3	3797155	 .��J%!
+s2c	0x39f1a6	3797414	� .#��%!
+s2c	0x39f336	3797814	� .��%!
+s2c	0x39f638	3798584	�����O
+s2c	0x39f9bd	3799485	�A .��
+s2c	0x39fb54	3799892	 .��
+s2c	0x39fd09	3800329	 .��
+s2c	0x39ff2f	3800879	= .'��
+s2c	0x3a0243	3801667	 .��J
+s2c	0x3a0332	3801906	� .#��
+s2c	0x3a04f5	3802357	� .��
+s2c	0x3a091d	3803421	�����
+s2c	0x3a0d19	3804441	� .��%!
+s2c	0x3a0e53	3804755	�A .��
+s2c	0x3a0ffd	3805181	� .��%!
+s2c	0x3a110a	3805450	 .��%!
+s2c	0x3a1244	3805764	 .��%!
+s2c	0x3a13e4	3806180	 .��%!
+s2c	0x3a15ce	3806670	= .��%!
+s2c	0x3a18c7	3807431	 .��J%!
+s2c	0x3a19ff	3807743	� .%!#
+s2c	0x3a1b4d	3808077	� .��%!
+s2c	0x3a2051	3809361	� .��
+s2c	0x3a2148	3809608	�A .��
+s2c	0x3a2253	3809875	� .��
+s2c	0x3a234c	3810124	 .��
+s2c	0x3a243b	3810363	 .��
+s2c	0x3a2512	3810578	 .��
+s2c	0x3a2628	3810856	= .��
+s2c	0x3a28ee	3811566	 .��J
+s2c	0x3a29dd	3811805	� .#
+s2c	0x3a2ac8	3812040	� .��
+s2c	0x3a2ce1	3812577	� .��%!
+s2c	0x3a2de4	3812836	�A .��
+s2c	0x3a2f06	3813126	� .��%!
+s2c	0x3a3013	3813395	 .��%!
+s2c	0x3a3116	3813654	 .��%!
+s2c	0x3a3201	3813889	 .��%!
+s2c	0x3a3369	3814249	= .��%!
+s2c	0x3a3654	3814996	 .��J%!
+s2c	0x3a378c	3815308	� .#%!
+s2c	0x3a388b	3815563	� .��%!
+s2c	0x3a39df	3815903	� .��
+s2c	0x3a3ad1	3816145	�A .��
+s2c	0x3a3bdc	3816412	� .��
+s2c	0x3a3cd5	3816661	 .��
+s2c	0x3a3dd8	3816920	 .��
+s2c	0x3a3eaf	3817135	 .��
+s2c	0x3a40ad	3817645	= .��
+s2c	0x3a4340	3818304	 .��J
+s2c	0x3a442f	3818543	� .#
+s2c	0x3a451d	3818781	� .��
+s2c	0x3a46bc	3819196	� .��%!
+s2c	0x3a47bf	3819455	�A .��
+s2c	0x3a48fb	3819771	� .��%!
+s2c	0x3a4a08	3820040	 .��%!
+s2c	0x3a4b40	3820352	 .��%�$!
+s2c	0x3a4f11	3821329	 .��
+s2c	0x3a50af	3821743	� .��
+s2c	0x3a519e	3821982	�A .��
+s2c	0x3a52cf	3822287	� .��
+s2c	0x3a53c8	3822536	 .��
+s2c	0x3a55a9	3823017	 .��%�$
+s2c	0x3a56da	3823322	= .��%!
+s2c	0x3a5981	3824001	 .��%!
+s2c	0x3a5a7a	3824250	� .#%!
+s2c	0x3a5bab	3824555	� .��%!
+s2c	0x3a5d74	3825012	� .��%!
+s2c	0x3a5e77	3825271	�A .��
+s2c	0x3a5fbd	3825597	� .��%!
+s2c	0x3a60ca	3825866	 .��%!
+s2c	0x3a6208	3826184	= .��
+s2c	0x3a649b	3826843	 .��
+s2c	0x3a6580	3827072	� .#
+s2c	0x3a6662	3827298	<0><1:1>
+s2c	0x3a66a9	3827369	� .��
+s2c	0x3a6851	3827793	� .��
+s2c	0x3a6940	3828032	�A .��
+s2c	0x3a6a58	3828312	� .��
+s2c	0x3a6b51	3828561	 .��
+s2c	0x3a6c40	3828800	��%�$
+s2c	0x3a7184	3830148	ሊ)
+s2c	0x3a73d9	3830745	�A��
+s2c	0x3a76da	3831514	�=��
+s2c	0x3a79c8	3832264	��%$
+s2c	0x3a7e0f	3833359	<0><1:11>
+s2c	0x3aac89	3845257	DBA�
+s2c	0x3aad62	3845474	DBA�
+s2c	0x3aae2c	3845676	D�BA/
+s2c	0x3ab817	3848215	�BA�
+s2c	0x3abd7c	3849596	QMS,
+s2c	0x3abf15	3850005	SQWOZCRNG[3]
+s2c	0x3ac021	3850273	SAD'[3]
+s2c	0x3ac16a	3850602	J210
+s2c	0x3acadc	3853020	~JK~[3]
+s2c	0x3acead	3853997	babyTrap
+s2c	0x3ad20f	3854863	DBA�
+s2c	0x3ad3dd	3855325	DBA�=
+s2c	0x3ad48a	3855498	DBA�
+s2c	0x3ad533	3855667	Murphy``[3]
+s2c	0x3ad977	3856759	�BA�
+s2c	0x3ae4bb	3859643	Niri[3]
+s2c	0x3ae943	3860803	DBA�=
+s2c	0x3af0db	3862747	DBA,
+s2c	0x3afbc0	3865536	DBA�=
+s2c	0x3afd9c	3866012	DBA�=
+s2c	0x3afe54	3866196	�BA�
+s2c	0x3b0064	3866724	DBA�
+s2c	0x3b01c3	3867075	<0><1:1>
+s2c	0x3b0407	3867655	<0><0:42>
+s2c	0x3b0b99	3869593	drednight
