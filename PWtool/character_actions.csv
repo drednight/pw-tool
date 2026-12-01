@@ -1,0 +1,34 @@
+метка;название;значок;статус;источник
+FaceCmd_01;Помахать;🙋;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_02;Кивнуть;👌;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_03;Покачать головой;🙂;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_04;Пожать плечами;🤷;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_05;Рассмеяться;😄;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_06;Злиться;😠;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_07;Кружится голова;😵;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_08;Грустить;😞;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_09;Воздушный поцелуй;😘;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_10;Стесняться;😳;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_11;Благодарить;🙏;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_12;Сесть;🪑;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_13;Зарядка;🤸;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_14;Думать;🤔;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_15;Насмешка;😏;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_16;Победа;🏆;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_17;Потянуться;🥱;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_18;Бой;⚔;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_19;Атака 1;➊;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_20;Атака 2;➋;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_21;Атака 3;➌;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_22;Атака 4;➍;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_23;Защита;🛡;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_24;Упасть;⬇;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_25;Притворная смерть;😵;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_26;Оглядеться;👀;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_27;Танец 1;💃;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_28;Модное оружие;⚔;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_29;Кинуть монету;🪙;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_30;Действие спутника;🐾;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_31;Танец 2;🕺;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_32;Действие костюма;👕;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt
+FaceCmd_33;Парное действие;🤝;подтверждено: действие персонажа, значок условный;interfaces.pck / actionpop.xml + configs_ru_strings.txt

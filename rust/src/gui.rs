@@ -10,8 +10,8 @@ use std::time::Duration;
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 
 use crate::{
-    actions, chat, csv, damage, datagrid, faction, fmt, history, monitor, monsters, reports,
-    skill_names, time, workspace,
+    actions, chat, clientlogs, csv, damage, datagrid, faction, fmt, history, monitor, monsters,
+    reports, skill_names, time, workspace,
 };
 
 const ACCENT: Color32 = Color32::from_rgb(96, 165, 250);
@@ -36,6 +36,8 @@ enum Tab {
     History,
     Damage,
     Chat,
+    /// Логи игрового клиента: хвост журналов и бои FightStat (только чтение).
+    ClientLogs,
     Session,
     /// Все готовые разборы в одном месте: MD/CSV внутри, PDF снаружи.
     Reports,
@@ -289,6 +291,12 @@ struct App {
     chat_table: bool,
     chat_sel: Option<usize>,
     chat_grid: datagrid::DataGrid,
+    // логи игрового клиента (только чтение)
+    client: clientlogs::Panel,
+    client_grid: datagrid::DataGrid,
+    client_tick: usize,
+    /// Введённый вручную путь к папке element (экран «клиент не найден»).
+    client_missing: String,
     // единый список всех разборов
     reports: Vec<reports::Entry>,
     report_sel: Option<usize>,
@@ -305,6 +313,7 @@ struct App {
     hist_grid_settings: bool,
     dmg_grid_settings: bool,
     chat_grid_settings: bool,
+    client_grid_settings: bool,
     report_grid_settings: bool,
     /// Иконка в трее: приложение может оставаться в памяти после закрытия окна.
     tray: crate::tray::Tray,
@@ -417,6 +426,10 @@ impl App {
             chat_table: false,
             chat_sel: None,
             chat_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
+            client: clientlogs::Panel::new(),
+            client_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
+            client_tick: 0,
+            client_missing: String::new(),
             reports,
             report_sel,
             report_filter: String::new(),
@@ -429,6 +442,7 @@ impl App {
             hist_grid_settings: false,
             dmg_grid_settings: false,
             chat_grid_settings: false,
+            client_grid_settings: false,
             report_grid_settings: false,
             tray: crate::tray::Tray::new(),
             close_to_tray: workspace::read_setting("window", "close_to_tray", true),
@@ -446,6 +460,8 @@ impl App {
         app.hist_grid.load_layout(&layout, "grid_history");
         app.dmg_grid.load_layout(&layout, "grid_damage");
         app.chat_grid.load_layout(&layout, "grid_chat");
+        app.client_grid.load_layout(&layout, "grid_clientlogs");
+        app.client_grid.prefs.height = 420.0;
         app.report_grid.load_layout(&layout, "grid_reports");
         app.report_grid.prefs.height = 380.0;
         if chat::default_path().exists() {
@@ -1535,6 +1551,18 @@ impl eframe::App for App {
         // запись в трее продолжает работать, а не замирает до восстановления.
         self.poll(ctx);
 
+        // Пока открыта вкладка логов клиента — перечитываем изменённые файлы
+        // дважды в секунду, даже если окно неактивно (это только чтение).
+        if self.tab == Tab::ClientLogs {
+            self.client_tick = self.client_tick.saturating_add(1);
+            if self.client_tick % 30 == 0 {
+                self.client.auto();
+                if self.client.follow {
+                    ctx.request_repaint_after(Duration::from_millis(500));
+                }
+            }
+        }
+
         if self.tray.quit_requested() {
             self.quitting = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1663,8 +1691,9 @@ impl eframe::App for App {
                 (5, Tab::History, "♜", "История гильдии", "файлы и поиск в трафике"),
                 (6, Tab::Damage, "⚔", "Разбор боя", "урон, навыки, цели"),
                 (7, Tab::Chat, "☷", "Чат", "каналы, действия, лента"),
-                (8, Tab::Session, "◈", "Разбор записи", "сводка последнего захвата"),
-                (9, Tab::Reports, "▧", "Все разборы", "единый список отчётов"),
+                (8, Tab::ClientLogs, "▤", "Логи клиента", "журналы игры и бои FightStat"),
+                (9, Tab::Session, "◈", "Разбор записи", "сводка последнего захвата"),
+                (10, Tab::Reports, "▧", "Все разборы", "единый список отчётов"),
             ] {
                 let active = self.tab == tab;
                 let btn = egui::Button::new(RichText::new(format!("{}  {}", icon, title)).strong())
@@ -1703,7 +1732,7 @@ impl eframe::App for App {
             }
             if !compact {
                 ui.label(
-                    RichText::new(                    "10    трей, вид окна").small().color(MUTED),
+                    RichText::new(                    "11    трей, вид окна").small().color(MUTED),
                 );
             }
 
@@ -1785,6 +1814,7 @@ impl eframe::App for App {
                         Tab::History => self.history_ui(ui),
                         Tab::Damage => self.damage_ui(ui),
                         Tab::Chat => self.chat_ui(ui),
+                        Tab::ClientLogs => self.client_logs_ui(ui),
                         Tab::Session => self.session_ui(ui),
                         Tab::Reports => self.reports_ui(ui),
                         Tab::Settings => self.settings_ui(ui),
@@ -4215,6 +4245,380 @@ impl App {
         });
 
         self.log_ui(ui);
+    }
+
+    /// Логи игрового клиента: журналы `element\logs` и бои `userdata\FightStat`.
+    /// Только чтение: ничего не пишем в папку игры и не трогаем процесс.
+    fn client_logs_ui(&mut self, ui: &mut egui::Ui) {
+        Self::screen_header(
+            ui,
+            "▤",
+            "Логи клиента",
+            "Журналы elementclient (EC_64, Tasks, debugchat) и боевая статистика FightStat. Это логи клиента, а не серверный протокол.",
+        );
+        self.client.ensure();
+
+        let Some(dir) = self.client.dir.clone() else {
+            let missing = self.render_client_missing(ui);
+            self.log_ui(ui);
+            if let Some(path) = missing {
+                let cand = clientlogs::ClientDir {
+                    element: PathBuf::from(path.trim()),
+                    origin: "указан вручную".into(),
+                };
+                if clientlogs::detect_from_path(&cand.element).is_some() {
+                    self.client.set_dir(cand);
+                    self.say("папка клиента сохранена");
+                } else {
+                    self.say("в этой папке нет ни logs, ни userdata\\FightStat");
+                }
+            }
+            return;
+        };
+
+        Self::card(ui, "Источник", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                Self::pill(ui, "только чтение", GOOD);
+                ui.label(RichText::new(dir.element.display().to_string()).color(HEADING));
+                ui.label(RichText::new(format!("({})", dir.origin)).small().color(MUTED));
+            });
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("обновить список").clicked() {
+                    self.client.refresh();
+                }
+                if ui.button("найти заново").clicked() {
+                    self.client.detect();
+                }
+                if ui.button("открыть папку").clicked() {
+                    match clientlogs::open_in_explorer(&dir) {
+                        Ok(()) => self.say("открыта папка клиента"),
+                        Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                    }
+                }
+                ui.separator();
+                ui.label(RichText::new("следить за файлом").color(MUTED));
+                ui.checkbox(&mut self.client.follow, "");
+                ui.label(RichText::new("хвост, КБ:").color(MUTED));
+                let old = self.client.limit_kb;
+                ui.add(
+                    egui::DragValue::new(&mut self.client.limit_kb)
+                        .range(16..=8192)
+                        .speed(16.0),
+                );
+                if self.client.limit_kb != old {
+                    self.client.reload();
+                }
+            });
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(
+                    "Файлы открываются с общим доступом: клиент продолжает писать, \
+                     мы читаем только хвост. В папку игры ничего не пишется.",
+                )
+                .small()
+                .color(MUTED),
+            );
+        });
+
+        // Список источников слева, содержимое справа.
+        let mut picked = None;
+        let mut refresh = false;
+        let mut snapshot = false;
+        let mut export = false;
+
+        let fight_view = self.client.fight.is_some()
+            && self
+                .client
+                .selected()
+                .is_some_and(|s| s.kind == clientlogs::Kind::FightStat);
+
+        Self::card(ui, "Журналы и бои клиента", |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Поиск:").color(MUTED));
+                let w = (ui.available_width() - 240.0).max(120.0);
+                ui.add_sized(
+                    [w, 24.0],
+                    egui::TextEdit::singleline(&mut self.client.filter).hint_text("фильтр по строке"),
+                );
+                if ui.button("сбросить").clicked() {
+                    self.client.filter.clear();
+                }
+                if ui.button("перечитать").clicked() {
+                    refresh = true;
+                }
+            });
+            ui.add_space(6.0);
+            if self.client.sources.is_empty() {
+                ui.label(RichText::new("в папке клиента нет журналов и боёв").color(WARN));
+                return;
+            }
+            let list = self.client.sources.clone();
+            egui::ScrollArea::vertical()
+                .max_height(220.0)
+                .show(ui, |ui| {
+                    for (i, s) in list.iter().enumerate() {
+                        let selected = self.client.sel == Some(i);
+                        let label = format!(
+                            "{}  {}  {}",
+                            s.kind.label(),
+                            s.title,
+                            clientlogs::humans(s.size)
+                        );
+                        if ui.selectable_label(selected, label).clicked() {
+                            picked = Some(i);
+                        }
+                    }
+                });
+        });
+
+        let (visible_text, visible_total, visible_cut) = self.client.visible(800);
+        let info = self.client.info.clone();
+        let source_title = self
+            .client
+            .selected()
+            .map(|s| s.title.clone())
+            .unwrap_or_default();
+
+        let mut message = None;
+        if fight_view {
+            let log = self.client.fight.clone().unwrap();
+            let player = self
+                .client
+                .selected()
+                .and_then(|s| s.path.file_stem())
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.parse::<u32>().ok());
+            let raw = self.client.text.clone();
+            let mut rows = Vec::new();
+            let mut total = 0u64;
+            let mut hits = 0u64;
+            let mut count = 0usize;
+            for rec in &log.records {
+                for m in &rec.monsters {
+                    total += m.total;
+                    hits += m.hits;
+                    count += 1;
+                    rows.push(vec![
+                        crate::time::format_datetime(rec.time),
+                        rec.location.clone(),
+                        format!("{} (ID {})", m.name, m.id),
+                        m.total.to_string(),
+                        m.hits.to_string(),
+                        m.max.to_string(),
+                        m.skills.len().to_string(),
+                    ]);
+                }
+            }
+            let header: Vec<String> = [
+                "ВРЕМЯ",
+                "ЛОКАЦИЯ",
+                "МОНСТР",
+                "УРОН",
+                "УДАРОВ",
+                "МАКС.",
+                "НАВЫКОВ",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+            self.client_grid.set_rows(header, rows);
+            let summary = format!(
+                "Боёв: {} · монстров: {} · урон: {} · ударов: {} · версия {} · игрок {}",
+                log.records.len(),
+                count,
+                crate::fmt::num(total),
+                crate::fmt::num(hits),
+                log.version,
+                player.map(|m| m.to_string()).unwrap_or_else(|| "—".into()),
+            );
+            let rest = log.rest_lines;
+
+            let card_msg = Self::card(ui, &format!("Содержимое: {}", source_title), |ui| {
+                let mut snap = false;
+                let mut exp = false;
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("сделать снимок").clicked() {
+                        snap = true;
+                    }
+                    if ui.button("в список разборов (CSV)").clicked() {
+                        exp = true;
+                    }
+                    ui.label(RichText::new(&info).small().color(MUTED));
+                });
+                if snap {
+                    snapshot = true;
+                }
+                if exp {
+                    export = true;
+                }
+                ui.add_space(4.0);
+                ui.label(RichText::new(&summary).color(ACCENT));
+                ui.add_space(4.0);
+                let msg = Self::grid_settings_panel(
+                    ui,
+                    &mut self.client_grid,
+                    "grid_clientlogs",
+                    &mut self.client_grid_settings,
+                    &workspace::table_layout_file(),
+                );
+                self.client_grid.show(ui, "grid_clientlogs");
+                ui.collapsing(
+                    format!("Не разобрано строк: {} (вклад других игроков и т.п.)", rest),
+                    |ui| {
+                        let mut raw = raw.clone();
+                        egui::ScrollArea::vertical()
+                            .max_height(200.0)
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::TextEdit::multiline(&mut raw)
+                                        .desired_rows(10)
+                                        .clip_text(true)
+                                        .interactive(false),
+                                );
+                            });
+                    },
+                );
+                msg
+            });
+            if let Some(m) = card_msg {
+                self.say(m);
+            }
+        } else {
+            let shown_text = visible_text.clone();
+            let total = visible_total;
+            let cut = visible_cut;
+            Self::card(ui, &format!("Содержимое: {}", source_title), |ui| {
+                let mut snap = false;
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("сделать снимок").clicked() {
+                        snap = true;
+                    }
+                    ui.label(RichText::new(&info).small().color(MUTED));
+                });
+                if snap {
+                    snapshot = true;
+                }
+                if cut {
+                    ui.label(
+                        RichText::new(format!(
+                            "показаны последние {} строк из {}",
+                            total, total
+                        ))
+                        .small()
+                        .color(MUTED),
+                    );
+                }
+                let mut shown = shown_text.clone();
+                ui.add_space(2.0);
+                egui::ScrollArea::vertical()
+                    .max_height(460.0)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut shown)
+                                .desired_rows(22)
+                                .clip_text(true)
+                                .interactive(false),
+                        );
+                    });
+            });
+        }
+
+        if refresh {
+            self.client.reload();
+        }
+        if let Some(i) = picked {
+            self.client.select(i);
+        }
+
+        if snapshot {
+            match self.client.snapshot() {
+                Ok(p) => {
+                    self.say(format!("снимок лога: {}", p.display()));
+                    self.refresh_reports(Some(&p));
+                }
+                Err(e) => self.say(format!("не удалось снять лог: {}", e)),
+            }
+        }
+        if export {
+            match self
+                .client
+                .export_fights(&self.monsters, &crate::characters::Book::load())
+            {
+                Ok(p) => {
+                    self.saved_report(&p, "бои клиента");
+                    self.refresh_reports(Some(&p));
+                }
+                Err(e) => self.say(format!("не удалось выгрузить бои: {}", e)),
+            }
+        }
+
+        Self::card(ui, "Что это даёт и чего не даёт", |ui| {
+            ui.label(
+                RichText::new(
+                    "Полезно: FightStat подтверждает ID и имена монстров и суммы урона, \
+                     Tasks.log — названия заданий, debugchat — текст чата. \
+                     Это проверка и дополнение к разбору трафика.\n\
+                     Не даёт: серверных команд и событий других игроков — их клиент не получает. \
+                     Полный поток, адресованный клиенту, пишет pwcap (покрытие 99.6–100%).",
+                )
+                .color(MUTED),
+            );
+            ui.add_space(3.0);
+            ui.label(
+                RichText::new(
+                    "debugchat_*.log появляется только после `d dumpchatlog` или bDumpChatLog=1; \
+                     s2ccmd.log пишет лишь необработанные команды и обычно пуст.",
+                )
+                .small()
+                .color(MUTED),
+            );
+        });
+
+        self.log_ui(ui);
+    }
+
+    /// Экран «клиент не найден»: ручной путь + автопоиск.
+    /// Возвращает введённый путь, если пользователь нажал Enter.
+    fn render_client_missing(&mut self, ui: &mut egui::Ui) -> Option<String> {
+        let mut manual = self.client_missing.clone();
+        let mut submit = None;
+        Self::card(ui, "Клиент не найден", |ui| {
+            ui.label(
+                RichText::new(
+                    "Не нашли папку element. Запустите игру (найдём по процессу), \
+                     укажите путь вручную или задайте PWTOOL_CLIENT_DIR.",
+                )
+                .color(WARN),
+            );
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Папка element:").color(MUTED));
+                let w = (ui.available_width() - 220.0).max(160.0);
+                let resp = ui.add_sized(
+                    [w, 26.0],
+                    egui::TextEdit::singleline(&mut manual)
+                        .hint_text("Y:\\PW\\Perfect World\\element"),
+                );
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    submit = Some(manual.trim().to_string());
+                }
+                if ui.button("найти автоматически").clicked() {
+                    self.client.detect();
+                }
+            });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!(
+                    "Путь запоминается в {}",
+                    clientlogs::setting_path().display()
+                ))
+                .small()
+                .color(MUTED),
+            );
+        });
+        self.client_missing = manual;
+        submit
     }
 
     /// Все готовые разборы в одном месте. Список строится прямо из файлов
