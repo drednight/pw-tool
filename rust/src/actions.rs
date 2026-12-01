@@ -492,6 +492,15 @@ pub fn make_tables(dir: &Path, cfg: &Path, dec: &Decoded) -> Result<Vec<String>,
             rows.len(),
             path.display()
         ));
+        if t.name == "clan" {
+            match crate::characters::merge_files(&[path.clone()]) {
+                Ok(m) => lines.push(format!(
+                    "  база персонажей: +{} / {} всего",
+                    m.added, m.total
+                )),
+                Err(e) => lines.push(format!("  база персонажей: ошибка: {}", e)),
+            }
+        }
     }
     Ok(lines)
 }

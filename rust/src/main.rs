@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod actions;
+mod characters;
 mod chat;
 mod crypto;
 mod csv;
@@ -111,6 +112,8 @@ fn help() {
   pwtool run <файл.pcap> [папка]    decode + table одной командой
   pwtool dump <папка_сессии>        полный разбор без потерь в подпапку dump\
   pwtool faction <папка> [out.csv]  история гильдии -> CSV
+  pwtool characters [clan.csv ...] собрать базу персонажей из clan.csv
+                                     без аргументов — из всех записей и снимков
   pwtool traffic <папка> [out.csv]  история гильдии прямо в s2c.bin -> CSV
   pwtool damage <папка> [out.csv]   разбор боя по s2c.bin -> CSV
   pwtool opcodes <папка>            типы GNET-пакетов и привязка маркеров урона
@@ -414,8 +417,16 @@ fn console(a: &[String]) -> Result<(), String> {
                 "урон: всего {}, исходящий {}, входящий {}",
                 an.total, an.outgoing_total, an.incoming_total
             );
+            let names = skill_names::Book::load();
+            let wids = monsters::WidMap::load_latest();
+            let book = monsters::Book::load();
             for (stream, wid) in &an.player_wids {
-                println!("локальный игрок: {} — 0x{:08X}", stream, wid);
+                println!(
+                    "локальный игрок: {} — 0x{:08X} {}",
+                    stream,
+                    wid,
+                    damage::target_name(*wid, &wids, &book)
+                );
             }
             if let (Some(a0), Some(a1)) = (an.time_start, an.time_end) {
                 println!(
@@ -437,9 +448,6 @@ fn console(a: &[String]) -> Result<(), String> {
                 an.s2c_lost,
                 an.streams
             );
-            let names = skill_names::Book::load();
-            let wids = monsters::WidMap::load_latest();
-            let book = monsters::Book::load();
             if an.skills.is_empty() {
                 println!("исходящий урон: нет событий");
             } else {
@@ -602,6 +610,18 @@ fn console(a: &[String]) -> Result<(), String> {
             if found.len() > 50 {
                 println!("... ещё {} совпадений", found.len() - 50);
             }
+        }
+        Some("characters") => {
+            let paths: Vec<PathBuf> = a[1..].iter().map(PathBuf::from).collect();
+            let (merge, files) = if paths.is_empty() {
+                characters::refresh()?
+            } else {
+                (characters::merge_files(&paths)?, paths.len())
+            };
+            println!(
+                "база персонажей: {} файлов, добавлено {}, дублей {}, всего {}",
+                files, merge.added, merge.duplicates, merge.total
+            );
         }
         Some("dump") => {
             let dir = PathBuf::from(a.get(1).ok_or("нужна папка сессии с s2c.bin/c2s.bin")?);
