@@ -161,6 +161,17 @@ fn viewport_size() -> [f32; 2] {
     [1200.0, 740.0]
 }
 
+/// Иконка окна: 64×64 RGBA из `assets\pwtool_64.rgba` (см. tools\make_icon.py).
+/// Встраивается в бинарник — рядом с exe никаких файлов не требуется.
+fn window_icon() -> egui::IconData {
+    const RGBA: &[u8] = include_bytes!("../../assets/pwtool_64.rgba");
+    egui::IconData {
+        rgba: RGBA.to_vec(),
+        width: 64,
+        height: 64,
+    }
+}
+
 pub fn run() -> Result<(), String> {
     #[cfg(windows)]
     let _single = match acquire_single_instance() {
@@ -178,7 +189,8 @@ pub fn run() -> Result<(), String> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(viewport_size())
             .with_min_inner_size([700.0, 480.0])
-            .with_title(WINDOW_TITLE),
+            .with_title(WINDOW_TITLE)
+            .with_icon(window_icon()),
         ..Default::default()
     };
     eframe::run_native(
@@ -309,6 +321,7 @@ enum DmgView {
     Skills,
     Targets,
     Hits,
+    Timeline,
     IncomingSkills,
     IncomingSources,
 }
@@ -741,6 +754,16 @@ impl App {
                     Ok(p) => self.saved_report(&p, "разбор боя"),
                     Err(e) => self.say(format!("не удалось сохранить разбор боя: {}", e)),
                 }
+                let buckets = analysis.buckets(damage::BUCKET_SECS);
+                let bucket_header = damage::buckets_header();
+                let bucket_rows: Vec<Vec<String>> = buckets
+                    .iter()
+                    .map(|b| damage::bucket_row(b, &self.skill_names))
+                    .collect();
+                if let Err(e) = reports::save_table("динамика_боя", &bucket_header, &bucket_rows)
+                {
+                    self.say(format!("не удалось сохранить динамику боя: {}", e));
+                }
                 if let Err(e) = reports::save_table(
                     "цели_боя",
                     &damage::targets_header(),
@@ -805,14 +828,24 @@ impl App {
                     ),
                     _ => format!("нет привязки к pcap ({})", analysis.time_source),
                 };
+                let dps_line = match analysis.duration() {
+                    Some(d) => format!(
+                        "{}/с / {}/с за {}",
+                        fmt::num(analysis.outgoing_dps().round() as u64),
+                        fmt::num(analysis.incoming_dps().round() as u64),
+                        fmt::time_short(d)
+                    ),
+                    None => "—".into(),
+                };
                 let body = format!(
-                    "Источник: `{}`\n\n## Сводка\n\n| Показатель | Значение |\n|---|---:|\n| Ударов | {} (исходящих {}, входящих {}) |\n| Исходящий урон | {} |\n| Входящий урон | {} |\n| Навыков | {} |\n| Целей | {} |\n| Применений навыков | {} |\n| Время боя | {} |\n| Диапазон смещений | {} — {} |\n| Покрытие s2c | {:.2}% ({} из {} байт) |\n| Пакетов / потерь | {} / {} |\n\n## Исходящий урон по навыкам\n\n{}\n\n## Исходящий урон по целям\n\n{}\n\n## Входящий урон по навыкам\n\n{}\n\n## Входящий урон по источникам\n\n{}\n",
+                    "Источник: `{}`\n\n## Сводка\n\n| Показатель | Значение |\n|---|---:|\n| Ударов | {} (исходящих {}, входящих {}) |\n| Исходящий урон | {} |\n| Входящий урон | {} |\n| DPS (исх. / вх.) | {} |\n| Навыков | {} |\n| Целей | {} |\n| Применений навыков | {} |\n| Время боя | {} |\n| Диапазон смещений | {} — {} |\n| Покрытие s2c | {:.2}% ({} из {} байт) |\n| Пакетов / потерь | {} / {} |\n\n## Исходящий урон по навыкам\n\n{}\n\n## Исходящий урон по целям\n\n{}\n\n## Входящий урон по навыкам\n\n{}\n\n## Входящий урон по источникам\n\n{}\n\n## Динамика урона по времени ({} с)\n\n{}\n",
                     source,
                     analysis.hits.len(),
                     out_hits,
                     in_hits,
                     analysis.outgoing_total,
                     analysis.incoming_total,
+                    dps_line,
                     analysis.skills.len(),
                     analysis.targets.len(),
                     analysis.skill_uses,
@@ -827,10 +860,22 @@ impl App {
                     skill_rows.join("\n"),
                     target_rows.join("\n"),
                     in_skill_rows.join("\n"),
-                    source_rows.join("\n")
+                    source_rows.join("\n"),
+                    damage::BUCKET_SECS,
+                    bucket_rows
+                        .iter()
+                        .map(|r| r.join(" | "))
+                        .collect::<Vec<_>>()
+                        .join("\n")
                 );
                 match reports::save_text("разбор_боя", &body) {
-                    Ok(p) => self.saved_report(&p, "сводка боя"),
+                    Ok(p) => {
+                        self.saved_report(&p, "сводка боя");
+                        match reports::export_pdf(&p) {
+                            Ok(pdf) => self.say(format!("PDF: {}", pdf.display())),
+                            Err(e) => self.say(format!("PDF не сделан: {}", e)),
+                        }
+                    }
                     Err(e) => self.say(format!("не удалось сохранить сводку боя: {}", e)),
                 }
                 self.dmg = Some(analysis);
@@ -1255,6 +1300,13 @@ impl App {
                 a.hits
                     .iter()
                     .map(|h| damage::hits_row(h, &self.skill_names, &self.wids, &self.monsters))
+                    .collect(),
+            ),
+            DmgView::Timeline => (
+                damage::buckets_header(),
+                a.buckets(damage::BUCKET_SECS)
+                    .iter()
+                    .map(|b| damage::bucket_row(b, &self.skill_names))
                     .collect(),
             ),
         };
@@ -3297,7 +3349,11 @@ impl App {
                         }
                     }
                     if self.busy && self.stop.is_none() {
-                        ui.label(RichText::new("Выполняется автоматический разбор записи…").small().color(WARN));
+                        ui.label(
+                            RichText::new("Выполняется автоматический разбор записи…")
+                                .small()
+                                .color(WARN),
+                        );
                     }
                 }
                 ui.add_space(8.0);
@@ -3734,6 +3790,7 @@ impl App {
                         DmgView::Skills => "исходящий: навыки".to_string(),
                         DmgView::Targets => "исходящий: цели".to_string(),
                         DmgView::Hits => "все удары".to_string(),
+                        DmgView::Timeline => "динамика по времени".to_string(),
                         DmgView::IncomingSkills => "входящий: навыки".to_string(),
                         DmgView::IncomingSources => "входящий: источники".to_string(),
                     };
@@ -3761,6 +3818,11 @@ impl App {
                                 "входящий: источники".to_string(),
                                 "входящий: источники",
                             );
+                            ui.selectable_value(
+                                &mut picked,
+                                "динамика по времени".to_string(),
+                                "динамика по времени",
+                            );
                             ui.selectable_value(&mut picked, "все удары".to_string(), "все удары");
                         });
                     let new_view = match picked.as_str() {
@@ -3768,6 +3830,7 @@ impl App {
                         "исходящий: цели" => DmgView::Targets,
                         "входящий: навыки" => DmgView::IncomingSkills,
                         "входящий: источники" => DmgView::IncomingSources,
+                        "динамика по времени" => DmgView::Timeline,
                         _ => DmgView::Hits,
                     };
                     if new_view != self.dmg_view {
@@ -4345,6 +4408,17 @@ impl App {
                         match reports::open_folder(path) {
                             Ok(()) => self.say("открыта папка разбора"),
                             Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                        }
+                    }
+                    if path.extension().and_then(|s| s.to_str()) == Some("md")
+                        && ui.button("сделать PDF").clicked()
+                    {
+                        match reports::export_pdf(path) {
+                            Ok(p) => {
+                                self.say(format!("PDF: {}", p.display()));
+                                self.refresh_reports(Some(&p));
+                            }
+                            Err(e) => self.say(format!("PDF не сделан: {}", e)),
                         }
                     }
                 });

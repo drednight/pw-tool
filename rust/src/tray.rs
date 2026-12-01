@@ -37,6 +37,8 @@ mod imp {
     const HOTKEY_ID: i32 = 1;
     const ID_OPEN: usize = 1;
     const ID_EXIT: usize = 2;
+    /// ID иконки в ресурсах exe: build.rs (winres) пишет её как `1 ICON "..."`.
+    const ICON_RESOURCE_ID: usize = 1;
 
     struct State {
         restore: Arc<AtomicBool>,
@@ -304,7 +306,14 @@ mod imp {
                 }
                 let mut data: NOTIFYICONDATAW = std::mem::zeroed();
                 fill_head(&mut data, hwnd);
-                data.hIcon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
+                // Своя иконка из ресурса exe (assets\pwtool.ico), а не
+                // стандартная «программа» Windows. Если ресурса нет —
+                // честно откатываемся на системную.
+                let mut icon = LoadIconW(instance, ICON_RESOURCE_ID as *const u16);
+                if icon.is_null() {
+                    icon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
+                }
+                data.hIcon = icon;
                 let tip = match state.hotkey.load(Ordering::SeqCst) {
                     1 => "PWtool — Ctrl+Alt+P открывает окно\0",
                     2 => "PWtool — Ctrl+Shift+P открывает окно\0",

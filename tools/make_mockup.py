@@ -235,7 +235,7 @@ def main():
       <div class="card">
         <h2>Папка PWtool</h2>
         <div class="hint">Сюда программа складывает все файлы — записи, расшифровку и таблицы.</div>
-        <div class="hint" style="color:#60a5fa">C:\Program Files\PWtool\PWtool</div>
+        <div class="hint" style="color:#60a5fa">C:\\Program Files\\PWtool\\PWtool</div>
         <div class="row" style="margin-top:10px">
           <button>открыть папку</button><button>записи</button><button>снимки</button>
         </div>

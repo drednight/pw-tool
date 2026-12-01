@@ -254,6 +254,54 @@ pub fn save_text(label: &str, body: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Найти `tools\md_to_pdf.py` рядом с exe или в текущей папке.
+///
+/// PDF делается снаружи: в программе нет тяжёлой библиотеки, а скрипт
+/// использует уже установленный PyMuPDF. Если Python или скрипт не найдены,
+/// это не ошибка отчёта — Markdown и CSV уже сохранены.
+fn pdf_script() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("tools").join("md_to_pdf.py"));
+            // exe в rust\target\release — поднимаемся к корню репозитория.
+            candidates.push(
+                dir.join("..")
+                    .join("..")
+                    .join("..")
+                    .join("tools")
+                    .join("md_to_pdf.py"),
+            );
+        }
+    }
+    candidates.push(PathBuf::from("tools").join("md_to_pdf.py"));
+    candidates.into_iter().find(|p| p.exists())
+}
+
+/// Сделать PDF рядом с Markdown-отчётом. Возвращает путь к PDF.
+pub fn export_pdf(md: &Path) -> Result<PathBuf, String> {
+    let script = pdf_script().ok_or_else(|| "не найден tools\\md_to_pdf.py".to_string())?;
+    let mut cmd = std::process::Command::new("python");
+    cmd.arg(&script).arg(md);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Без мелькающего окна консоли.
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().map_err(|e| format!("python: {}", e))?;
+    let pdf = md.with_extension("pdf");
+    if out.status.success() && pdf.exists() {
+        Ok(pdf)
+    } else {
+        let text = String::from_utf8_lossy(&out.stderr);
+        Err(format!(
+            "pdf: {}",
+            text.trim().lines().next().unwrap_or("ошибка")
+        ))
+    }
+}
+
 /// Показать файл системной программой (для PDF и «открыть исходный файл»).
 pub fn open_external(path: &Path) -> Result<(), String> {
     if !path.exists() {
