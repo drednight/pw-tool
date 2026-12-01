@@ -36,6 +36,7 @@ enum Tab {
     History,
     Damage,
     Chat,
+    Session,
     /// Все готовые разборы в одном месте: MD/CSV внутри, PDF снаружи.
     Reports,
     Settings,
@@ -49,6 +50,12 @@ enum Job {
         dir: PathBuf,
         saved: Option<history::Saved>,
         saved_src: String,
+        gnet_packets: usize,
+        connections: usize,
+        s2c_bytes: usize,
+        c2s_bytes: usize,
+        table_files: Vec<PathBuf>,
+        damage: damage::Analysis,
     },
     History {
         files: Vec<faction::HistoryFile>,
@@ -251,6 +258,7 @@ struct App {
     // разбор боя
     dmg_dir: String,
     dmg: Option<damage::Analysis>,
+    session_summary: Option<SessionSummary>,
     dmg_grid: datagrid::DataGrid,
     dmg_view: DmgView,
     /// Подписи навыков: загружаются один раз из `PWtool\skills\`.
@@ -303,6 +311,19 @@ enum DmgView {
     Hits,
     IncomingSkills,
     IncomingSources,
+}
+
+#[derive(Clone)]
+struct SessionSummary {
+    pcap: PathBuf,
+    dir: PathBuf,
+    gnet_packets: usize,
+    connections: usize,
+    s2c_bytes: usize,
+    c2s_bytes: usize,
+    table_files: Vec<PathBuf>,
+    damage: damage::Analysis,
+    report: PathBuf,
 }
 
 impl App {
@@ -367,6 +388,7 @@ impl App {
             pcap: actions::pcap_status(),
             dmg_dir: String::new(),
             dmg: None,
+            session_summary: None,
             dmg_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
             dmg_view: DmgView::Skills,
             skill_names: skill_names::Book::load(),
@@ -512,6 +534,10 @@ impl App {
                             }
                         ),
                     );
+                    let pcap = PathBuf::from(&path);
+                    self.pcap_file = pcap.to_string_lossy().into_owned();
+                    self.out_dir = dir.to_string_lossy().into_owned();
+                    self.start_analyze_file(pcap, dir.to_path_buf());
                 }
             }
             Job::Analyze {
@@ -520,6 +546,12 @@ impl App {
                 dir,
                 saved,
                 saved_src,
+                gnet_packets,
+                connections,
+                s2c_bytes,
+                c2s_bytes,
+                table_files,
+                damage: analysis,
             } => {
                 self.busy = false;
                 let lines_text = lines.join("\n");
@@ -539,10 +571,6 @@ impl App {
                 }
                 self.load_table_files(&dir, "clan.csv");
                 self.dmg_dir = dir.to_string_lossy().into_owned();
-                let chat_path = chat::default_path();
-                if chat_path.exists() {
-                    self.load_chat(&chat_path);
-                }
                 workspace::describe(
                     &dir,
                     &format!("расшифровка {}", saved_src),
@@ -560,9 +588,54 @@ impl App {
                     Ok(p) => self.saved_report(&p, "разбор расшифровки"),
                     Err(e) => self.say(format!("не удалось сохранить разбор расшифровки: {}", e)),
                 }
-                if !self.rows.is_empty() {
-                    self.tab = Tab::Table;
+                self.handle_job(Job::Damage {
+                    analysis: analysis.clone(),
+                });
+                let report = dir.join("разбор_сессии.md");
+                let table_list = if table_files.is_empty() {
+                    "- CSV-таблицы не найдены.".to_string()
+                } else {
+                    table_files
+                        .iter()
+                        .map(|p| {
+                            format!(
+                                "- `{}`",
+                                p.file_name().unwrap_or_default().to_string_lossy()
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                let session_text = format!(
+                    "# Разбор записи\n\nИсточник: `{}`\n\nПакетов GNET: {}\nСоединений: {}\ns2c: {} байт\nc2s: {} байт\nУдаров: {} (входящих {}, исходящих {})\nИсходящий урон: {}\nВходящий урон: {}\n\n## Таблицы\n\n{}\n\n## Полный дамп\n\n`dump\\NOTES.md`, `dump\\gnet_packets.csv`, `dump\\gnet_types.csv`, `dump\\markers.csv` и исходные строки находятся в папке `dump`.\n\n## Чат\n\nТекстовые сообщения чата в этой записи автоматически не извлечены: для этого формата пока нет подтверждённого сетевого декодера.\n",
+                    saved_src,
+                    gnet_packets,
+                    connections,
+                    s2c_bytes,
+                    c2s_bytes,
+                    analysis.hits.len(),
+                    analysis.incoming_hits(),
+                    analysis.outgoing_hits(),
+                    fmt::num(analysis.outgoing_total),
+                    fmt::num(analysis.incoming_total),
+                    table_list,
+                );
+                if let Err(e) = fs::write(&report, session_text) {
+                    self.say(format!("не удалось сохранить сводку записи: {}", e));
                 }
+                self.session_summary = Some(SessionSummary {
+                    pcap: PathBuf::from(saved_src),
+                    dir,
+                    gnet_packets,
+                    connections,
+                    s2c_bytes,
+                    c2s_bytes,
+                    table_files,
+                    damage: analysis,
+                    report: report.clone(),
+                });
+                self.refresh_reports(Some(&report));
+                self.tab = Tab::Session;
             }
             Job::History { files, errors } => {
                 self.busy = false;
@@ -767,9 +840,14 @@ impl App {
                 if !line.is_empty() {
                     self.say(line);
                 }
-                if let actions::LiveEvent::Done(_) = ev {
+                if let actions::LiveEvent::Done(summary) = ev {
                     self.busy = false;
                     self.stop = None;
+                    let pcap = PathBuf::from(summary.raw_pcap);
+                    let dir = PathBuf::from(summary.session_dir);
+                    self.pcap_file = pcap.to_string_lossy().into_owned();
+                    self.out_dir = dir.to_string_lossy().into_owned();
+                    self.start_analyze_file(pcap, dir);
                 }
             }
             Job::Blocks { blocks } => {
@@ -873,6 +951,10 @@ impl App {
     fn start_analyze(&mut self) {
         let pcap = PathBuf::from(&self.pcap_file);
         let dir = PathBuf::from(&self.out_dir);
+        self.start_analyze_file(pcap, dir);
+    }
+
+    fn start_analyze_file(&mut self, pcap: PathBuf, dir: PathBuf) {
         let cfg = actions::config_path();
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
@@ -883,6 +965,21 @@ impl App {
                 let (dec, seen, count) = actions::decode_file(&pcap, &dir)?;
                 let mut lines = vec![format!("пакетов GNET: {} в {} соединениях", seen, count)];
                 lines.extend(actions::make_tables(&dir, &cfg, &dec)?);
+                let analysis = damage::analyze_dir(&dir)?;
+                let mut table_files = Vec::new();
+                for entry in fs::read_dir(&dir)
+                    .map_err(|e| format!("не удалось прочитать {}: {}", dir.display(), e))?
+                {
+                    let path = entry.map_err(|e| e.to_string())?.path();
+                    if path
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .map_or(false, |ext| ext.eq_ignore_ascii_case("csv"))
+                    {
+                        table_files.push(path);
+                    }
+                }
+                table_files.sort();
                 let saved = history::save_dir(&pcap, &dir).ok().flatten();
                 let saved_src = pcap.to_string_lossy().into_owned();
                 Ok(Job::Analyze {
@@ -891,6 +988,12 @@ impl App {
                     dir,
                     saved,
                     saved_src,
+                    gnet_packets: seen,
+                    connections: count,
+                    s2c_bytes: dec.s2c.len(),
+                    c2s_bytes: dec.c2s.len(),
+                    table_files,
+                    damage: analysis,
                 })
             })();
             let _ = tx.send(job.unwrap_or_else(Job::Error));
@@ -1082,6 +1185,11 @@ impl App {
     /// Перейти в общий список, обновив его перед показом.
     fn goto_reports(&mut self) {
         self.refresh_reports(None);
+        self.tab = Tab::Reports;
+    }
+
+    fn open_report_path(&mut self, path: &Path) {
+        self.refresh_reports(Some(path));
         self.tab = Tab::Reports;
     }
 
@@ -1503,7 +1611,8 @@ impl eframe::App for App {
                 (5, Tab::History, "♜", "История гильдии", "файлы и поиск в трафике"),
                 (6, Tab::Damage, "⚔", "Разбор боя", "урон, навыки, цели"),
                 (7, Tab::Chat, "☷", "Чат", "каналы, действия, лента"),
-                (8, Tab::Reports, "▧", "Все разборы", "единый список отчётов"),
+                (8, Tab::Session, "◈", "Разбор записи", "сводка последнего захвата"),
+                (9, Tab::Reports, "▧", "Все разборы", "единый список отчётов"),
             ] {
                 let active = self.tab == tab;
                 let btn = egui::Button::new(RichText::new(format!("{}  {}", icon, title)).strong())
@@ -1542,7 +1651,7 @@ impl eframe::App for App {
             }
             if !compact {
                 ui.label(
-                    RichText::new("9    трей, вид окна").small().color(MUTED),
+                    RichText::new(                    "10    трей, вид окна").small().color(MUTED),
                 );
             }
 
@@ -1624,6 +1733,7 @@ impl eframe::App for App {
                         Tab::History => self.history_ui(ui),
                         Tab::Damage => self.damage_ui(ui),
                         Tab::Chat => self.chat_ui(ui),
+                        Tab::Session => self.session_ui(ui),
                         Tab::Reports => self.reports_ui(ui),
                         Tab::Settings => self.settings_ui(ui),
                     }
@@ -1944,7 +2054,8 @@ impl App {
                     (5, "История", Tab::History),
                     (6, "Бой", Tab::Damage),
                     (7, "Чат", Tab::Chat),
-                    (8, "Разборы", Tab::Reports),
+                    (8, "Разбор записи", Tab::Session),
+                    (9, "Разборы", Tab::Reports),
                 ] {
                     let b = egui::Button::new(format!("{}. {}", n, title))
                         .min_size(Vec2::new(96.0, 24.0));
@@ -1969,7 +2080,7 @@ impl App {
                     .color(MUTED),
             );
             ui.add_space(6.0);
-            let features: [(&str, &str, &str, Tab); 12] = [
+            let features: [(&str, &str, &str, Tab); 13] = [
                 (
                     "≋",
                     "Live-захват",
@@ -2017,6 +2128,12 @@ impl App {
                     "Чат",
                     "Лента из Разбора боя: каналы, поиск, действия персонажа и честные ID.",
                     Tab::Chat,
+                ),
+                (
+                    "◈",
+                    "Сводка записи",
+                    "После остановки захвата открывает таблицы, сводку боя и полный дамп.",
+                    Tab::Session,
                 ),
                 (
                     "▧",
@@ -3149,7 +3266,7 @@ impl App {
             ui,
             "Live-захват и расшифровка на лету",
             |ui| {
-                ui.label("Пишет raw .pcap и одновременно расшифровывает поток: ловит рукопожатия, учит ключи (keys.txt), сопоставляет с известными, пишет live.log.");
+                ui.label("Пишет raw .pcap и одновременно расшифровывает поток: ловит рукопожатия, учит ключи (keys.txt), сопоставляет с известными, пишет live.log. После остановки запускается тот же полный разбор записи, что и для обычного захвата.");
                 ui.add_space(8.0);
                 Self::field_label(ui, "Корень PWtool:");
                 ui.label(RichText::new(workspace::root_text()).small().color(ACCENT));
@@ -3165,7 +3282,7 @@ impl App {
                 if !running {
                     let b = egui::Button::new(RichText::new("≋  Начать live-захват").strong())
                         .fill(Color32::from_rgb(46, 120, 90));
-                    let r = ui.add(b).on_hover_text(
+                    let r = ui.add_enabled(!self.busy, b).on_hover_text(
                         "Одновременно пишет raw .pcap и расшифровывает поток, обновляя live.log",
                     );
                     if r.clicked() {
@@ -3179,9 +3296,12 @@ impl App {
                             self.say("остановка live-захвата... ожидание завершения записи");
                         }
                     }
+                    if self.busy && self.stop.is_none() {
+                        ui.label(RichText::new("Выполняется автоматический разбор записи…").small().color(WARN));
+                    }
                 }
                 ui.add_space(8.0);
-                ui.label("Живой лог ниже + в журнале. Открой `PWtool\\Записи\\<сессия>` для s2c/c2s/dump.");
+                ui.label("Живой лог ниже + в журнале. После остановки откроется общая сводка; s2c/c2s и dump сохраняются в `PWtool\\Записи\\<сессия>`.");
             },
         );
         Self::card(
@@ -3306,6 +3426,116 @@ impl App {
                 }
             }
         });
+    }
+
+    fn session_ui(&mut self, ui: &mut egui::Ui) {
+        Self::screen_header(
+            ui,
+            "◈",
+            "Разбор записи",
+            "Единая сводка для обычного и live-захвата: расшифровка, таблицы, бой и полный дамп.",
+        );
+        let Some(summary) = self.session_summary.clone() else {
+            Self::card(ui, "Нет готового разбора", |ui| {
+                ui.label("После остановки записи программа автоматически расшифрует её и откроет эту страницу.");
+            });
+            self.log_ui(ui);
+            return;
+        };
+
+        Self::card(ui, "Источник и расшифровка", |ui| {
+            ui.label(
+                RichText::new(summary.pcap.to_string_lossy())
+                    .small()
+                    .color(MUTED),
+            );
+            ui.label(RichText::new(format!("Папка результата: {}", summary.dir.display())).small());
+            ui.add_space(8.0);
+            let tiles = [
+                (summary.gnet_packets.to_string(), "пакетов GNET", ACCENT),
+                (summary.connections.to_string(), "соединений", GOOD),
+                (summary.s2c_bytes.to_string(), "байт s2c", WARN),
+                (summary.c2s_bytes.to_string(), "байт c2s", WARN),
+            ];
+            let refs: Vec<(&str, &str, Color32)> = tiles
+                .iter()
+                .map(|(value, label, color)| (value.as_str(), *label, *color))
+                .collect();
+            Self::tiles_row(ui, &refs);
+            ui.add_space(6.0);
+            if ui.button("Открыть сводку расшифровки").clicked() {
+                self.open_report_path(&summary.report);
+            }
+        });
+
+        let mut open_path = None;
+        Self::card(ui, "Найденные таблицы", |ui| {
+            if summary.table_files.is_empty() {
+                ui.label(RichText::new("CSV-таблицы не найдены.").color(MUTED));
+            }
+            for path in &summary.table_files {
+                ui.horizontal(|ui| {
+                    ui.label(path.file_name().unwrap_or_default().to_string_lossy());
+                    if ui.button("Открыть таблицу").clicked() {
+                        open_path = Some(path.clone());
+                    }
+                });
+            }
+        });
+        if let Some(path) = open_path.take() {
+            self.open_report_path(&path);
+        }
+
+        Self::card(ui, "Бой", |ui| {
+            let analysis = &summary.damage;
+            ui.label(format!(
+                "{} ударов: исходящих {}, входящих {}; урон {} / {}",
+                analysis.hits.len(),
+                analysis.outgoing_hits(),
+                analysis.incoming_hits(),
+                fmt::num(analysis.outgoing_total),
+                fmt::num(analysis.incoming_total)
+            ));
+            ui.add_space(6.0);
+            if ui.button("Открыть полный разбор боя").clicked() {
+                self.tab = Tab::Damage;
+            }
+        });
+
+        let dump_paths = [
+            summary.dir.join("dump").join("NOTES.md"),
+            summary.dir.join("dump").join("coverage.csv"),
+            summary.dir.join("dump").join("gnet_packets.csv"),
+            summary.dir.join("dump").join("gnet_types.csv"),
+            summary.dir.join("dump").join("markers.csv"),
+        ];
+        Self::card(ui, "Полный дамп и чат", |ui| {
+            ui.label(
+                "Дамп сохраняет распознанные пакеты, маркеры и строки без потери исходных потоков.",
+            );
+            ui.add_space(6.0);
+            for path in &dump_paths {
+                if path.exists()
+                    && ui
+                        .button(path.file_name().unwrap_or_default().to_string_lossy())
+                        .clicked()
+                {
+                    open_path = Some(path.clone());
+                }
+            }
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Чат из этой записи автоматически не выделен: для этого сетевого формата пока нет подтверждённого декодера.",
+                )
+                .small()
+                .color(WARN),
+            );
+        });
+        if let Some(path) = open_path {
+            self.open_report_path(&path);
+        }
+        self.log_ui(ui);
     }
 
     fn damage_ui(&mut self, ui: &mut egui::Ui) {
