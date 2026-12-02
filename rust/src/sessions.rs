@@ -42,6 +42,44 @@ pub const S2C: &str = "s2c.bin";
 pub const C2S: &str = "c2s.bin";
 /// Имя карты «смещение в s2c → секунды от начала записи».
 pub const TIME_MAP: &str = "s2c_time.csv";
+/// Найти исходную запись трафика в папке сессии.
+///
+/// Обычно это `запись.pcap`, но записи, сделанные другими программами или
+/// переименованные вручную, лежат под другим именем — берём первый
+/// подходящий `.pcap`/`.pcapng`, если канонического файла нет.
+pub fn find_pcap(dir: &Path) -> Option<PathBuf> {
+    let canonical = dir.join(RAW_PCAP);
+    if canonical.is_file() {
+        return Some(canonical);
+    }
+    let mut found: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if !p.is_file() {
+                continue;
+            }
+            let ok = p
+                .extension()
+                .map(|x| {
+                    let x = x.to_string_lossy().to_lowercase();
+                    x == "pcap" || x == "pcapng"
+                })
+                .unwrap_or(false);
+            if ok {
+                found.push(p);
+            }
+        }
+    }
+    // Сначала самый свежий: он обычно и есть та запись, которую смотрели.
+    found.sort_by_key(|p| {
+        fs::metadata(p)
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+    });
+    found.pop()
+}
+
 /// Папка с таблицами сессии.
 pub const TABLES_DIR: &str = "таблицы";
 /// Папка с отчётами по сессии.

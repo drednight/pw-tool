@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::crypto::{hmac_md5, Rc4};
 use crate::keys::{self, CachedKey};
-use crate::mppc::{decode_chunk, decode_chunk_resync_stats};
+use crate::mppc;
 use crate::net::{ConnKey, TcpSeg};
 
 const HANDSHAKE: &str =
@@ -124,6 +124,63 @@ impl Session {
         out
     }
 
+    /// Зашифрованная часть серверного потока — без открытого `hello`.
+    ///
+    /// Первая посылка сервера (62 байта `01 3c...`) и служебная
+    /// `02 12 10 <srand>` не зашифрованы: RC4 начинается только после них.
+    /// Если брать весь поток целиком, сдвиг ключевого потока «уедет» на
+    /// длину открытой части — и подбор сдвига никогда не сойдётся.
+    pub fn encrypted_server_stream(&self) -> Vec<u8> {
+        let sv = self.server_chunks();
+        let start = enc_server_start(&sv);
+        let mut out = Vec::new();
+        for (_, data, _) in &sv[start..] {
+            out.extend_from_slice(data);
+        }
+        out
+    }
+
+    /// Зашифрованная часть клиентского потока — без открытого рукопожатия.
+    ///
+    /// Первая клиентская посылка (рукопожатие `03 41...` либо токен
+    /// `0x451`) не зашифрована, RC4 начинается со следующей.
+    pub fn encrypted_client_stream(&self) -> Vec<u8> {
+        let cli = self.client_chunks();
+        let start = enc_client_start(&cli);
+        let mut out = Vec::new();
+        for (_, data) in &cli[start..] {
+            out.extend_from_slice(data);
+        }
+        out
+    }
+
+    /// Зашифрованные чанки сервера — те же, что и в потоке, но по отдельности.
+    ///
+    /// Нужны, чтобы разбирать серверный поток так же, как при рукопожатии:
+    /// каждый чанк со своим началом битового потока MPPC.
+    pub fn encrypted_server_chunks(&self) -> Vec<Vec<u8>> {
+        let sv = self.server_chunks();
+        let start = enc_server_start(&sv);
+        sv[start..].iter().map(|(_, d, _)| d.clone()).collect()
+    }
+
+    /// Смещение TCP-последовательности, на котором начинается
+    /// зашифрованная часть серверного потока.
+    ///
+    /// Нужно для выравнивания по `srv_seq` из кэша ключей: сдвиг
+    /// ключевого потока равен разности этих seq.
+    pub fn server_stream_seq(&self) -> Option<u32> {
+        let sv = self.server_chunks();
+        sv.get(enc_server_start(&sv)).map(|(seq, _, _)| *seq)
+    }
+
+    /// Смещение TCP-последовательности, на котором начинается
+    /// зашифрованная часть клиентского потока.
+    pub fn client_stream_seq(&self) -> Option<u32> {
+        let cli = self.client_chunks();
+        cli.get(enc_client_start(&cli)).map(|(seq, _)| *seq)
+    }
+
     /// Клиентские посылки по порядку seq. Первая посылка (рукопожатие GNET
     /// `03 41...` / `02...`, либо открытый токен `0x451` при подключении к
     /// игровому серверу) НЕ зашифрована — RC4 начинается со следующей.
@@ -230,17 +287,23 @@ impl Session {
         let key_s = hmac_md5(ident, &msg);
         let mut rc = Rc4::new(&key_s);
 
-        let mut s2c = Vec::new();
         let mut blocks = 0usize;
         let mut bad = 0usize;
         let mut time_map: Vec<(usize, f64)> = Vec::new();
+        // Серверный поток — MPPC, и блок MPPC может не поместиться в один
+        // TCP-чанк. Поэтому чанки разбираются ПОДРЯД, одним потоком: хвост
+        // недописанного блока переезжает в следующий чанк. Если разбирать
+        // каждый чанк отдельно, после первого разорванного блока поток
+        // сбивается — и молча, без сообщения об ошибке.
+        let mut dec = mppc::Stream::new();
         for (_, c, ts) in &sv[2..] {
             let d = rc.crypt(c);
-            let (b, bd) = decode_chunk(&d, &mut s2c);
-            blocks += b;
-            bad += bd;
-            time_map.push((s2c.len(), *ts));
+            dec.push(&d);
+            time_map.push((dec.out.len(), *ts));
         }
+        let s2c = dec.out;
+        blocks = dec.st.blocks;
+        bad = dec.st.bad;
 
         let mut extra = format!(
             "источник ключей рукопожатие\nident       {}\n",
@@ -314,24 +377,25 @@ impl Session {
 
         let mut rc = Rc4::new(&key.key_s);
         rc.skip(skip_s);
-        let mut s2c = Vec::new();
-        let mut blocks = 0usize;
-        let mut bad = 0usize;
         let mut time_map: Vec<(usize, f64)> = Vec::new();
         // Ключ из кэша: запись могла начаться с середины соединения, и словарь
         // MPPC тогда пуст — первые ссылки не находят адресата. Поэтому разбор
         // идёт с восстановлением: сбойный блок пропускается, поток
         // продолжается. Сбой ПОСЛЕ первых удачных блоков — уже признак
         // неверного ключа, и такой ключ отбраковывается.
-        let mut bad_after_good = 0usize;
+        //
+        // Чанки разбираются ПОДРЯД, одним потоком MPPC: блок может не
+        // поместиться в один TCP-чанк, и его хвост переезжает дальше.
+        let mut dec = mppc::Stream::new();
         for (_, c, ts) in srv_enc {
             let d = rc.crypt(c);
-            let st = decode_chunk_resync_stats(&d, &mut s2c);
-            blocks += st.blocks;
-            bad += st.bad;
-            bad_after_good += st.bad_after_good;
-            time_map.push((s2c.len(), *ts));
+            dec.push(&d);
+            time_map.push((dec.out.len(), *ts));
         }
+        let s2c = dec.out;
+        let blocks = dec.st.blocks;
+        let bad = dec.st.bad;
+        let bad_after_good = dec.st.bad_after_good;
         if s2c.len() < MIN_CACHED_S2C {
             return Err("ключ из кэша не подошёл".into());
         }
@@ -556,7 +620,7 @@ fn parse_at(buf: &[u8], p: usize) -> Option<(u32, usize, usize)> {
 
 /// Разобрать один пакет по смещению. Нужен для точной привязки маркеров:
 /// если маркер сам начинается с заголовка, это видно без внешнего сканера.
-pub(crate) fn packet_at(buf: &[u8], p: usize) -> Option<Packet> {
+pub fn packet_at(buf: &[u8], p: usize) -> Option<Packet> {
     let (kind, body, end) = parse_at(buf, p)?;
     Some(Packet {
         offset: p,
@@ -564,6 +628,20 @@ pub(crate) fn packet_at(buf: &[u8], p: usize) -> Option<Packet> {
         body,
         len: end - body,
     })
+}
+
+/// Разобрать только заголовок пакета: (тип, смещение тела, длина тела).
+///
+/// В отличие от `packet_at` тело не обязано целиком лежать в буфере: этого
+/// достаточно, чтобы пройти по цепочке пакетов, расшифровывая поток
+/// на ходу, а не целиком.
+pub fn header_at(buf: &[u8], p: usize) -> Option<(u32, usize, usize)> {
+    let (t, q) = cuint(buf, p)?;
+    if t > MAX_TYPE {
+        return None;
+    }
+    let (s, q) = cuint(buf, q)?;
+    Some((t, q, s as usize))
 }
 
 /// Проверить, что по смещению `p` подряд идут `n` корректных пакетов.
@@ -582,6 +660,26 @@ fn chain_ok(buf: &[u8], p: usize, n: usize) -> bool {
         }
     }
     true
+}
+
+/// Сколько корректных пакетов идёт подряд от самого начала буфера.
+///
+/// Ноль означает, что поток начинается не с границы пакета (запись могла
+/// начаться с середины) — тогда границу надо искать отдельно.
+/// Главный признак настоящего GNET-потока: цепочка длинная. У мусора она
+/// обрывается сразу, у настоящего потока в реальной записи — 146 пакетов.
+pub fn chain_len(buf: &[u8]) -> usize {
+    let mut p = 0usize;
+    let mut n = 0usize;
+    while let Some(pk) = packet_at(buf, p) {
+        let end = pk.body + pk.len;
+        if end > buf.len() {
+            break;
+        }
+        p = end;
+        n += 1;
+    }
+    n
 }
 
 /// Найти начало цепочки корректных пакетов.

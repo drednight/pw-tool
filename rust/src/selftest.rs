@@ -227,10 +227,84 @@ fn recover_finds_the_exact_key_shift() {
     rc.skip(37);
     let cipher = rc.crypt(&plain);
 
-    let (skip, score) = crate::recover::find_server_skip(&key, &cipher, 64)
+    // Ищем сдвиг в клиентском направлении: там после RC4 обычный GNET.
+    let hit = crate::recover::find_client_skip(&key, &cipher, 64)
         .expect("сдвиг должен найтись");
-    assert_eq!(skip, 37, "найден сдвиг {}, ожидался 37", skip);
-    assert!(score >= 70, "оценка слишком низкая: {}", score);
+    assert_eq!(hit.skip, 37, "найден сдвиг {}, ожидался 37", hit.skip);
+    assert!(hit.score >= 70, "оценка слишком низкая: {}", hit.score);
+}
+
+/// Настоящая запись из репозитория: подбор сдвига обязан найти нулевой
+/// сдвиг и длинную цепочку пакетов.
+///
+/// Проверка важна тем, что вскрывает главную ошибку прошлого подхода:
+/// серверный поток после RC4 — это MPPC, а не GNET. Если проверять его как
+/// GNET, правильный ключ не проходит, а неправильный — проходит.
+#[test]
+fn recover_finds_shift_on_real_capture() {
+    let pcap = example("session/capture_1795785005.pcap");
+    if !exists(&pcap) {
+        return;
+    }
+    // Ключи этой записи: клиентский и серверный.
+    let key_c: [u8; 16] = [
+        0x41, 0x18, 0xa4, 0xc6, 0x8c, 0xde, 0x8b, 0xa2, 0x39, 0x19, 0x29, 0x5a, 0xf9, 0xac, 0x74,
+        0xde,
+    ];
+    let key_s: [u8; 16] = [
+        0x0c, 0x0c, 0x7e, 0x60, 0x1c, 0x02, 0xd0, 0x33, 0x63, 0x08, 0x95, 0x35, 0xb2, 0x34, 0x64,
+        0xd3,
+    ];
+
+    let mut rd = match pwcap::pcapio::PcapReader::open(&pcap.to_string_lossy()) {
+        Ok(rd) => rd,
+        Err(_) => return,
+    };
+    let link = rd.linktype as i32;
+    let mut sessions: std::collections::HashMap<crate::net::ConnKey, crate::gnet::Session> =
+        std::collections::HashMap::new();
+    while let Ok(Some((ts, p))) = rd.next_packet() {
+        if let Some(seg) = crate::net::parse_frame(&p, link) {
+            sessions
+                .entry(seg.conn)
+                .or_insert_with(|| crate::gnet::Session::new(seg.conn))
+                .feed_at(seg, ts);
+        }
+    }
+    // Берём соединение с самым большим клиентским потоком.
+    let mut best: Option<&crate::gnet::Session> = None;
+    for s in sessions.values() {
+        let n = s.encrypted_client_stream().len();
+        if best.map_or(true, |b| n > b.encrypted_client_stream().len()) {
+            best = Some(s);
+        }
+    }
+    let Some(sess) = best else {
+        return;
+    };
+    let client_cipher = sess.encrypted_client_stream();
+    let server_cipher = sess.encrypted_server_stream();
+
+    // Клиент: после RC4 обычный GNET — длинная цепочка, сдвиг 0.
+    let hit_c = crate::recover::find_client_skip(&key_c, &client_cipher, 4096)
+        .expect("клиентский сдвиг должен найтись");
+    assert_eq!(hit_c.skip, 0, "найден сдвиг {}, ожидался 0", hit_c.skip);
+    assert!(hit_c.score >= 70, "оценка слишком низкая: {}", hit_c.score);
+
+    // Сервер: после RC4 — MPPC. Проверять его как GNET нельзя.
+    let mut rc = crate::crypto::Rc4::new(&key_s);
+    let plain_s = rc.crypt(&server_cipher);
+    let mut out = Vec::new();
+    let st = crate::mppc::decode_chunk_resync_stats(&plain_s, &mut out);
+    assert_eq!(st.blocks, 789, "ожидалось 789 блоков MPPC");
+    assert_eq!(st.bad, 0, "блоки MPPC не должны быть испорчены");
+    // Распакованный серверный поток — тоже GNET, и он читается целиком.
+    let chain = crate::gnet::chain_len(&out);
+    assert!(
+        chain > 700,
+        "распакованный поток должен читаться как GNET, а цепочка {}",
+        chain
+    );
 }
 
 #[test]
@@ -242,6 +316,7 @@ fn recover_rejects_random_data() {
         buf.push((x >> 16) as u8);
     }
     let key = [1u8; 16];
+    assert!(crate::recover::find_client_skip(&key, &buf, 0).is_none());
     assert!(crate::recover::find_server_skip(&key, &buf, 0).is_none());
 }
 

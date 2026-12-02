@@ -53,16 +53,21 @@ fn main() {
     attach_console();
 
     let args: Vec<String> = env::args().skip(1).collect();
-    let result = if args.is_empty() {
+    let gui_mode = args.is_empty();
+    let result = if gui_mode {
         gui::run()
     } else {
         console(&args)
     };
     if let Err(e) = result {
         eprintln!("ошибка: {}", e);
-        println!("\nНажмите Enter, чтобы закрыть окно...");
-        let mut line = String::new();
-        let _ = io::stdin().read_line(&mut line);
+        // Пауза нужна только графическому окну: в консольном режиме она
+        // просто мешает — команда должна вернуть управление сразу.
+        if gui_mode {
+            println!("\nНажмите Enter, чтобы закрыть окно...");
+            let mut line = String::new();
+            let _ = io::stdin().read_line(&mut line);
+        }
         std::process::exit(1);
     }
 }
@@ -312,7 +317,9 @@ fn console(a: &[String]) -> Result<(), String> {
                 println!("{}", line);
             }
             let md = rep.markdown();
-            let out = workspace::reports_dir().join("пакетная_обработка.md");
+            // Папки может не быть — создаём, иначе отчёт некуда записать.
+            let dir = workspace::ensure_dir(&workspace::reports_dir());
+            let out = dir.join("пакетная_обработка.md");
             if let Err(e) = fs::write(&out, md) {
                 println!("отчёт не сохранён: {}", e);
             } else {
@@ -385,7 +392,7 @@ fn console(a: &[String]) -> Result<(), String> {
                 println!("таблица {}: {:+} строк", name, delta);
             }
             let md = compare::markdown(&sa, &sb, &d);
-            let out = workspace::reports_dir().join("сравнение_записей.md");
+            let out = workspace::ensure_dir(&workspace::reports_dir()).join("сравнение_записей.md");
             let _ = fs::write(&out, md);
             println!("отчёт: {}", out.display());
         }
@@ -431,7 +438,7 @@ fn console(a: &[String]) -> Result<(), String> {
                 println!("подозрительных мест не найдено");
             }
             let md = events::markdown(&list);
-            let out = workspace::reports_dir().join("что_стоит_посмотреть.md");
+            let out = workspace::ensure_dir(&workspace::reports_dir()).join("что_стоит_посмотреть.md");
             let _ = fs::write(&out, md);
             println!("отчёт: {}", out.display());
         }
@@ -440,10 +447,10 @@ fn console(a: &[String]) -> Result<(), String> {
             let raw = a.get(1).ok_or("нужна запись: папка или файл .pcap")?;
             let path = PathBuf::from(raw);
             let (pcap, dir) = if path.is_dir() {
-                let p = path.join(sessions::RAW_PCAP);
-                if !p.is_file() {
-                    return Err(format!("в папке {} нет исходной записи", path.display()));
-                }
+                // Запись может лежать под другим именем — ищем любую .pcap.
+                let p = sessions::find_pcap(&path).ok_or_else(|| {
+                    format!("в папке {} нет исходной записи", path.display())
+                })?;
                 (p, path)
             } else {
                 let d = path.parent().map(|x| x.to_path_buf()).unwrap_or_default();

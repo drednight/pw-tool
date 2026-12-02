@@ -1216,12 +1216,14 @@ impl App {
         let path = PathBuf::from(&raw);
         // Папка записи: ищем внутри исходный pcap.
         let (pcap, dir) = if path.is_dir() {
-            let pcap = path.join(crate::sessions::RAW_PCAP);
-            if !pcap.is_file() {
-                self.say(format!("в папке {} нет исходной записи", path.display()));
-                return;
+            // Запись может лежать под другим именем — ищем любую .pcap.
+            match crate::sessions::find_pcap(&path) {
+                Some(pcap) => (pcap, path),
+                None => {
+                    self.say(format!("в папке {} нет исходной записи", path.display()));
+                    return;
+                }
             }
-            (pcap, path)
         } else {
             let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
             (path, dir)

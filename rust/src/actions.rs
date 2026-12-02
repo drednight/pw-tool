@@ -400,10 +400,12 @@ pub struct RecoverOutcome {
 ///
 /// Порядок работы:
 ///   1. читаем запись и собираем соединения;
-///   2. для каждого соединения берём зашифрованные байты сервера;
+///   2. для каждого соединения берём зашифрованные байты клиента и сервера;
 ///   3. перебираем ключи из кэша и сдвиги ключевого потока;
-///   4. если после сдвига поток читается как GNET — ключ найден;
-///   5. расшифровываем весь поток и сохраняем рядом с записью.
+///   4. клиентский поток после RC4 — обычный GNET: длинная цепочка пакетов
+///      подтверждает ключ и сдвиг;
+///   5. серверный поток после RC4 — MPPC: оцениваем его через блоки MPPC;
+///   6. расшифровываем потоки и сохраняем рядом с записью.
 ///
 /// Ничего не угадывается: сдвиг подтверждается только тем, что после него
 /// поток действительно разбирается.
@@ -471,9 +473,17 @@ pub fn recover_key(pcap: &Path, dir: &Path) -> Result<RecoverOutcome, String> {
     let mut ordered: Vec<&Session> = sessions.values().collect();
     ordered.sort_by_key(|s| (s.conn.src, s.conn.sport, s.conn.dst, s.conn.dport));
 
+    // Максимальный сдвиг — разумный предел: больше 4 МБ ключевого потока
+    // до начала записи не бывает.
+    let max_skip = crate::recover::MAX_SKIP;
+
     for sess in &ordered {
-        let cipher = sess.encrypted_server();
-        if cipher.len() < 512 {
+        // После RC4 клиентский поток — обычный GNET, серверный — MPPC.
+        // Строгий критерий даёт клиентский поток; серверный оцениваем через
+        // блоки MPPC (искать сдвиг по нему дороже, но проверка честная).
+        let client_cipher = sess.encrypted_client_stream();
+        let server_cipher = sess.encrypted_server_stream();
+        if client_cipher.len() < 512 && server_cipher.len() < 512 {
             continue;
         }
         // Ключи этого же сервера — сначала, потом остальные.
@@ -492,36 +502,57 @@ pub fn recover_key(pcap: &Path, dir: &Path) -> Result<RecoverOutcome, String> {
             }
         }
         for key in mine.iter().chain(others.iter()) {
-            // Максимальный сдвиг — разумный предел: больше 4 МБ ключевого
-            // потока до начала записи не бывает.
-            let max_skip = 4 * 1024 * 1024;
-            let Some((skip, score)) = crate::recover::find_server_skip(&key.key_s, &cipher, max_skip)
-            else {
+            let Some(rec) = crate::recover::recover_from_cache(
+                &client_cipher,
+                &server_cipher,
+                std::slice::from_ref(key),
+                max_skip,
+            ) else {
                 continue;
             };
             out.lines.push(format!(
-                "ключ {} применён со сдвигом {} байт, оценка {} из 100",
+                "ключ {} подтверждён: сдвиг клиента {} байт, сервера {} байт",
                 key.server_id(),
-                skip,
-                score
+                rec.skip_client,
+                rec.skip_server
             ));
-            // Расшифровываем весь поток найденным ключом.
-            let mut rc = crate::crypto::Rc4::new(&key.key_s);
-            rc.skip(skip);
-            let plain = rc.crypt(&cipher);
-            let verdict = crate::integrity::check(&plain);
-            out.lines.push(verdict.report());
+            out.lines.push(rec.note.clone());
             out.found = true;
-            out.score = verdict.score();
+            out.score = rec.score;
 
-            // Сохраняем поток рядом с записью.
+            // Расшифровываем потоки найденным ключом и сохраняем их рядом
+            // с записью.
             let _ = fs::create_dir_all(dir);
-            let saved = dir.join("s2c_восстановленный.bin");
-            if let Err(e) = fs::write(&saved, &plain) {
-                out.lines.push(format!("поток не сохранён: {}", e));
-            } else {
-                out.lines.push(format!("поток сохранён: {}", saved.display()));
-                out.saved = Some(saved);
+            let mut rc = crate::crypto::Rc4::new(&key.key_c);
+            rc.skip(rec.skip_client);
+            let c2s = rc.crypt(&client_cipher);
+            let mut rc = crate::crypto::Rc4::new(&key.key_s);
+            rc.skip(rec.skip_server);
+            let s2c_raw = rc.crypt(&server_cipher);
+            // Серверный поток после RC4 — MPPC: распаковываем, чтобы рядом
+            // лежали настоящие данные, а не сжатые байты.
+            let mut s2c = Vec::new();
+            let st = crate::mppc::decode_chunk_resync_stats(&s2c_raw, &mut s2c);
+            out.lines.push(format!(
+                "сервер: блоков MPPC {}, плохих {}, распаковано {} байт",
+                st.blocks,
+                st.bad,
+                s2c.len()
+            ));
+            out.lines.push(crate::integrity::check(&s2c).report());
+
+            let saved_c = dir.join("c2s_восстановленный.bin");
+            match fs::write(&saved_c, &c2s) {
+                Ok(()) => {
+                    out.lines.push(format!("поток клиента сохранён: {}", saved_c.display()));
+                    out.saved = Some(saved_c);
+                }
+                Err(e) => out.lines.push(format!("поток клиента не сохранён: {}", e)),
+            }
+            let saved_s = dir.join("s2c_восстановленный.bin");
+            match fs::write(&saved_s, &s2c) {
+                Ok(()) => out.lines.push(format!("поток сервера сохранён: {}", saved_s.display())),
+                Err(e) => out.lines.push(format!("поток сервера не сохранён: {}", e)),
             }
             return Ok(out);
         }

@@ -147,8 +147,30 @@ fn decode_chunk_detail(
     resync: bool,
     st: &mut ChunkStats,
 ) {
+    decode_chunk_detail_bounds(data, out, resync, st, None);
+}
+
+/// Разбор блоков MPPC с указанием границ блоков в потоке.
+///
+/// Границы нужны, чтобы проверить важную вещь: начинается ли TCP-чанк с
+/// границы блока MPPC. Если не начинается, такой чанк нельзя разбирать
+/// отдельно — битовый поток продолжается с середины блока.
+///
+/// Возвращает, сколько байт из `data` разобрано: остальное — хвост
+/// недописанного блока.
+fn decode_chunk_detail_bounds(
+    data: &[u8],
+    out: &mut Vec<u8>,
+    resync: bool,
+    st: &mut ChunkStats,
+    mut bounds: Option<&mut Vec<usize>>,
+) -> usize {
     let nbits = data.len() * 8;
     let mut pos = 0usize;
+    // Считаем ЭПИЗОДЫ повреждения, а не каждый байт перебора: после сбоя
+    // декодер идёт по потоку байт за байтом, пока не найдёт целый блок, и
+    // один пропущенный участок — это один сбой, а не сотня.
+    let mut in_bad = false;
     while pos + 8 <= nbits {
         // Словарь MPPC — весь уже распакованный поток, поэтому декодируем
         // прямо в `out`, а не в копию. Раньше здесь клонировался весь выход
@@ -157,13 +179,20 @@ fn decode_chunk_detail(
         match err {
             TokErr::Eob => {
                 st.blocks += 1;
+                in_bad = false;
                 pos = (p + 7) / 8 * 8;
+                if let Some(b) = bounds.as_deref_mut() {
+                    b.push(pos / 8);
+                }
             }
             TokErr::End => break,
             TokErr::BadOff => {
-                st.bad += 1;
-                if st.blocks > 0 {
-                    st.bad_after_good += 1;
+                if !in_bad {
+                    st.bad += 1;
+                    if st.blocks > 0 {
+                        st.bad_after_good += 1;
+                    }
+                    in_bad = true;
                 }
                 if !resync {
                     break;
@@ -177,6 +206,118 @@ fn decode_chunk_detail(
                 pos = next;
             }
         }
+    }
+    pos / 8
+}
+
+/// Разбор блоков MPPC с восстановлением и списком границ блоков.
+///
+/// Граница блока — это смещение в потоке, где заканчивается блок MPPC.
+/// TCP-чанк, начинающийся не с границы, нельзя разбирать отдельно.
+pub fn decode_chunk_resync_bounds(
+    data: &[u8],
+    out: &mut Vec<u8>,
+    bounds: &mut Vec<usize>,
+) -> (ChunkStats, usize) {
+    let mut st = ChunkStats::default();
+    let used = decode_chunk_detail_bounds(data, out, true, &mut st, Some(&mut *bounds));
+    (st, used)
+}
+
+/// Разбиратель потока MPPC, который переживает разрывы между TCP-чанками.
+///
+/// Блок MPPC не обязан помещаться в один чанк: тогда хвост блока переносится
+/// в следующий. Если каждый чанк разбирать отдельно, битовый поток сбивается,
+/// и дальше идёт мусор — причём БЕЗ всякой ошибки: словарь к этому моменту
+/// уже большой, и любой сдвиг в него попадает. В реальной записи так рвутся
+/// единицы TCP-чанков, и после такой точки серверный поток перестаёт быть
+/// разбираемым, хотя разбор «успешно» сообщает о ноль ошибок.
+pub struct Stream {
+    /// Неразобранный хвост: байты от границы последнего целого блока.
+    tail: Vec<u8>,
+    /// Распакованные данные.
+    pub out: Vec<u8>,
+    /// Статистика разбора.
+    pub st: ChunkStats,
+}
+
+impl Default for Stream {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Stream {
+    pub fn new() -> Self {
+        Self {
+            tail: Vec::new(),
+            out: Vec::new(),
+            st: ChunkStats::default(),
+        }
+    }
+
+    /// Добавить очередной кусок зашифрованного потока.
+    ///
+    /// Возвращает, сколько байт распаковано на этот кусок.
+    pub fn push(&mut self, data: &[u8]) -> usize {
+        self.tail.extend_from_slice(data);
+        let before = self.out.len();
+        let nbits = self.tail.len() * 8;
+        let mut pos = 0usize;
+        // Эпизод повреждения считается один раз: после сбоя декодер идёт по
+        // потоку байт за байтом, пока не найдёт целый блок.
+        let mut in_bad = false;
+        loop {
+            if pos + 8 > nbits {
+                break;
+            }
+            // Граница завершённых блоков: всё, что распакуется из текущего
+            // блока, попадёт в выход только если блок дописан целиком.
+            let mark = self.out.len();
+            let (p, err) = tokens(&self.tail, pos, &mut self.out, nbits);
+            match err {
+                TokErr::Eob => {
+                    self.st.blocks += 1;
+                    in_bad = false;
+                    pos = (p + 7) / 8 * 8;
+                }
+                TokErr::End => {
+                    // Блок не дописан — его данные не в выходе, а ждут
+                    // продолжения в следующем куске.
+                    self.out.truncate(mark);
+                    break;
+                }
+                TokErr::BadOff => {
+                    self.out.truncate(mark);
+                    if !in_bad {
+                        self.st.bad += 1;
+                        if self.st.blocks > 0 {
+                            self.st.bad_after_good += 1;
+                        }
+                        in_bad = true;
+                    }
+                    // Пропускаем испорченный блок и ищем следующий: граница
+                    // целого байта после начала сбойного блока.
+                    let next = (p / 8 + 1) * 8;
+                    if next <= pos {
+                        break;
+                    }
+                    pos = next;
+                }
+            }
+        }
+        // Неразобранным остаётся хвост недописанного блока — он уедет в
+        // следующий кусок.
+        let used = pos / 8;
+        if used > 0 {
+            self.tail.drain(..used);
+        }
+        self.out.len() - before
+    }
+
+    /// Сколько байт ещё ждут продолжения блока.
+    pub fn pending(&self) -> usize {
+        self.tail.len()
     }
 }
 
@@ -362,5 +503,107 @@ mod tests {
         let st = decode_chunk_resync_stats(&data, &mut out);
         assert_eq!(st.bad, 0);
         assert_eq!(out, vec![0x80 | 0x55]);
+    }
+
+    /// Блок MPPC, разорванный на части, должен собраться целиком.
+    ///
+    /// Это главная причина, по которой серверный поток нельзя разбирать по
+    /// TCP-чанкам: блок может не поместиться в чанк, и его хвост переезжает
+    /// в следующий. При разборе по чанкам битовый поток сбивается — и молча.
+    #[test]
+    fn stream_decoder_survives_block_split_across_chunks() {
+        let mut w = BitWriter::new();
+        for b in b"the quick brown fox" {
+            w.literal(*b);
+        }
+        w.eob();
+        let data = w.finish();
+
+        // Режем поток на куски по 3 байта — блок гарантированно разорван.
+        let mut dec = Stream::new();
+        for piece in data.chunks(3) {
+            dec.push(piece);
+        }
+        assert_eq!(dec.st.blocks, 1, "блок должен собраться целиком");
+        assert_eq!(dec.st.bad, 0, "разрыв блока не должен считаться сбоем");
+        assert_eq!(dec.out, b"the quick brown fox");
+    }
+
+    /// Разбор по кускам должен давать ровно то же, что разбор целиком.
+    #[test]
+    fn stream_decoder_matches_whole_stream_decode() {
+        let mut w = BitWriter::new();
+        for i in 0..64u8 {
+            w.literal(i.wrapping_mul(7));
+        }
+        w.eob();
+        for i in 0..64u8 {
+            w.literal(i.wrapping_add(3));
+        }
+        w.eob();
+        let data = w.finish();
+
+        let mut whole = Vec::new();
+        let st = decode_chunk_resync_stats(&data, &mut whole);
+
+        for step in [1usize, 2, 5, 7, 16] {
+            let mut dec = Stream::new();
+            for piece in data.chunks(step) {
+                dec.push(piece);
+            }
+            assert_eq!(dec.out, whole, "разбор по кускам по {step} байт разошёлся");
+            assert_eq!(dec.st.blocks, st.blocks);
+            assert_eq!(dec.st.bad, st.bad);
+        }
+    }
+
+    /// Длинный мусорный участок — это ОДИН сбой, а не сотня.
+    ///
+    /// Иначе счётчик сбоев взрывается на любой потере пакетов, и ключ
+    /// отбраковывается зря.
+    #[test]
+    fn long_garbage_counts_as_one_bad_episode() {
+        let mut w = BitWriter::new();
+        for b in b"abc" {
+            w.literal(*b);
+        }
+        w.eob();
+        w.bad_ref();
+        // Мусор: после сбоя декодер пойдёт по потоку байт за байтом.
+        for _ in 0..60 {
+            w.bits(0x3f, 8);
+        }
+        w.eob();
+        let data = w.finish();
+        let mut out = Vec::new();
+        let st = decode_chunk_resync_stats(&data, &mut out);
+        assert!(st.blocks > 0, "до мусора был удачный блок");
+        assert!(
+            st.bad <= 3,
+            "длинный мусор — это один-два эпизода сбоя, а не {}",
+            st.bad
+        );
+    }
+
+    /// Незавершённый блок не должен попадать в выход: он ждёт продолжения.
+    #[test]
+    fn stream_decoder_keeps_incomplete_block_out_of_output() {
+        let mut w = BitWriter::new();
+        for b in b"abcdefgh" {
+            w.literal(*b);
+        }
+        w.eob();
+        let data = w.finish();
+
+        let mut dec = Stream::new();
+        dec.push(&data[..data.len() - 2]);
+        assert!(
+            dec.out.is_empty(),
+            "недописанный блок не должен попасть в выход"
+        );
+        assert!(dec.pending() > 0, "хвост блока должен ждать продолжения");
+        dec.push(&data[data.len() - 2..]);
+        assert_eq!(dec.out, b"abcdefgh");
+        assert_eq!(dec.st.blocks, 1);
     }
 }
