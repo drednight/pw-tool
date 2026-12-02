@@ -66,6 +66,60 @@ pub const ON_COLOR_RED: Color32 = Color32::from_rgb(24, 8, 8);
 /// Текст обычной строки журнала.
 pub const LOG_TEXT: Color32 = Color32::from_rgb(200, 210, 225);
 
+// ── Категориальная палитра ─────────────────────────────────────
+// Плитки показателей и коды локаций должны различаться между собой,
+// но выглядеть частью одной темы. Раньше эти цвета были разбросаны по
+// модулям, и половина совпадала с темой, а половина — нет.
+/// Фиолетовый: периоды, «умные» блоки, второй акцент.
+pub const C_VIOLET: Color32 = Color32::from_rgb(167, 139, 250);
+/// Жёлтый: золото, награды, добыча.
+pub const C_GOLD: Color32 = Color32::from_rgb(250, 204, 21);
+/// Тёплый жёлтый: золото гильдии (чуть темнее предыдущего).
+pub const C_AMBER: Color32 = Color32::from_rgb(251, 191, 36);
+/// Бирюзовый: предметы, инвентарь.
+pub const C_TEAL: Color32 = Color32::from_rgb(45, 212, 191);
+/// Оранжевый: хранилища, торговля.
+pub const C_ORANGE: Color32 = Color32::from_rgb(251, 146, 60);
+/// Красный: опасность, потери.
+pub const C_RED: Color32 = Color32::from_rgb(248, 113, 113);
+/// Голубой: вода, локации.
+pub const C_SKY: Color32 = Color32::from_rgb(56, 189, 248);
+/// Розовый: главные точки, элитные зоны.
+pub const C_PINK: Color32 = Color32::from_rgb(244, 63, 94);
+/// Зелёный: обычные зоны, безопасность.
+pub const C_GREEN: Color32 = Color32::from_rgb(74, 222, 128);
+/// Нейтральный серый: прочие коды.
+pub const C_NEUTRAL: Color32 = Color32::from_rgb(148, 163, 184);
+
+// ── Типографика ───────────────────────────────────────────────
+// Шрифтовая шкала: размер берётся отсюда, а не пишется числом в
+// каждом месте. Иначе появляется десяток «случайных» кеглей, и
+// интерфейс выглядит собранным из разных программ.
+/// Заголовок экрана.
+pub const FS_TITLE: f32 = 21.0;
+/// Заголовок карточки.
+pub const FS_CARD_TITLE: f32 = 15.0;
+/// Крупное значение в плитке.
+pub const FS_VALUE: f32 = 19.0;
+/// Обычный текст (совпадает с Body из темы).
+pub const FS_BODY: f32 = 13.5;
+/// Мелкий текст: пояснения и подписи.
+pub const FS_SMALL: f32 = 12.0;
+/// Совсем мелкий: счётчики и подписи колонок.
+pub const FS_TINY: f32 = 11.0;
+/// Едва заметный: метки над полями.
+pub const FS_MICRO: f32 = 10.5;
+/// Значок раздела.
+pub const FS_ICON: f32 = 14.0;
+/// Цветная точка в плашке.
+pub const FS_DOT: f32 = 9.0;
+/// Крупный значок в пустом состоянии.
+pub const FS_EMPTY: f32 = 30.0;
+/// Значок предупреждения.
+pub const FS_WARN: f32 = 16.0;
+/// Огромный показатель (проценты покрытия).
+pub const FS_HUGE: f32 = 26.0;
+
 // ── Геометрия ──────────────────────────────────────────────────
 /// Радиус карточек.
 pub const R_CARD: f32 = 12.0;
@@ -145,11 +199,11 @@ pub fn install(ctx: &egui::Context) {
         // Шрифтовая шкала: заголовок — средний — мелкий. Размеры держат
         // иерархию без десятка разных кеглей.
         s.text_styles
-            .insert(egui::TextStyle::Heading, FontId::proportional(19.0));
+            .insert(egui::TextStyle::Heading, FontId::proportional(FS_VALUE));
         s.text_styles
-            .insert(egui::TextStyle::Body, FontId::proportional(13.5));
+            .insert(egui::TextStyle::Body, FontId::proportional(FS_BODY));
         s.text_styles
-            .insert(egui::TextStyle::Small, FontId::proportional(12.0));
+            .insert(egui::TextStyle::Small, FontId::proportional(FS_SMALL));
         s.text_styles
             .insert(egui::TextStyle::Monospace, FontId::monospace(12.0));
         s.spacing.item_spacing = Vec2::new(8.0, 6.0);

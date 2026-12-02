@@ -98,16 +98,32 @@ pub fn build() -> Wizard {
     });
 
     // 3) Правило брандмауэра: без него входящие кадры не доходят.
-    let fw = admin && crate::actions::firewall_rule_ready();
+    //    Показываем не просто «нет», а причину: без прав администратора
+    //    правило создать нельзя, а при захвате оно создаётся само.
+    let fw = crate::actions::firewall_state();
+    let (action, note) = match &fw {
+        pwcap::capture::Firewall::Ready => (
+            "Разрешить входящие пакеты".to_string(),
+            fw.hint(),
+        ),
+        pwcap::capture::Firewall::NotAdmin => (
+            "Запустить PWtool от имени администратора".to_string(),
+            fw.hint(),
+        ),
+        pwcap::capture::Firewall::Unknown => (
+            "Начать запись — правило создастся само".to_string(),
+            fw.hint(),
+        ),
+        pwcap::capture::Firewall::Failed(e) => (
+            "Создать правило вручную (команда — в подсказке)".to_string(),
+            format!("{} — {}", fw.hint(), e),
+        ),
+    };
     steps.push(Step {
         title: "Правило брандмауэра".into(),
-        action: "Разрешить входящие пакеты".into(),
-        done: fw,
-        note: if fw {
-            "правило есть — входящие кадры доходят".into()
-        } else {
-            "правило не создано: входящие пакеты могут не доходить".into()
-        },
+        action,
+        done: fw.ready(),
+        note,
     });
 
     // 4) Первая запись.

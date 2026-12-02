@@ -65,19 +65,35 @@ impl PcapStatus {
 }
 
 /// Собрать состояние окружения захвата.
-/// Есть ли правило брандмауэра для входящих кадров.
+/// Состояние правила брандмауэра вместе с причиной, почему оно не работает.
 ///
-/// Правило создаётся автоматически при первом захвате, но если его удалили
-/// вручную, входящие пакеты перестанут доходить — об этом нужно сказать.
-pub fn firewall_rule_ready() -> bool {
+/// Здесь ничего не проверяется: берётся последнее известное состояние.
+/// Настоящая проверка идёт при захвате (PowerShell занимает время, а
+/// интерфейс спрашивает про правило на каждом кадре).
+pub fn firewall_state() -> pwcap::capture::Firewall {
     #[cfg(windows)]
     {
-        pwcap::capture::ensure_firewall_rule()
+        pwcap::capture::firewall_rule()
     }
     #[cfg(not(windows))]
     {
         // На других системах брандмауэр Windows не используется.
-        true
+        pwcap::capture::Firewall::Ready
+    }
+}
+
+/// Проверить правило на самом деле и создать, если его нет.
+///
+/// Вызывается один раз перед захватом: с этого момента входящие кадры
+/// доходят до программы.
+pub fn refresh_firewall_rule() -> pwcap::capture::Firewall {
+    #[cfg(windows)]
+    {
+        pwcap::capture::refresh_firewall_rule()
+    }
+    #[cfg(not(windows))]
+    {
+        pwcap::capture::Firewall::Ready
     }
 }
 
@@ -1000,6 +1016,9 @@ pub fn capture_live(
     use crate::gnet::Session;
     use std::collections::HashMap;
 
+    // Правило брандмауэра: без него входящие кадры не доходят, и рукопожатие
+    // поймать нельзя. Проверяем и создаём один раз — до открытия сокетов.
+    let fw = refresh_firewall_rule();
     // Слушаем ВСЕ локальные IPv4: LAN + TUN-адаптер прокси (Karing и т.п.).
     // Иначе виден только исходящий трафик и рукопожатие не ловится.
     let caps = open_captures(dev_idx)?;
@@ -1015,6 +1034,11 @@ pub fn capture_live(
     let mut live_log = String::new();
     macro_rules! note { ($($a:tt)*) => {{ let s = format!($($a)*); live_log.push_str(&s); live_log.push('\n'); let _ = events.send(LiveEvent::LiveLog(s.clone())); s }}; }
     let _ = note!("адаптеры: {}", adapters.join(", "));
+    if !fw.ready() {
+        // Говорим сразу и прямо: иначе запись получится пустой, а человек
+        // будет гадать, почему.
+        let _ = note!("ВНИМАНИЕ: {}", fw.hint());
+    }
     let _ =
         note!("ожидание рукопожатия: начните запись ДО входа в игру (на экране входа/лаунчера)");
 

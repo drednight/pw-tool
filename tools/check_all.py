@@ -215,8 +215,17 @@ def _mockup():
             raise RuntimeError(f"в макете не сбалансирован <{tag}>: {opened} / {closed}")
 
     theme = (ROOT / "rust" / "src" / "theme.rs").read_text(encoding="utf-8")
-    # Каждая константа темы должна встречаться в палитре макета.
-    for name in ("BG", "NAV", "CARD", "TILE", "ACCENT", "ACCENT_2", "GOOD", "WARN", "BAD", "INFO"):
+    # Каждая константа темы должна встречаться в палитре макета: макет
+    # собирается из theme.rs, и если он разошёлся с программой — это
+    # расхождение надо видеть сразу.
+    for name in (
+        "BG", "NAV", "CARD", "TILE", "TILE_HOVER", "CARD_BORDER", "BORDER_STRONG",
+        "ACCENT", "ACCENT_2", "GOOD", "WARN", "BAD", "INFO",
+        "C_VIOLET", "C_GOLD", "C_AMBER", "C_TEAL", "C_ORANGE", "C_RED",
+        "C_SKY", "C_PINK", "C_GREEN", "C_NEUTRAL",
+        "GRID_BG", "GRID_HEAD", "GRID_ZEBRA",
+        "HEADING", "TEXT", "MUTED", "FAINT",
+    ):
         m = re.search(rf"pub const {name}: Color32 = Color32::from_rgb\((\d+), (\d+), (\d+)\)", theme)
         if not m:
             raise RuntimeError(f"в theme.rs нет константы {name}")
@@ -224,6 +233,30 @@ def _mockup():
         hexv = f"#{r:02x}{g:02x}{b:02x}"
         if hexv not in html:
             raise RuntimeError(f"в макете нет цвета {name} = {hexv}")
+
+    # Шрифтовая шкала: размеры из theme.rs должны быть и в макете.
+    for name in (
+        "FS_TITLE", "FS_CARD_TITLE", "FS_VALUE", "FS_BODY", "FS_SMALL",
+        "FS_TINY", "FS_MICRO", "FS_ICON", "FS_DOT", "FS_EMPTY", "FS_WARN",
+        "FS_HUGE",
+    ):
+        m = re.search(rf"pub const {name}: f32 = ([0-9.]+);", theme)
+        if not m:
+            raise RuntimeError(f"в theme.rs нет константы {name}")
+        size = m.group(1)
+        if size not in html:
+            raise RuntimeError(f"в макете нет размера {name} = {size}")
+
+    # Никаких «сырых» цветов в модулях программы: всё берётся из темы.
+    for src in sorted((ROOT / "rust" / "src").glob("*.rs")):
+        if src.name == "theme.rs":
+            continue
+        body = src.read_text(encoding="utf-8")
+        for m in re.finditer(r"Color32::from_(rgb|rgba_unmultiplied)\(", body):
+            line = body[: m.start()].count("\n") + 1
+            raise RuntimeError(
+                f"{src.name}:{line} — цвет задан напрямую, берите его из theme.rs"
+            )
 
 
 def main():

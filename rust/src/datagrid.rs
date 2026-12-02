@@ -10,6 +10,7 @@ use eframe::egui::{self, Color32, FontId, Pos2, Rect, RichText, Sense, Vec2};
 
 use crate::csv;
 use crate::fmt;
+use crate::theme::HEADING;
 
 pub const PAD: f32 = 12.0;
 pub const HEADER_H: f32 = 32.0;
@@ -460,11 +461,9 @@ impl DataGrid {
                             .get(col)
                             .map(|s| self.display(s, numeric))
                             .unwrap_or_default();
-                        let color = if selected {
-                            Color32::from_rgb(245, 250, 255)
-                        } else {
-                            TEXT
-                        };
+                        // На выбранной строке текст светлее — иначе строка
+                        // сливается с подложкой выделения.
+                        let color = if selected { HEADING } else { TEXT };
                         let galley = fit_text(ui, &font, &text, w - PAD * 2.0, color);
                         let gx = if numeric {
                             x + w - PAD - galley.size().x

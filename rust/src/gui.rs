@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Stroke, Vec2};
 
@@ -20,6 +20,27 @@ use crate::{
 use theme::{
     mix, tint, ACCENT, ACCENT_2, BAD, CARD, CARD_BORDER, FAINT, GAP, GOOD, HEADING, INFO, MUTED,
     NAV, PAD, R_CARD, R_CTRL, R_PILL, TILE, TILE_HOVER, TEXT, WARN,
+    C_AMBER,
+    C_GOLD,
+    C_GREEN,
+    C_NEUTRAL,
+    C_ORANGE,
+    C_PINK,
+    C_RED,
+    C_SKY,
+    C_TEAL,
+    C_VIOLET,
+    FS_BODY,
+    FS_CARD_TITLE,
+    FS_DOT,
+    FS_EMPTY,
+    FS_HUGE,
+    FS_ICON,
+    FS_MICRO,
+    FS_TINY,
+    FS_TITLE,
+    FS_VALUE,
+    FS_WARN,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,6 +83,20 @@ enum AnalysisView {
     Compare,
     /// Поиск по всем записям сразу.
     Search,
+}
+
+impl Tab {
+    /// Название раздела — для хлебных крошек в шапке.
+    fn title(self) -> &'static str {
+        match self {
+            Tab::Overview => "Обзор",
+            Tab::Capture => "Захват",
+            Tab::Analyze => "Расшифровка",
+            Tab::Analysis => "Разборы",
+            Tab::ClientLogs => "Логи клиента",
+            Tab::Settings => "Настройки",
+        }
+    }
 }
 
 impl AnalysisView {
@@ -335,6 +370,15 @@ struct App {
     traffic_kind: Vec<faction::Kind>,
     // состояние своего захвата (права администратора, адаптеры)
     pcap: actions::PcapStatus,
+    // Мастер первой настройки и сводка «что нового».
+    //
+    // Обе собираются с диска: список записей считает размер каждой папки,
+    // а сводка обходит всё рабочее пространство. Каждый кадр это слишком
+    // дорого, поэтому данные обновляются раз в несколько секунд.
+    wizard: setup::Wizard,
+    digest: setup::Digest,
+    setup_at: Instant,
+    setup_dirty: bool,
     // разбор боя
     dmg_dir: String,
     dmg: Option<damage::Analysis>,
@@ -544,6 +588,10 @@ impl App {
             client_grid_settings: false,
             report_grid_settings: false,
             tray: crate::tray::Tray::new(),
+            wizard: setup::build(),
+            digest: setup::digest(),
+            setup_at: Instant::now(),
+            setup_dirty: false,
             close_to_tray: workspace::read_setting("window", "close_to_tray", true),
             hidden: false,
             quitting: false,
@@ -569,6 +617,20 @@ impl App {
         }
         app.start_monitor();
         app
+    }
+
+    /// Обновить мастер и сводку: они собираются с диска, поэтому не каждый
+    /// кадр. Обычно хватает обновления раз в несколько секунд, а после
+    /// захвата данные нужны сразу — тогда просим обновить принудительно.
+    fn refresh_setup(&mut self, force: bool) {
+        let due = self.setup_dirty || self.setup_at.elapsed() >= Duration::from_secs(3);
+        if !force && !due {
+            return;
+        }
+        self.wizard = setup::build();
+        self.digest = setup::digest();
+        self.setup_at = Instant::now();
+        self.setup_dirty = false;
     }
 
     fn start_monitor(&mut self) {
@@ -688,6 +750,8 @@ impl App {
                 });
                 // Запись готова — сразу показываем её сводку.
                 self.reload_sessions();
+                // Мастер и сводка на обзоре теперь неверны: обновим их сразу.
+                self.setup_dirty = true;
                 self.select_session_by_dir(&dir);
                 self.tab = Tab::Analysis;
                 self.analysis_view = AnalysisView::Summary;
@@ -808,6 +872,8 @@ impl App {
                 self.refresh_reports(Some(&report));
                 // Запись готова — сразу показываем её сводку.
                 self.reload_sessions();
+                // Мастер и сводка на обзоре теперь неверны: обновим их сразу.
+                self.setup_dirty = true;
                 self.select_session_by_dir(&dir);
                 self.tab = Tab::Analysis;
                 self.analysis_view = AnalysisView::Summary;
@@ -1908,18 +1974,18 @@ fn live_event_line(ev: &actions::LiveEvent) -> String {
 
 fn action_color(code: &str) -> Option<Color32> {
     let c = match code {
-        "board:0" => Color32::from_rgb(167, 139, 250),
-        "board:1" => Color32::from_rgb(250, 204, 21),
-        "board:2" => Color32::from_rgb(251, 191, 36),
-        "board:5" => Color32::from_rgb(96, 165, 250),
-        "board:6" => Color32::from_rgb(74, 222, 128),
-        "board:7" => Color32::from_rgb(251, 146, 60),
-        "board:8" => Color32::from_rgb(248, 113, 113),
-        "board:9" => Color32::from_rgb(56, 189, 248),
-        "board:10" => Color32::from_rgb(244, 63, 94),
-        c if c.starts_with("deivde") => Color32::from_rgb(45, 212, 191),
-        c if c.starts_with("storage") => Color32::from_rgb(251, 146, 60),
-        _ => Color32::from_rgb(148, 163, 184),
+        "board:0" => C_VIOLET,
+        "board:1" => C_GOLD,
+        "board:2" => C_AMBER,
+        "board:5" => ACCENT,
+        "board:6" => C_GREEN,
+        "board:7" => C_ORANGE,
+        "board:8" => C_RED,
+        "board:9" => C_SKY,
+        "board:10" => C_PINK,
+        c if c.starts_with("deivde") => C_TEAL,
+        c if c.starts_with("storage") => C_ORANGE,
+        _ => C_NEUTRAL,
     };
     Some(c)
 }
@@ -2071,35 +2137,61 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Узкое окно: часть шапки и боковой панели в него не влезает.
+        // Считаем сразу — от этого зависит, что показывать.
+        let rect = ctx.content_rect();
+        let compact = rect.width() < 1180.0 || rect.height() < 780.0;
 
-        // Шапка: бренд, текущая папка и быстрый возврат на обзор.
-        egui::Panel::top("head").show(ui, |ui| {
-            ui.add_space(6.0);
+        // Шапка: бренд, хлебные крошки «где мы сейчас» и быстрый переход.
+        //
+        // Раньше здесь стояли три большие кнопки-раздела, и они повторяли
+        // боковую панель: человек видел одно и то же дважды, а где именно
+        // он находится — не было видно. Теперь слева бренд и крошки,
+        // справа — короткие ссылки и состояние.
+        egui::Panel::top("head")
+            .frame(
+                egui::Frame::new()
+                    .fill(NAV)
+                    .inner_margin(egui::Margin::symmetric(14, 7)),
+            )
+            .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.add_space(12.0);
-                // Быстрый переход по главным разделам.
-                for (icon, title, tab) in [
-                    ("◉", "Захват", Tab::Capture),
-                    ("✧", "Расшифровка", Tab::Analyze),
-                    ("▧", "Разборы", Tab::Analysis),
-                ] {
-                    let active = self.tab == tab;
-                    let b = egui::Button::new(
-                        RichText::new(format!("{}  {}", icon, title))
+                // Бренд.
+                ui.label(RichText::new("◈").size(FS_CARD_TITLE).color(ACCENT));
+                ui.add_space(7.0);
+                ui.label(
+                    RichText::new("PWtool")
+                        .size(FS_CARD_TITLE)
+                        .strong()
+                        .color(HEADING),
+                );
+                ui.add_space(10.0);
+                // Разделитель.
+                let (sep, _) = ui.allocate_exact_size(Vec2::new(1.0, 18.0), egui::Sense::hover());
+                ui.painter().rect_filled(sep, 0.0, CARD_BORDER);
+                ui.add_space(10.0);
+
+                // Крошки: раздел и, если есть, подраздел.
+                ui.label(RichText::new(self.tab.title()).small().color(MUTED));
+                if self.tab == Tab::Analysis {
+                    ui.label(RichText::new("/").small().color(FAINT));
+                    ui.label(
+                        RichText::new(self.analysis_view.title())
+                            .small()
                             .strong()
-                            .color(if active { ACCENT } else { TEXT }),
-                    )
-                    .fill(if active { tint(ACCENT, 34) } else { TILE })
-                    .stroke(Stroke::new(
-                        1.0,
-                        if active { tint(ACCENT, 120) } else { CARD_BORDER },
-                    ))
-                    .corner_radius(R_CTRL);
-                    if ui.add(b).clicked() {
-                        self.tab = tab;
-                    }
+                            .color(TEXT),
+                    );
                 }
+
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    // Точка состояния — как в макете: сразу видно, работает
+                    // ли программа.
+                    let (dot, _) = ui.allocate_exact_size(Vec2::new(9.0, 9.0), egui::Sense::hover());
+                    ui.painter()
+                        .circle_filled(dot.center(), 4.0, if self.busy { WARN } else { GOOD });
+                    ui.add_space(6.0);
+
+                    // Масштаб: окно может не помещаться на экране.
                     if ui.small_button("+").on_hover_text("Крупнее").clicked() {
                         self.zoom = (self.zoom + 0.1).min(1.3);
                         ctx.set_zoom_factor(self.zoom);
@@ -2120,45 +2212,53 @@ impl eframe::App for App {
                         self.zoom = (self.zoom - 0.1).max(0.7);
                         ctx.set_zoom_factor(self.zoom);
                     }
-                    ui.add_space(6.0);
-                    Self::pill(
-                        ui,
-                        if self.busy {
-                            "работает"
-                        } else {
-                            "готов"
-                        },
-                        if self.busy { WARN } else { GOOD },
-                    );
-                    ui.label(
-                        RichText::new(workspace::root_text())
-                            .small()
-                            .monospace()
-                            .color(FAINT),
-                    );
+
+                    // Быстрый переход — короткие ссылки, как в макете.
+                    if !compact {
+                        ui.label(RichText::new("быстрый переход:").small().color(FAINT));
+                        ui.add_space(2.0);
+                    }
+                    for (title, tab) in [
+                        ("Захват", Tab::Capture),
+                        ("Расшифровка", Tab::Analyze),
+                        ("Разборы", Tab::Analysis),
+                        ("Логи", Tab::ClientLogs),
+                    ] {
+                        let active = self.tab == tab;
+                        let b = egui::Button::new(
+                            RichText::new(title)
+                                .small()
+                                .color(if active { ACCENT } else { MUTED }),
+                        )
+                        .fill(if active { tint(ACCENT, 34) } else { TILE })
+                        .stroke(Stroke::new(
+                            1.0,
+                            if active { tint(ACCENT, 120) } else { CARD_BORDER },
+                        ))
+                        .corner_radius(R_CTRL);
+                        if ui.add(b).clicked() {
+                            self.tab = tab;
+                        }
+                    }
                 });
             });
-            ui.add_space(6.0);
         });
 
         // Боковая панель: обзор, путь из 6 шагов и состояние окружения.
-        let rect = ctx.content_rect();
-        let compact = rect.width() < 1180.0 || rect.height() < 780.0;
         let nav_w = if compact { 188.0 } else { 224.0 };
         egui::Panel::left("nav")
             .frame(egui::Frame::new().fill(NAV).inner_margin(0.0))
             .exact_size(nav_w)
             .show(ui, |ui| {
+            // Панель прокручивается: в невысоком окне пункты и состояние
+            // не помещались и просто обрезались.
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
             // В просторном окне пункт показывает подсказку, в узком — нет.
             let btn_h = if compact { 32.0 } else { 44.0 };
             let item_w = nav_w - 24.0;
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("◈").size(15.0).color(ACCENT));
-                ui.add_space(6.0);
-                ui.label(RichText::new("PWtool").size(15.0).strong().color(HEADING));
-            });
-            ui.add_space(12.0);
+            ui.add_space(4.0);
 
             Self::nav_group(ui, "РАБОТА");
             if Self::nav_item(
@@ -2265,6 +2365,7 @@ impl eframe::App for App {
                 .small()
                 .color(MUTED),
             );
+                });
         });
 
         egui::Panel::bottom("status")
@@ -2283,15 +2384,43 @@ impl eframe::App for App {
                         .map(String::as_str)
                         .unwrap_or("готов к работе");
                     ui.label(RichText::new(last).color(HEADING));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+
+                    // Разделитель и время последней записи: видно, что
+                    // программа давно простаивала или только что что-то
+                    // поймала.
+                    let last_rec = self.sessions.last().map(|s| s.title());
+                    if let Some(rec) = last_rec {
+                        ui.add_space(8.0);
+                        let (sep, _) =
+                            ui.allocate_exact_size(Vec2::new(1.0, 14.0), egui::Sense::hover());
+                        ui.painter().rect_filled(sep, 0.0, CARD_BORDER);
+                        ui.add_space(8.0);
                         ui.label(
-                            RichText::new("свой pwcap · без Npcap").small().color(FAINT),
+                            RichText::new(format!("Запись: {}", rec)).small().color(MUTED),
+                        );
+                    }
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        // Сколько записей и персонажей в базе — сразу видно,
+                        // что база живая и данные не потерялись.
+                        ui.label(
+                            RichText::new(format!(
+                                "база: {} записей · {} персонажей",
+                                self.sessions.len(),
+                                self.database.characters.len()
+                            ))
+                            .small()
+                            .color(FAINT),
                         );
                         ui.add_space(8.0);
-                        Self::badge(
+                        Self::pill(
                             ui,
                             if self.busy { "работает" } else { "готов" },
                             if self.busy { WARN } else { GOOD },
+                        );
+                        ui.add_space(8.0);
+                        ui.label(
+                            RichText::new("свой pwcap · без Npcap").small().color(FAINT),
                         );
                     });
                 });
@@ -2325,12 +2454,19 @@ impl App {
                 .corner_radius(R_CTRL + 1.0)
                 .inner_margin(egui::Margin::symmetric(9, 7))
                 .show(ui, |ui| {
-                    ui.label(RichText::new(icon).size(19.0).color(ACCENT));
+                    ui.label(RichText::new(icon).size(FS_VALUE).color(ACCENT));
                 });
             ui.add_space(3.0);
             ui.vertical(|ui| {
-                ui.label(RichText::new(title).size(21.0).strong().color(HEADING));
-                ui.label(RichText::new(subtitle).color(MUTED));
+                ui.label(
+                    RichText::new(title)
+                        .size(FS_TITLE)
+                        .strong()
+                        .color(HEADING),
+                );
+                // Подзаголовок переносится: в узком окне длинная строка
+                // вылезала за край.
+                ui.add(egui::Label::new(RichText::new(subtitle).color(MUTED)).wrap());
             });
         });
         ui.add_space(9.0);
@@ -2347,7 +2483,7 @@ impl App {
             .stroke(Stroke::new(1.0, tint(color, 110)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("●").size(9.0).color(color));
+                    ui.label(RichText::new("●").size(FS_DOT).color(color));
                     ui.label(RichText::new(text).small().strong().color(color));
                 });
             });
@@ -2360,7 +2496,12 @@ impl App {
             .corner_radius(R_PILL)
             .inner_margin(egui::Margin::symmetric(8, 2))
             .show(ui, |ui| {
-                ui.label(RichText::new(text).size(11.0).strong().color(color));
+                ui.label(
+                    RichText::new(text)
+                        .size(FS_TINY)
+                        .strong()
+                        .color(color),
+                );
             });
     }
 
@@ -2400,9 +2541,18 @@ impl App {
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new(icon).size(30.0).color(tint(ACCENT, 150)));
+                    ui.label(
+                        RichText::new(icon)
+                            .size(FS_EMPTY)
+                            .color(tint(ACCENT, 150)),
+                    );
                     ui.add_space(6.0);
-                    ui.label(RichText::new(title).size(15.0).strong().color(HEADING));
+                    ui.label(
+                        RichText::new(title)
+                            .size(FS_CARD_TITLE)
+                            .strong()
+                            .color(HEADING),
+                    );
                     ui.add_space(4.0);
                     ui.label(RichText::new(hint).color(MUTED));
                 });
@@ -2452,21 +2602,21 @@ impl App {
                 rect.min + Vec2::new(10.0, rect.min.y + 14.0),
                 Align2::LEFT_CENTER,
                 icon,
-                FontId::proportional(14.0),
+                FontId::proportional(FS_ICON),
                 icon_color,
             );
             ui.painter().text(
                 egui::pos2(text_x, rect.min.y + 14.0),
                 Align2::LEFT_CENTER,
                 title,
-                FontId::proportional(13.5),
+                FontId::proportional(FS_BODY),
                 title_color,
             );
             ui.painter().text(
                 egui::pos2(text_x, rect.min.y + 30.0),
                 Align2::LEFT_CENTER,
                 hint,
-                FontId::proportional(11.5),
+                FontId::proportional(FS_TINY),
                 hint_color,
             );
         } else {
@@ -2475,14 +2625,14 @@ impl App {
                 rect.min + Vec2::new(10.0, mid),
                 Align2::LEFT_CENTER,
                 icon,
-                FontId::proportional(14.0),
+                FontId::proportional(FS_ICON),
                 icon_color,
             );
             ui.painter().text(
                 egui::pos2(text_x, mid),
                 Align2::LEFT_CENTER,
                 title,
-                FontId::proportional(13.5),
+                FontId::proportional(FS_BODY),
                 title_color,
             );
         }
@@ -2511,9 +2661,42 @@ impl App {
         ui.add(btn).clicked()
     }
 
+    /// Полоса вкладок: активная подсвечена, у неё же нижняя линия.
+    ///
+    /// Раньше вкладки жили внутри карточки «Вид разбора» и выглядели
+    /// как обычные кнопки — не было видно, какой разбор открыт.
+    fn tab_bar(ui: &mut egui::Ui, views: &[AnalysisView], current: &mut AnalysisView) {
+        egui::Frame::new()
+            .fill(CARD)
+            .corner_radius(R_CARD)
+            .inner_margin(egui::Margin::symmetric(8, 5))
+            .stroke(Stroke::new(1.0, CARD_BORDER))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for view in views {
+                        let active = *current == *view;
+                        let b = egui::Button::new(
+                            RichText::new(format!("{}  {}", view.icon(), view.title()))
+                                .strong()
+                                .color(if active { ACCENT } else { MUTED }),
+                        )
+                        .fill(if active { tint(ACCENT, 38) } else { Color32::TRANSPARENT })
+                        .stroke(Stroke::new(
+                            1.0,
+                            if active { tint(ACCENT, 130) } else { Color32::TRANSPARENT },
+                        ))
+                        .corner_radius(R_CTRL);
+                        if ui.add(b).clicked() {
+                            *current = *view;
+                        }
+                    }
+                });
+            });
+    }
+
     /// Подпись группы в боковой панели.
     fn nav_group(ui: &mut egui::Ui, title: &str) {
-        ui.label(RichText::new(title).size(10.5).color(FAINT));
+        ui.label(RichText::new(title).size(FS_MICRO).color(FAINT));
         ui.add_space(3.0);
     }
 
@@ -2535,6 +2718,9 @@ impl App {
             .inner_margin(egui::Margin::symmetric(12, 10))
             .stroke(Stroke::new(1.0, CARD_BORDER))
             .show(ui, |ui| {
+                // Высота фиксированная: иначе плитки в ряду разной
+                // высоты, и ряд выглядит рваным.
+                ui.set_min_height(88.0);
                 let b = egui::Button::new(RichText::new(format!("{}  {}", icon, title)).strong())
                     .min_size(Vec2::new(ui.available_width(), 26.0))
                     .fill(mix(TILE, ACCENT, 0.12))
@@ -2547,7 +2733,14 @@ impl App {
                         *current_view = v;
                     }
                 }
-                ui.label(RichText::new(desc).color(MUTED));
+                // Описание переносится по словам: длинная строка иначе
+                // вылезет за пределы плитки.
+                ui.add_space(3.0);
+                ui.add(
+                    egui::Label::new(RichText::new(desc).small().color(MUTED))
+                        .wrap()
+                        .truncate(),
+                );
                 clicked
             })
             .inner
@@ -2570,7 +2763,12 @@ impl App {
                     let (bar, _) = ui.allocate_exact_size(Vec2::new(3.0, 17.0), egui::Sense::hover());
                     ui.painter().rect_filled(bar, 2.0, ACCENT);
                     ui.add_space(9.0);
-                    ui.label(RichText::new(title).size(15.0).strong().color(HEADING));
+                    ui.label(
+                        RichText::new(title)
+                            .size(FS_CARD_TITLE)
+                            .strong()
+                            .color(HEADING),
+                    );
                 });
                 ui.add_space(7.0);
                 ui.separator();
@@ -2591,8 +2789,10 @@ impl App {
             .inner_margin(egui::Margin::symmetric(12, 9))
             .stroke(Stroke::new(1.0, CARD_BORDER))
             .show(ui, |ui| {
-                ui.label(RichText::new(value).size(19.0).strong().color(color));
-                ui.label(RichText::new(caption).size(11.0).color(MUTED));
+                ui.label(
+                    RichText::new(value).size(FS_VALUE).strong().color(color),
+                );
+                ui.label(RichText::new(caption).size(FS_TINY).color(MUTED));
             });
     }
 
@@ -2812,16 +3012,40 @@ impl App {
                     },
                     if keys { GOOD } else { INFO },
                 );
+                // Правило брандмауэра: без него входящие кадры не доходят.
+                let fw = crate::actions::firewall_state();
+                Self::badge(
+                    ui,
+                    &format!("брандмауэр: {}", fw.short()),
+                    match fw {
+                        pwcap::capture::Firewall::Ready => GOOD,
+                        pwcap::capture::Firewall::Unknown => INFO,
+                        _ => WARN,
+                    },
+                );
             });
+            // Причина, если правило не создалось: одной подсказки мало.
+            let fw = crate::actions::firewall_state();
+            if let pwcap::capture::Firewall::Failed(e) = &fw {
+                ui.label(
+                    RichText::new(format!("брандмауэр: {}", e))
+                        .small()
+                        .color(WARN),
+                );
+            }
             ui.add_space(12.0);
             ui.label(RichText::new("Порядок работы").strong().color(HEADING));
             ui.add_space(2.0);
-            ui.label(
-                RichText::new(
-                    "Первый раз начните запись ДО входа в игру — тогда поймается рукопожатие \
-                     и сохранится ключ. Дальше ключ берётся из кэша, перезаходить не нужно.",
+            ui.add(
+                egui::Label::new(
+                    RichText::new(
+                        "Первый раз начните запись ДО входа в игру — тогда поймается \
+                         рукопожатие и сохранится ключ. Дальше ключ берётся из кэша, \
+                         перезаходить не нужно.",
+                    )
+                    .color(MUTED),
                 )
-                .color(MUTED),
+                .wrap(),
             );
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
@@ -2847,7 +3071,8 @@ impl App {
         });
 
         // ── Мастер первой настройки ────────────────────────────────────
-        let wizard = setup::build();
+        self.refresh_setup(false);
+        let wizard = self.wizard.clone();
         Self::card(ui, "Мастер первой настройки", |ui| {
             ui.horizontal(|ui| {
                 ui.label(
@@ -2866,10 +3091,12 @@ impl App {
             });
             ui.add_space(10.0);
             for step in &wizard.steps {
-                ui.horizontal(|ui| {
+                // Подпись шага может быть длинной: перенос по словам, иначе
+                // она вылезает за край карточки.
+                ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new(if step.done { "✓" } else { "○" })
-                            .size(15.0)
+                            .size(FS_CARD_TITLE)
                             .color(if step.done { GOOD } else { FAINT }),
                     );
                     ui.add_space(8.0);
@@ -2888,11 +3115,12 @@ impl App {
                             .color(ACCENT),
                     );
                 }
+                ui.add_space(4.0);
             }
         });
 
         // ── Что нового ─────────────────────────────────────────────────
-        let digest = setup::digest();
+        let digest = self.digest.clone();
         Self::card(ui, "Что нового", |ui| {
             ui.horizontal_wrapped(|ui| {
                 Self::badge(ui, &format!("записей: {}", digest.sessions), ACCENT);
@@ -3272,14 +3500,17 @@ impl App {
                 }
             });
             ui.add_space(6.0);
-            ui.label(
-                RichText::new(
-                    "Запись и расшифровка идут одновременно: ключи учатся на лету, поэтому \
-                     в журнале сразу видно, поймано рукопожатие или нет. После остановки \
-                     программа сама разберёт запись и откроет сводку.",
+            ui.add(
+                egui::Label::new(
+                    RichText::new(
+                        "Запись и расшифровка идут одновременно: ключи учатся на лету, \
+                         поэтому в журнале сразу видно, поймано рукопожатие или нет. \
+                         После остановки программа сама разберёт запись и откроет сводку.",
+                    )
+                    .small()
+                    .color(MUTED),
                 )
-                .small()
-                .color(MUTED),
+                .wrap(),
             );
             if !self.capture_file.is_empty() {
                 ui.add_space(8.0);
@@ -3575,7 +3806,7 @@ impl App {
             .stroke(Stroke::new(1.0, tint(WARN, 120)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("⚠").size(16.0).color(WARN));
+                    ui.label(RichText::new("⚠").size(FS_WARN).color(WARN));
                     ui.vertical(|ui| {
                         ui.label(
                             RichText::new("Главное правило: первая запись — до входа в игру")
@@ -3755,38 +3986,34 @@ impl App {
             return;
         };
 
-        Self::card(ui, "Вид разбора", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for view in [
-                    AnalysisView::Summary,
-                    AnalysisView::Tables,
-                    AnalysisView::Damage,
-                    AnalysisView::Chat,
-                    AnalysisView::Events,
-                    AnalysisView::Coverage,
-                    AnalysisView::Anomalies,
-                    AnalysisView::Compare,
-                    AnalysisView::Search,
-                    AnalysisView::Reports,
-                    AnalysisView::History,
-                ] {
-                    if Self::tab_button(ui, view.icon(), view.title(), self.analysis_view == view)
-                    {
-                        self.analysis_view = view;
-                    }
-                }
-            });
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new(format!(
-                    "Запись: {}   ·   папка: {}",
-                    session.title(),
-                    session.dir.display()
-                ))
-                .small()
-                .color(MUTED),
-            );
-        });
+        // Полоса вкладок: вид разбора выбирается здесь. Отдельной полосой
+        // (а не внутри карточки) — как в макете: сразу видно, какой разбор
+        // открыт, и переключение не спорит с содержимым.
+        Self::tab_bar(ui, &[
+            AnalysisView::Summary,
+            AnalysisView::Tables,
+            AnalysisView::Damage,
+            AnalysisView::Chat,
+            AnalysisView::Events,
+            AnalysisView::Coverage,
+            AnalysisView::Anomalies,
+            AnalysisView::Compare,
+            AnalysisView::Search,
+            AnalysisView::Reports,
+            AnalysisView::History,
+        ], &mut self.analysis_view);
+        ui.add_space(GAP);
+        // Какая запись открыта — подпись под вкладками.
+        ui.label(
+            RichText::new(format!(
+                "Запись: {}   ·   папка: {}",
+                session.title(),
+                session.dir.display()
+            ))
+            .small()
+            .color(MUTED),
+        );
+        ui.add_space(4.0);
 
         // ── Содержимое выбранного разбора ───────────────────────────────
         match self.analysis_view {
@@ -4271,7 +4498,7 @@ impl App {
                 ui.vertical(|ui| {
                     ui.label(
                         RichText::new(format!("{:.1}%", parsed * 100.0))
-                            .size(26.0)
+                            .size(FS_HUGE)
                             .strong()
                             .color(theme::level_color(parsed)),
                     );
@@ -5232,17 +5459,17 @@ impl App {
                     (
                         fmt::num(st.merit as u64),
                         "доблести",
-                        Color32::from_rgb(250, 204, 21),
+                        C_GOLD,
                     ),
                     (
                         fmt::num(st.gold as u64),
                         "золота гильдии",
-                        Color32::from_rgb(251, 191, 36),
+                        C_AMBER,
                     ),
                     (
                         fmt::num(st.items as u64),
                         "предметов",
-                        Color32::from_rgb(45, 212, 191),
+                        C_TEAL,
                     ),
                 ];
                 if self.hist_dropped > 0 {
@@ -5260,7 +5487,7 @@ impl App {
                             time::format_date(b as i64)
                         ),
                         "период",
-                        Color32::from_rgb(167, 139, 250),
+                        C_VIOLET,
                     ));
                 }
                 let refs: Vec<(&str, &str, Color32)> = tiles
@@ -5470,35 +5697,23 @@ impl App {
                     (
                         fmt::compact(a.outgoing_total),
                         "исходящий урон",
-                        Color32::from_rgb(248, 113, 113),
+                        C_RED,
                     ),
                     (out_hits.to_string(), "исходящих ударов", ACCENT),
                     (
                         fmt::compact(a.incoming_total),
                         "входящий урон",
-                        Color32::from_rgb(251, 146, 60),
+                        C_ORANGE,
                     ),
                     (in_hits.to_string(), "входящих ударов", WARN),
-                    (
-                        a.skills.len().to_string(),
-                        "навыков",
-                        Color32::from_rgb(167, 139, 250),
-                    ),
+                    (a.skills.len().to_string(), "навыков", C_VIOLET),
                     (a.targets.len().to_string(), "целей", GOOD),
-                    (
-                        fmt::num(out_avg),
-                        "средний удар",
-                        Color32::from_rgb(250, 204, 21),
-                    ),
-                    (
-                        fmt::num(a.max_hit),
-                        "сильнейший удар",
-                        Color32::from_rgb(251, 146, 60),
-                    ),
+                    (fmt::num(out_avg), "средний удар", C_GOLD),
+                    (fmt::num(a.max_hit), "сильнейший удар", C_ORANGE),
                     (
                         a.skill_uses.to_string(),
                         "применений навыка (c2s)",
-                        Color32::from_rgb(45, 212, 191),
+                        C_TEAL,
                     ),
                 ];
                 let refs: Vec<(&str, &str, Color32)> = tiles
@@ -6508,13 +6723,13 @@ impl App {
                             reports::Kind::Pdf => BAD,
                         };
                         let mid = rect.center().y;
-                        let font = FontId::proportional(13.0);
-                        let small = FontId::proportional(11.5);
+                        let font = FontId::proportional(FS_BODY);
+                        let small = FontId::proportional(FS_TINY);
                         ui.painter().text(
                             rect.min + Vec2::new(8.0, mid),
                             Align2::LEFT_CENTER,
                             r.kind.icon(),
-                            FontId::proportional(13.0),
+                            FontId::proportional(FS_BODY),
                             kind_color,
                         );
                         ui.painter().text(

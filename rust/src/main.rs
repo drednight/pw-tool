@@ -520,15 +520,30 @@ fn console(a: &[String]) -> Result<(), String> {
                     "НЕТ — запустите от имени администратора"
                 }
             );
-            if pwcap::capture::is_admin() {
+            // Брандмауэр — понятие Windows. На других системах про него
+            // и говорить нечего.
+            #[cfg(windows)]
+            {
+                let fw = pwcap::capture::refresh_firewall_rule();
                 println!(
                     "  правило брандмауэра для входящих кадров: {}",
-                    if pwcap::capture::ensure_firewall_rule() {
-                        "есть"
-                    } else {
-                        "НЕ удалось создать — входящие пакеты не будут видны"
-                    }
+                    fw.hint()
                 );
+                if !fw.ready() {
+                    let exe = std::env::current_exe()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_else(|_| "C:\\path\\to\\pwtool.exe".to_string());
+                    println!("    создать вручную (PowerShell от имени администратора):");
+                    println!(
+                        "      New-NetFirewallRule -DisplayName \"PWtool live capture\" -Direction Inbound -Action Allow -Program \"{}\" -Enabled True -Profile Any",
+                        exe
+                    );
+                    println!("    или в командной строке от администратора:");
+                    println!(
+                        "      netsh advfirewall firewall add rule name=\"PWtool live capture\" dir=in action=allow program=\"{}\" enable=yes",
+                        exe
+                    );
+                }
             }
             match actions::device_list() {
                 Ok(d) => {

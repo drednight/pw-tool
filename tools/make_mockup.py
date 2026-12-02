@@ -7,6 +7,7 @@
 """
 import glob
 import os
+from pathlib import Path
 import struct
 import sys
 import time
@@ -48,16 +49,108 @@ def fmt(n):
     return f"{n:,}".replace(",", " ")
 
 
+# Палитра берётся из theme.rs — иначе макет и программа разъедутся.
+def _theme_colors() -> str:
+    import re
+
+    theme = (Path(ROOT) / "rust" / "src" / "theme.rs").read_text(encoding="utf-8")
+    out = {}
+    for name in (
+        "BG", "NAV", "CARD", "TILE", "TILE_HOVER", "CARD_BORDER", "BORDER_STRONG",
+        "ACCENT", "ACCENT_2", "GOOD", "WARN", "BAD", "INFO",
+        "C_VIOLET", "C_GOLD", "C_AMBER", "C_TEAL", "C_ORANGE", "C_RED",
+        "C_SKY", "C_PINK", "C_GREEN", "C_NEUTRAL",
+        "HEADING", "TEXT", "MUTED", "FAINT",
+    ):
+        m = re.search(
+            rf"pub const {name}: Color32 = Color32::from_rgb\((\d+), (\d+), (\d+)\)",
+            theme,
+        )
+        if not m:
+            raise RuntimeError(f"в theme.rs нет константы {name}")
+        r, g, b = (int(x) for x in m.groups())
+        out[name] = f"#{r:02x}{g:02x}{b:02x}"
+    # Цвета таблиц заданы с прозрачностью — берём их RGB-часть.
+    for name in ("GRID_BG", "GRID_HEAD", "GRID_ZEBRA"):
+        m = re.search(
+            rf"pub const {name}: Color32 = Color32::from_rgb\((\d+), (\d+), (\d+)\)",
+            theme,
+        )
+        if not m:
+            raise RuntimeError(f"в theme.rs нет константы {name}")
+        r, g, b = (int(x) for x in m.groups())
+        out[name] = f"#{r:02x}{g:02x}{b:02x}"
+    m = re.search(
+        r"pub const GRID_SELECTED: Color32 = Color32::from_rgba_unmultiplied_const\((\d+), (\d+), (\d+), \d+\)",
+        theme,
+    )
+    if not m:
+        raise RuntimeError("в theme.rs нет константы GRID_SELECTED")
+    r, g, b = (int(x) for x in m.groups())
+    out["GRID_SELECTED"] = f"rgba({r}, {g}, {b}, 0.35)"
+    return out
+
+
+def _theme_fonts() -> dict:
+    """Шрифтовая шкала из theme.rs — чтобы макет и программа совпадали."""
+    import re
+
+    theme = (Path(ROOT) / "rust" / "src" / "theme.rs").read_text(encoding="utf-8")
+    out = {}
+    for name in (
+        "FS_TITLE", "FS_CARD_TITLE", "FS_VALUE", "FS_BODY", "FS_SMALL",
+        "FS_TINY", "FS_MICRO", "FS_ICON", "FS_DOT", "FS_EMPTY", "FS_WARN",
+        "FS_HUGE",
+    ):
+        m = re.search(rf"pub const {name}: f32 = ([0-9.]+);", theme)
+        if not m:
+            raise RuntimeError(f"в theme.rs нет константы {name}")
+        out[name] = m.group(1)
+    return out
+
+
+FONTS = _theme_fonts()
+
+COLORS = _theme_colors()
+
+
+def _css() -> str:
+    """Подставить палитру из theme.rs в стили макета."""
+    out = CSS
+    for name, value in COLORS.items():
+        out = out.replace(f"@@{name}@@", value)
+    for name, value in FONTS.items():
+        out = out.replace(f"@@{name}@@", value)
+    if "@@" in out:
+        raise RuntimeError("в макете осталась незаполненная подстановка палитры")
+    return out
+
 CSS = """
 /* Палитра — та же, что в rust/src/theme.rs */
 :root{
-  --bg:#0b0d13; --nav:#0f1219; --card:#141820; --tile:#1c212b; --tile-hover:#262d3a;
-  --border:#292f3c; --border-strong:#3b4455;
-  --accent:#60a5fa; --accent2:#a78bfa; --good:#5ac882; --warn:#ffbe50; --bad:#f07878;
-  --info:#5eced6;
-  --grid-bg:#141820; --head:#1e232e; --zebra:#171b24; --hover:#222a38; --sel:#264470;
-  --heading:#eaf0fa; --text:#cdd5e4; --muted:#8e99ac; --faint:#687284;
+  --bg:@@BG@@; --nav:@@NAV@@; --card:@@CARD@@;
+  --tile:@@TILE@@; --tile-hover:@@TILE_HOVER@@;
+  --border:@@CARD_BORDER@@; --border-strong:@@BORDER_STRONG@@;
+  --accent:@@ACCENT@@; --accent2:%(ACCENT_2)s;
+  --good:@@GOOD@@; --warn:@@WARN@@; --bad:@@BAD@@;
+  --info:@@INFO@@;
+  --c-violet:@@C_VIOLET@@; --c-gold:@@C_GOLD@@;
+  --c-amber:@@C_AMBER@@; --c-teal:@@C_TEAL@@;
+  --c-orange:@@C_ORANGE@@; --c-red:@@C_RED@@;
+  --c-sky:@@C_SKY@@; --c-pink:@@C_PINK@@;
+  --c-green:@@C_GREEN@@; --c-neutral:@@C_NEUTRAL@@;
+  --grid-bg:@@GRID_BG@@; --head:@@GRID_HEAD@@;
+  --zebra:@@GRID_ZEBRA@@; --hover:@@TILE_HOVER@@;
+  --sel:@@GRID_SELECTED@@;
+  --heading:@@HEADING@@; --text:@@TEXT@@;
+  --muted:@@MUTED@@; --faint:@@FAINT@@;
   --r-card:12px; --r-ctrl:7px;
+  --fs-title:@@FS_TITLE@@px; --fs-card:@@FS_CARD_TITLE@@px;
+  --fs-value:@@FS_VALUE@@px; --fs-body:@@FS_BODY@@px;
+  --fs-small:@@FS_SMALL@@px; --fs-tiny:@@FS_TINY@@px;
+  --fs-micro:@@FS_MICRO@@px; --fs-icon:@@FS_ICON@@px;
+  --fs-dot:@@FS_DOT@@px; --fs-empty:@@FS_EMPTY@@px;
+  --fs-warn:@@FS_WARN@@px; --fs-huge:@@FS_HUGE@@px;
 }
 *{box-sizing:border-box;margin:0;padding:0}
 body{background:var(--bg);color:var(--text);font:13.5px/1.45 "Segoe UI",Inter,system-ui,sans-serif;padding:18px}
@@ -65,14 +158,14 @@ body{background:var(--bg);color:var(--text);font:13.5px/1.45 "Segoe UI",Inter,sy
 
 /* Верхняя служебная полоса */
 .top{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--border);background:var(--nav)}
-.top .logo{display:flex;align-items:center;gap:7px;font-size:15px;font-weight:700;color:var(--heading)}
-.top .logo .mark{color:var(--accent);font-size:15px}
+.top .logo{display:flex;align-items:center;gap:7px;font-size:var(--fs-card);font-weight:700;color:var(--heading)}
+.top .logo .mark{color:var(--accent);font-size:var(--fs-card)}
 .top .sep{width:1px;height:20px;background:var(--border)}
-.top .crumb{color:var(--muted);font-size:12.5px}
+.top .crumb{color:var(--muted);font-size:var(--fs-small)}
 .top .crumb b{color:var(--text);font-weight:600}
 .quick{margin-left:auto;display:flex;gap:6px;align-items:center}
-.quick .q{color:var(--faint);font-size:12px;margin-right:2px}
-.quick a{padding:4px 10px;border-radius:var(--r-ctrl);background:var(--tile);border:1px solid var(--border);color:var(--mututed);text-decoration:none;font-size:12.5px}
+.quick .q{color:var(--faint);font-size:var(--fs-small);margin-right:2px}
+.quick a{padding:4px 10px;border-radius:var(--r-ctrl);background:var(--tile);border:1px solid var(--border);color:var(--mututed);text-decoration:none;font-size:var(--fs-small)}
 .quick a:hover{background:var(--tile-hover);color:var(--text)}
 .dot{width:9px;height:9px;border-radius:50%;background:var(--good);display:inline-block;flex:none}
 
@@ -80,18 +173,18 @@ body{background:var(--bg);color:var(--text);font:13.5px/1.45 "Segoe UI",Inter,sy
 
 /* Боковая навигация */
 .nav{width:246px;border-right:1px solid var(--border);background:var(--nav);padding:14px 10px;display:flex;flex-direction:column}
-.nav .cap{font-size:11px;color:var(--faint);letter-spacing:.14em;margin:12px 8px 7px;font-weight:600}
+.nav .cap{font-size:var(--fs-tiny);color:var(--faint);letter-spacing:.14em;margin:12px 8px 7px;font-weight:600}
 .nav a{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:var(--r-ctrl);color:var(--text);text-decoration:none;margin-bottom:2px;border-left:3px solid transparent}
-.nav a .ic{font-size:14px;line-height:1.35;width:16px;text-align:center;flex:none}
+.nav a .ic{font-size:var(--fs-icon);line-height:1.35;width:16px;text-align:center;flex:none}
 .nav a .tx{min-width:0}
-.nav a .tx .t{font-weight:600;font-size:13.5px;display:block}
-.nav a .tx .h{color:var(--faint);font-size:11.5px;display:block;margin-top:1px;line-height:1.3}
+.nav a .tx .t{font-weight:600;font-size:var(--fs-body);display:block}
+.nav a .tx .h{color:var(--faint);font-size:var(--fs-tiny);display:block;margin-top:1px;line-height:1.3}
 .nav a:hover{background:var(--tile)}
 .nav a.on{background:var(--tile-hover);border-left-color:var(--accent)}
 .nav a.on .h{color:var(--muted)}
 .nav .sep{height:1px;background:var(--border);margin:10px 6px}
 .nav .st{margin-top:auto;padding-top:12px;border-top:1px solid var(--border)}
-.nav .st .r{display:flex;align-items:center;gap:8px;padding:3px 8px;font-size:12px;color:var(--muted)}
+.nav .st .r{display:flex;align-items:center;gap:8px;padding:3px 8px;font-size:var(--fs-small);color:var(--muted)}
 .nav .st .r .v{margin-left:auto;color:var(--text)}
 
 /* Основная область */
@@ -104,16 +197,16 @@ body{background:var(--bg);color:var(--text);font:13.5px/1.45 "Segoe UI",Inter,sy
 .card.alt{border-left-color:var(--accent2)}
 .card.good{border-left-color:var(--good)}
 .card.warn{border-left-color:var(--warn)}
-.card h2{font-size:17px;color:var(--heading);margin-bottom:4px;font-weight:650}
-.card .sub{color:var(--muted);font-size:12.5px;margin-bottom:12px}
-.hint{color:var(--muted);font-size:12.5px;margin-bottom:10px}
-.hint code{background:var(--tile);border:1px solid var(--border);border-radius:4px;padding:1px 6px;font-size:12px;color:var(--text)}
+.card h2{font-size:var(--fs-card);color:var(--heading);margin-bottom:4px;font-weight:650}
+.card .sub{color:var(--muted);font-size:var(--fs-small);margin-bottom:12px}
+.hint{color:var(--muted);font-size:var(--fs-small);margin-bottom:10px}
+.hint code{background:var(--tile);border:1px solid var(--border);border-radius:4px;padding:1px 6px;font-size:var(--fs-small);color:var(--text)}
 .row{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
-input{background:var(--grid-bg);border:1px solid var(--border-strong);color:var(--text);border-radius:var(--r-ctrl);padding:5px 9px;font:inherit;font-size:12.5px}
+input{background:var(--grid-bg);border:1px solid var(--border-strong);color:var(--text);border-radius:var(--r-ctrl);padding:5px 9px;font:inherit;font-size:var(--fs-small)}
 input:focus{outline:none;border-color:var(--accent)}
 input.wide{width:430px}
-select{background:var(--grid-bg);border:1px solid var(--border-strong);color:var(--text);border-radius:var(--r-ctrl);padding:5px 9px;font:inherit;font-size:12.5px}
-button{background:var(--tile);border:1px solid var(--border-strong);color:var(--text);border-radius:var(--r-ctrl);padding:6px 12px;font:inherit;font-size:12.5px;cursor:pointer}
+select{background:var(--grid-bg);border:1px solid var(--border-strong);color:var(--text);border-radius:var(--r-ctrl);padding:5px 9px;font:inherit;font-size:var(--fs-small)}
+button{background:var(--tile);border:1px solid var(--border-strong);color:var(--text);border-radius:var(--r-ctrl);padding:6px 12px;font:inherit;font-size:var(--fs-small);cursor:pointer}
 button:hover{background:var(--tile-hover)}
 button.primary{background:var(--accent);border-color:var(--accent);color:#080e18;font-weight:650}
 button.good{background:var(--good);border-color:var(--good);color:#08140e;font-weight:650}
@@ -124,35 +217,37 @@ button.flat:hover{background:var(--tile);color:var(--text)}
 /* Плитки-показатели */
 .tiles{display:flex;gap:10px;flex-wrap:wrap}
 .tile{background:var(--tile);border:1px solid var(--border);border-radius:10px;padding:10px 14px;min-width:118px}
-.tile .v{font-size:21px;font-weight:700;line-height:1.15}
-.tile .c{font-size:12px;color:var(--muted);margin-top:2px}
+.tile .v{font-size:var(--fs-title);font-weight:700;line-height:1.15}
+.tile .c{font-size:var(--fs-small);color:var(--muted);margin-top:2px}
 
 /* Значки и плашки */
-.badge{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:12px;background:var(--tile);border:1px solid var(--border);color:var(--muted)}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:var(--fs-small);background:var(--tile);border:1px solid var(--border);color:var(--muted)}
 .badge .dot{width:7px;height:7px}
-.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:var(--fs-small);font-weight:600}
 
 /* Пустое состояние */
 .empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:38px 20px;text-align:center;border:1px dashed var(--border-strong);border-radius:var(--r-card);background:var(--tile)}
-.empty .ic{font-size:30px;color:var(--faint)}
+.empty .ic{font-size:var(--fs-empty);color:var(--faint)}
 .empty .t{color:var(--text);font-weight:600}
-.empty .h{color:var(--muted);font-size:12.5px;max-width:430px}
+.empty .h{color:var(--muted);font-size:var(--fs-small);max-width:430px}
 
 /* Вкладки */
-.tabs{display:flex;gap:6px;margin-bottom:12px;border-bottom:1px solid var(--border);padding-bottom:8px}
-.tabs a{padding:5px 12px;border-radius:var(--r-ctrl);background:transparent;color:var(--muted);text-decoration:none;font-size:12.5px;border:1px solid transparent}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;background:var(--card);
+  border:1px solid var(--border);border-radius:var(--r-card);padding:5px 8px}
+.tabs a{padding:5px 12px;border-radius:var(--r-ctrl);background:transparent;color:var(--muted);
+  text-decoration:none;font-size:var(--fs-small);border:1px solid transparent;font-weight:600}
 .tabs a:hover{background:var(--tile);color:var(--text)}
-.tabs a.on{background:var(--tile-hover);border-color:var(--border-strong);color:var(--text);font-weight:600}
+.tabs a.on{background:rgba(96,165,250,.15);border-color:rgba(96,165,250,.5);color:var(--accent)}
 .steps{display:flex;flex-direction:column;gap:8px;margin-top:10px}
 .stp{display:flex;align-items:flex-start;gap:10px}
-.stp .ok{color:var(--good);font-size:15px;line-height:1.2;flex:none}
-.stp .no{color:var(--faint);font-size:15px;line-height:1.2;flex:none}
+.stp .ok{color:var(--good);font-size:var(--fs-card);line-height:1.2;flex:none}
+.stp .no{color:var(--faint);font-size:var(--fs-card);line-height:1.2;flex:none}
 .stp .tx{display:flex;flex-direction:column;gap:1px}
-.stp .tx b{font-size:13px;font-weight:600}
-.stp .tx em{font-style:normal;color:var(--muted);font-size:12px}
+.stp .tx b{font-size:var(--fs-body);font-weight:600}
+.stp .tx em{font-style:normal;color:var(--muted);font-size:var(--fs-small)}
 
 /* Таблицы */
-table{width:100%;border-collapse:collapse;font-size:12.5px}
+table{width:100%;border-collapse:collapse;font-size:var(--fs-small)}
 th{position:sticky;top:0;background:var(--head);text-align:left;padding:8px 10px;font-weight:600;color:var(--muted);border-bottom:1px solid var(--border-strong);white-space:nowrap}
 th.sorted{color:var(--accent)}
 th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}
@@ -162,14 +257,14 @@ tbody tr.sel{background:var(--sel)}
 td{padding:6px 10px;border-bottom:1px solid var(--border);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:520px}
 td .bar{width:3px;height:16px;border-radius:2px;display:inline-block;margin-right:8px;vertical-align:-3px}
 .k{color:var(--muted)}
-.filelist td{font-size:12.5px}
+.filelist td{font-size:var(--fs-small)}
 
 /* Полоса покрытия */
 .cov{margin-top:6px}
-.cov .big{font-size:30px;font-weight:700;line-height:1}
+.cov .big{font-size:var(--fs-empty);font-weight:700;line-height:1}
 .cov .track{height:9px;background:var(--tile);border:1px solid var(--border);border-radius:5px;overflow:hidden;margin-top:8px}
 .cov .fill{height:100%;border-radius:4px}
-.cov .legend{display:flex;gap:16px;margin-top:8px;font-size:12px;color:var(--muted)}
+.cov .legend{display:flex;gap:16px;margin-top:8px;font-size:var(--fs-small);color:var(--muted)}
 .cov .legend i{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:5px}
 
 /* График */
@@ -178,10 +273,10 @@ td .bar{width:3px;height:16px;border-radius:2px;display:inline-block;margin-righ
 .chart .track{flex:1;height:13px;background:var(--tile);border-radius:4px;overflow:hidden}
 .chart .fill{height:100%;background:var(--accent);border-radius:4px}
 .chart .val{width:150px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
-.note{color:var(--muted);font-size:12.5px;margin-top:8px}
+.note{color:var(--muted);font-size:var(--fs-small);margin-top:8px}
 
 /* Нижняя строка состояния */
-.status{display:flex;align-items:center;gap:12px;padding:7px 16px;border-top:1px solid var(--border);background:var(--nav);font-size:12px;color:var(--muted)}
+.status{display:flex;align-items:center;gap:12px;padding:7px 16px;border-top:1px solid var(--border);background:var(--nav);font-size:var(--fs-small);color:var(--muted)}
 .status .sep{width:1px;height:14px;background:var(--border)}
 .status .right{margin-left:auto;display:flex;gap:12px;align-items:center}
 """
@@ -312,7 +407,7 @@ def main():
 
     html = f"""<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
-<title>PWtool — макет интерфейса</title><style>{CSS}</style></head><body>
+<title>PWtool — макет интерфейса</title><style>{_css()}</style></head><body>
 <div class="win">
 
   <div class="top">
@@ -320,8 +415,8 @@ def main():
     <span class="sep"></span>
     <span class="crumb">Разборы &nbsp;/&nbsp; <b>История гильдии</b></span>
     <span class="quick">
-      <span class="q">быстрый переход:</span>
       <a>Захват</a><a>Расшифровка</a><a>Разборы</a><a>Логи</a>
+      <span class="q">− 100% +</span>
       <span class="dot" style="margin-left:6px"></span>
     </span>
   </div>
@@ -338,6 +433,7 @@ def main():
         <div class="r"><span class="dot" style="background:var(--good)"></span>права админа<span class="v">есть</span></div>
         <div class="r"><span class="dot" style="background:var(--good)"></span>адаптеры<span class="v">9</span></div>
         <div class="r"><span class="dot" style="background:var(--warn)"></span>ключ сеанса<span class="v">нет</span></div>
+        <div class="r"><span class="dot" style="background:var(--good)"></span>брандмауэр<span class="v">правило есть</span></div>
         <div class="r"><span class="dot" style="background:var(--good)"></span>база<span class="v">24 записи</span></div>
       </div>
     </div>
@@ -345,8 +441,9 @@ def main():
     <div class="main">
 
       <div class="tabs">
-        <a class="on">Сводка</a><a>События</a><a>Стоит посмотреть</a>
-        <a>Сравнение</a><a>Поиск</a>
+        <a class="on">◈ Сводка</a><a>▦ Таблицы</a><a>⚔ Бой</a><a>☷ Чат</a>
+        <a>≡ События</a><a>◐ Покрытие</a><a>! Стоит посмотреть</a>
+        <a>⇄ Сравнение</a><a>⌕ Поиск</a><a>▧ Отчёты</a><a>♜ История гильдии</a>
       </div>
 
       <div class="card">
