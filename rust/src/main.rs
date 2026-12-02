@@ -30,6 +30,8 @@ mod probe;
 mod recover;
 mod reports;
 mod sessions;
+#[cfg(test)]
+mod selftest;
 mod setup;
 mod skill_names;
 mod tables;
