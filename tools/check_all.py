@@ -196,6 +196,36 @@ def _icon():
         raise RuntimeError("трей не использует ресурс иконки")
 
 
+@step("макет интерфейса и единая тема")
+def _mockup():
+    """Макет должен собираться, а его палитра — совпадать с theme.rs."""
+    run([sys.executable, str(TOOLS / "make_mockup.py")])
+    out = ROOT / "docs" / "mockup.html"
+    if not out.exists() or out.stat().st_size < 5000:
+        raise RuntimeError("макет не собран или пуст")
+
+    html = out.read_text(encoding="utf-8")
+    # Баланс тегов — простой признак битой разметки.
+    import re
+
+    for tag in ("div", "table", "tr", "td", "span", "body", "html"):
+        opened = len(re.findall(rf"<{tag}[\s>]", html))
+        closed = len(re.findall(rf"</{tag}>", html))
+        if opened != closed:
+            raise RuntimeError(f"в макете не сбалансирован <{tag}>: {opened} / {closed}")
+
+    theme = (ROOT / "rust" / "src" / "theme.rs").read_text(encoding="utf-8")
+    # Каждая константа темы должна встречаться в палитре макета.
+    for name in ("BG", "NAV", "CARD", "TILE", "ACCENT", "ACCENT_2", "GOOD", "WARN", "BAD", "INFO"):
+        m = re.search(rf"pub const {name}: Color32 = Color32::from_rgb\((\d+), (\d+), (\d+)\)", theme)
+        if not m:
+            raise RuntimeError(f"в theme.rs нет константы {name}")
+        r, g, b = (int(x) for x in m.groups())
+        hexv = f"#{r:02x}{g:02x}{b:02x}"
+        if hexv not in html:
+            raise RuntimeError(f"в макете нет цвета {name} = {hexv}")
+
+
 def main():
     print()
     print("  PWtool — проверки")
@@ -210,6 +240,7 @@ def main():
     _py()
     _pdf()
     _icon()
+    _mockup()
     print()
     print()
     if FAILURES:

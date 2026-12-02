@@ -49,66 +49,134 @@ def fmt(n):
 
 
 CSS = """
+/* Палитра — та же, что в rust/src/theme.rs */
 :root{
-  --panel:#111319; --card:#181b23; --tile:#1e222d; --border:#303644;
-  --muted:#96a0b2; --accent:#60a5fa; --good:#5ac882; --warn:#ffbe50; --bad:#f07878;
-  --grid-bg:#14171f; --head:#1f2430; --zebra:#181c25; --hover:#222a38; --sel:#264470;
-  --text:#e2e7f0; --line:#2e3544;
+  --bg:#0b0d13; --nav:#0f1219; --card:#141820; --tile:#1c212b; --tile-hover:#262d3a;
+  --border:#292f3c; --border-strong:#3b4455;
+  --accent:#60a5fa; --accent2:#a78bfa; --good:#5ac882; --warn:#ffbe50; --bad:#f07878;
+  --info:#5eced6;
+  --grid-bg:#141820; --head:#1e232e; --zebra:#171b24; --hover:#222a38; --sel:#264470;
+  --heading:#eaf0fa; --text:#cdd5e4; --muted:#8e99ac; --faint:#687284;
+  --r-card:12px; --r-ctrl:7px;
 }
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:var(--panel);color:var(--text);font:14px/1.45 "Segoe UI",Inter,system-ui,sans-serif;padding:18px}
-.win{display:flex;flex-direction:column;height:calc(100vh - 36px);border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--panel)}
-.top{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border)}
-.top h1{font-size:20px;color:var(--accent)}
-.top .sub{color:var(--muted)}
-.dot{margin-left:auto;width:9px;height:9px;border-radius:50%;background:var(--good);display:inline-block}
+body{background:var(--bg);color:var(--text);font:13.5px/1.45 "Segoe UI",Inter,system-ui,sans-serif;padding:18px}
+.win{display:flex;flex-direction:column;height:calc(100vh - 36px);border:1px solid var(--border);border-radius:var(--r-card);overflow:hidden;background:var(--bg)}
+
+/* Верхняя служебная полоса */
+.top{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--border);background:var(--nav)}
+.top .logo{display:flex;align-items:center;gap:7px;font-size:15px;font-weight:700;color:var(--heading)}
+.top .logo .mark{color:var(--accent);font-size:15px}
+.top .sep{width:1px;height:20px;background:var(--border)}
+.top .crumb{color:var(--muted);font-size:12.5px}
+.top .crumb b{color:var(--text);font-weight:600}
+.quick{margin-left:auto;display:flex;gap:6px;align-items:center}
+.quick .q{color:var(--faint);font-size:12px;margin-right:2px}
+.quick a{padding:4px 10px;border-radius:var(--r-ctrl);background:var(--tile);border:1px solid var(--border);color:var(--mututed);text-decoration:none;font-size:12.5px}
+.quick a:hover{background:var(--tile-hover);color:var(--text)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--good);display:inline-block;flex:none}
+
 .body{flex:1;display:flex;min-height:0}
-.nav{width:208px;border-right:1px solid var(--border);padding:16px 12px}
-.nav .cap{font-size:12px;color:var(--muted);letter-spacing:.1em;margin-bottom:10px}
-.nav a{display:flex;gap:10px;padding:10px 12px;border-radius:8px;color:var(--text);text-decoration:none;font-weight:600;margin-bottom:6px}
-.nav a.on{background:#2d5a96}
-.nav a span{color:var(--muted);font-weight:400}
-.nav a.on span{color:#cfe2ff}
-.tip{margin-top:20px;padding-top:12px;border-top:1px solid var(--border);color:var(--muted);font-size:12px}
-.tip b{color:var(--accent);display:block;margin-bottom:4px}
-.main{flex:1;overflow:auto;padding:16px 18px}
-.card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px;margin-bottom:16px}
-.card h2{font-size:20px;margin-bottom:12px}
+
+/* Боковая навигация */
+.nav{width:246px;border-right:1px solid var(--border);background:var(--nav);padding:14px 10px;display:flex;flex-direction:column}
+.nav .cap{font-size:11px;color:var(--faint);letter-spacing:.14em;margin:12px 8px 7px;font-weight:600}
+.nav a{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:var(--r-ctrl);color:var(--text);text-decoration:none;margin-bottom:2px;border-left:3px solid transparent}
+.nav a .ic{font-size:14px;line-height:1.35;width:16px;text-align:center;flex:none}
+.nav a .tx{min-width:0}
+.nav a .tx .t{font-weight:600;font-size:13.5px;display:block}
+.nav a .tx .h{color:var(--faint);font-size:11.5px;display:block;margin-top:1px;line-height:1.3}
+.nav a:hover{background:var(--tile)}
+.nav a.on{background:var(--tile-hover);border-left-color:var(--accent)}
+.nav a.on .h{color:var(--muted)}
+.nav .sep{height:1px;background:var(--border);margin:10px 6px}
+.nav .st{margin-top:auto;padding-top:12px;border-top:1px solid var(--border)}
+.nav .st .r{display:flex;align-items:center;gap:8px;padding:3px 8px;font-size:12px;color:var(--muted)}
+.nav .st .r .v{margin-left:auto;color:var(--text)}
+
+/* Основная область */
+.main{flex:1;overflow:auto;padding:18px 20px}
+.main::-webkit-scrollbar{width:10px}
+.main::-webkit-scrollbar-thumb{background:var(--tile-hover);border-radius:5px}
+
+/* Карточка с цветной полосой слева */
+.card{background:var(--card);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:var(--r-card);padding:16px 18px;margin-bottom:14px}
+.card.alt{border-left-color:var(--accent2)}
+.card.good{border-left-color:var(--good)}
+.card.warn{border-left-color:var(--warn)}
+.card h2{font-size:17px;color:var(--heading);margin-bottom:4px;font-weight:650}
+.card .sub{color:var(--muted);font-size:12.5px;margin-bottom:12px}
 .hint{color:var(--muted);font-size:12.5px;margin-bottom:10px}
-.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
-input{background:var(--grid-bg);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 9px;font:inherit;font-size:13px}
+.hint code{background:var(--tile);border:1px solid var(--border);border-radius:4px;padding:1px 6px;font-size:12px;color:var(--text)}
+.row{display:flex;gap:9px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+input{background:var(--grid-bg);border:1px solid var(--border-strong);color:var(--text);border-radius:var(--r-ctrl);padding:5px 9px;font:inherit;font-size:12.5px}
+input:focus{outline:none;border-color:var(--accent)}
 input.wide{width:430px}
-select{background:var(--grid-bg);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:5px 9px;font:inherit;font-size:13px}
-button{background:#2e3442;border:1px solid #414957;color:var(--text);border-radius:6px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
-button.primary{background:#2e64a0;border-color:#3d78bb;font-weight:600}
-button.green{background:#2e785a;border-color:#3a9673;font-weight:600}
-button:hover{filter:brightness(1.12)}
-.tiles{display:flex;gap:12px;flex-wrap:wrap}
-.tile{background:var(--tile);border:1px solid var(--border);border-radius:10px;padding:10px 14px;min-width:120px}
-.tile .v{font-size:21px;font-weight:700}
-.tile .c{font-size:12.5px;color:var(--muted);margin-top:2px}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th{position:sticky;top:0;background:var(--head);text-align:left;padding:8px 10px;font-weight:600;color:var(--muted);border-bottom:1px solid var(--line);white-space:nowrap}
+select{background:var(--grid-bg);border:1px solid var(--border-strong);color:var(--text);border-radius:var(--r-ctrl);padding:5px 9px;font:inherit;font-size:12.5px}
+button{background:var(--tile);border:1px solid var(--border-strong);color:var(--text);border-radius:var(--r-ctrl);padding:6px 12px;font:inherit;font-size:12.5px;cursor:pointer}
+button:hover{background:var(--tile-hover)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#080e18;font-weight:650}
+button.good{background:var(--good);border-color:var(--good);color:#08140e;font-weight:650}
+button.bad{background:var(--bad);border-color:var(--bad);color:#180808;font-weight:650}
+button.flat{background:transparent;border-color:transparent;color:var(--muted)}
+button.flat:hover{background:var(--tile);color:var(--text)}
+
+/* Плитки-показатели */
+.tiles{display:flex;gap:10px;flex-wrap:wrap}
+.tile{background:var(--tile);border:1px solid var(--border);border-radius:10px;padding:10px 14px;min-width:118px}
+.tile .v{font-size:21px;font-weight:700;line-height:1.15}
+.tile .c{font-size:12px;color:var(--muted);margin-top:2px}
+
+/* Значки и плашки */
+.badge{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:12px;background:var(--tile);border:1px solid var(--border);color:var(--muted)}
+.badge .dot{width:7px;height:7px}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600}
+
+/* Пустое состояние */
+.empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:38px 20px;text-align:center;border:1px dashed var(--border-strong);border-radius:var(--r-card);background:var(--tile)}
+.empty .ic{font-size:30px;color:var(--faint)}
+.empty .t{color:var(--text);font-weight:600}
+.empty .h{color:var(--muted);font-size:12.5px;max-width:430px}
+
+/* Вкладки */
+.tabs{display:flex;gap:6px;margin-bottom:12px;border-bottom:1px solid var(--border);padding-bottom:8px}
+.tabs a{padding:5px 12px;border-radius:var(--r-ctrl);background:transparent;color:var(--muted);text-decoration:none;font-size:12.5px;border:1px solid transparent}
+.tabs a:hover{background:var(--tile);color:var(--text)}
+.tabs a.on{background:var(--tile-hover);border-color:var(--border-strong);color:var(--text);font-weight:600}
+
+/* Таблицы */
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{position:sticky;top:0;background:var(--head);text-align:left;padding:8px 10px;font-weight:600;color:var(--muted);border-bottom:1px solid var(--border-strong);white-space:nowrap}
 th.sorted{color:var(--accent)}
 th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}
 tbody tr:nth-child(even){background:var(--zebra)}
 tbody tr:hover{background:var(--hover)}
 tbody tr.sel{background:var(--sel)}
-td{padding:6px 10px;border-bottom:1px solid #232838;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:520px}
+td{padding:6px 10px;border-bottom:1px solid var(--border);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:520px}
 td .bar{width:3px;height:16px;border-radius:2px;display:inline-block;margin-right:8px;vertical-align:-3px}
 .k{color:var(--muted)}
-.filelist td{font-size:13px}
-.badge{color:var(--accent);font-size:12.5px}
-.chart{margin-top:6px}
+.filelist td{font-size:12.5px}
+
+/* Полоса покрытия */
+.cov{margin-top:6px}
+.cov .big{font-size:30px;font-weight:700;line-height:1}
+.cov .track{height:9px;background:var(--tile);border:1px solid var(--border);border-radius:5px;overflow:hidden;margin-top:8px}
+.cov .fill{height:100%;border-radius:4px}
+.cov .legend{display:flex;gap:16px;margin-top:8px;font-size:12px;color:var(--muted)}
+.cov .legend i{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:5px}
+
+/* График */
 .chart .b{display:flex;align-items:center;gap:10px;margin-bottom:6px}
 .chart .lbl{width:150px;color:var(--text)}
-.chart .track{flex:1;height:14px;background:#222836;border-radius:4px;overflow:hidden}
+.chart .track{flex:1;height:13px;background:var(--tile);border-radius:4px;overflow:hidden}
 .chart .fill{height:100%;background:var(--accent);border-radius:4px}
 .chart .val{width:150px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
 .note{color:var(--muted);font-size:12.5px;margin-top:8px}
-.tabs{display:flex;gap:8px;margin-bottom:12px}
-.tabs a{padding:6px 12px;border-radius:6px;background:var(--tile);border:1px solid var(--border);color:var(--muted);text-decoration:none;font-size:13px}
-.tabs a.on{color:var(--text);border-color:#3d78bb}
+
+/* Нижняя строка состояния */
+.status{display:flex;align-items:center;gap:12px;padding:7px 16px;border-top:1px solid var(--border);background:var(--nav);font-size:12px;color:var(--muted)}
+.status .sep{width:1px;height:14px;background:var(--border)}
+.status .right{margin-left:auto;display:flex;gap:12px;align-items:center}
 """
 
 ACTIONS = {
@@ -168,15 +236,15 @@ def damage_table(skills, total):
 
 
 def chart(skills, total):
+    """Строки графика: только содержимое, без внешней обёртки."""
     mx = max((s["total"] for _, s in skills), default=1) or 1
-    out = ['<div class="chart">']
+    out = []
     for skill, s in skills[:8]:
         w = s["total"] / mx * 100
         out.append(
             f'<div class="b"><div class="lbl">0x{skill:04X} &times;{s["hits"]}</div>'
             f'<div class="track"><div class="fill" style="width:{w:.1f}%"></div></div>'
             f'<div class="val">{fmt(s["total"])}</div></div>')
-    out.append("</div>")
     return "\n".join(out)
 
 
@@ -216,85 +284,81 @@ def main():
             f'<td class="num">{len(recs)}</td><td>{period}</td>'
             f'<td class="num">{os.path.getsize(f["path"])} Б</td></tr>')
 
+    chart_body = chart(skills, total)
+
+    nav_work = "".join(
+        f'<a class="{cls}"><span class="ic" style="color:{col}">{ic}</span>'
+        f'<span class="tx"><span class="t">{t}</span><span class="h">{h}</span></span></a>'
+        for ic, t, h, cls, col in [
+            ("\u25c8", "Обзор", "все возможности на одной странице", "", "var(--accent)"),
+            ("\u25c9", "Захват", "запись порта 29000 с разбором", "", "var(--accent)"),
+            ("\u2727", "Расшифровка", "ключи, RC4/MPPC, pcap", "", "var(--accent)"),
+            ("\u25a7", "Разборы", "любой разбор выбранной записи", "on", "var(--accent2)"),
+        ])
+    nav_data = "".join(
+        f'<a class="{cls}"><span class="ic" style="color:{col}">{ic}</span>'
+        f'<span class="tx"><span class="t">{t}</span><span class="h">{h}</span></span></a>'
+        for ic, t, h, cls, col in [
+            ("\u25a4", "Логи клиента", "elementclient и бои FightStat", "", "var(--info)"),
+            ("\u2699", "Настройки", "трей, вид окна, масштаб", "", "var(--muted)"),
+        ])
+
     html = f"""<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <title>PWtool — макет интерфейса</title><style>{CSS}</style></head><body>
 <div class="win">
-  <div class="top"><h1>PWtool</h1><span class="sub">перехват, таблицы и история гильдии Perfect World</span>
-    <span class="dot"></span></div>
+
+  <div class="top">
+    <span class="logo"><span class="mark">\u25c8</span>PWtool</span>
+    <span class="sep"></span>
+    <span class="crumb">Разборы &nbsp;/&nbsp; <b>История гильдии</b></span>
+    <span class="quick">
+      <span class="q">быстрый переход:</span>
+      <a>Захват</a><a>Расшифровка</a><a>Разборы</a><a>Логи</a>
+      <span class="dot" style="margin-left:6px"></span>
+    </span>
+  </div>
+
   <div class="body">
     <div class="nav">
-      <div class="cap">ШАГИ</div>
-      <a><span>1</span>Перехват</a><a><span>2</span>Расшифровка</a>
-      <a><span>3</span>Таблицы</a><a class="on"><span>4</span>История гильдии</a>
-      <a><span>5</span>Разбор боя</a>
-      <div class="tip"><b>Совет</b>Первый раз — запись до входа в игру. Потом ключ берётся
-      из keys.txt и перезаходить не нужно.</div>
+      <div class="cap">РАБОТА</div>
+      {nav_work}
+      <div class="sep"></div>
+      <div class="cap">ДАННЫЕ</div>
+      {nav_data}
+      <div class="st">
+        <div class="cap" style="margin:0 0 6px">СОСТОЯНИЕ</div>
+        <div class="r"><span class="dot" style="background:var(--good)"></span>права админа<span class="v">есть</span></div>
+        <div class="r"><span class="dot" style="background:var(--good)"></span>адаптеры<span class="v">9</span></div>
+        <div class="r"><span class="dot" style="background:var(--warn)"></span>ключ сеанса<span class="v">нет</span></div>
+        <div class="r"><span class="dot" style="background:var(--good)"></span>база<span class="v">24 записи</span></div>
+      </div>
     </div>
+
     <div class="main">
-      <div class="card">
-        <h2>Папка PWtool</h2>
-        <div class="hint">Сюда программа складывает все файлы — записи, расшифровку и таблицы.</div>
-        <div class="hint" style="color:#60a5fa">C:\\Program Files\\PWtool\\PWtool</div>
-        <div class="row" style="margin-top:10px">
-          <button>открыть папку</button><button>записи</button><button>снимки</button>
-        </div>
-        <div class="hint">В папке «Записи» каждая сессия лежит в своей папке с датой и временем:
-        запись.pcap, s2c.bin, c2s.bin, session.txt, таблицы CSV и описание.txt.
-        «История гильдии», «Разбор боя» и «Снимки» — отдельные папки.</div>
-      </div>
 
       <div class="card">
-        <h2>Npcap и wpcap.dll</h2>
-        <div class="row"><span class="dot ok"></span>
-          <b style="color:#7ad07a">Npcap работает</b>
-          <span class="hint" style="margin:0">адаптеров: 9</span></div>
-        <div class="hint">wpcap.dll рядом с программой: C:\\Program Files\\PWtool\\wpcap.dll<br>
-        wpcap.dll в системе: C:\\Windows\\System32\\Npcap\\wpcap.dll</div>
-        <div class="row" style="margin-top:10px">
-          <button>установить Npcap</button><button>проверить заново</button><button>папка tools</button>
+        <h2>Покрытие расшифровки</h2>
+        <div class="sub">Последняя запись: s2c.bin, 18.4 МБ</div>
+        <div class="cov">
+          <div class="big" style="color:var(--warn)">86%</div>
+          <div class="track"><div class="fill" style="width:86%;background:var(--warn)"></div></div>
+          <div class="legend">
+            <span><i style="background:var(--good)"></i>известно — 15.8 МБ</span>
+            <span><i style="background:var(--warn)"></i>неизвестно — 2.6 МБ</span>
+            <span><i style="background:var(--bad)"></i>потеряно — 0.0 МБ</span>
+          </div>
         </div>
-        <div class="hint">install-npcap.cmd ставит Npcap с включённым
-        «WinPcap API compatible mode» (/winpcap_mode=yes) и кладёт wpcap.dll рядом с программой.</div>
       </div>
 
-      <div class="card">
-        <h2>4. История гильдии</h2>
-        <div class="hint">Файлы истории лежат в папке игры:
-        element\\userdata\\FactionData\\FactionHistoryData</div>
-        <div class="hint">Клиент теряет часть записей — PWtool читает все файлы
-        и объединяет их в одну таблицу без дублей.</div>
+      <div class="card alt">
+        <h2>История гильдии</h2>
+        <div class="sub">Клиент теряет часть записей — PWtool читает все файлы и объединяет их без дублей</div>
         <div class="row">
           <input class="wide" value="{esc(hist_dir)}">
           <button>обзор ...</button><button>найти в игре</button><button>пример</button>
         </div>
-        <div class="hint">файлов: {len(files)} &nbsp; событий: {len(events)}</div>
-      </div>
-
-      <div class="card">
-        <h2>Файлы истории</h2>
-        <table class="filelist"><thead><tr><th></th><th>файл</th><th>тип</th>
-        <th class="num">записей</th><th>период</th><th class="num">размер</th></tr></thead>
-        <tbody>{''.join(file_rows)}</tbody></table>
-        <div class="row" style="margin-top:10px">
-          <button>выбрать все</button><button>снять все</button><button>объединить заново</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <h2>История в трафике</h2>
-        <div class="hint">Клиент получает историю от сервера и складывает её в файлы на диске —
-        значит, те же записи идут по сети. PWtool умеет искать их прямо в s2c.bin.</div>
-        <div class="row" style="margin-top:10px">
-          <button>Найти в s2c.bin</button>
-          <span class="hint" style="margin:0">источник: result</span>
-        </div>
-        <table class="filelist" style="margin-top:10px"><thead><tr>
-        <th class="num">смещение</th><th class="num">записей</th><th>период</th>
-        <th>как читать</th><th></th></tr></thead>
-        <tbody>{traf_rows}</tbody></table>
-        <div class="hint">Вид истории по одним и тем же кодам определить нельзя —
-        по умолчанию стоит догадка, её можно сменить в колонке «как читать».</div>
+        <div class="hint">файлов: {len(files)} &nbsp;•&nbsp; событий: {len(events)}</div>
       </div>
 
       <div class="card">
@@ -302,33 +366,33 @@ def main():
         <div class="tiles">
           <div class="tile"><div class="v" style="color:var(--accent)">{len(events)}</div><div class="c">событий</div></div>
           <div class="tile"><div class="v" style="color:var(--good)">{st['players']}</div><div class="c">участников</div></div>
-          <div class="tile"><div class="v" style="color:#facc15">{fmt(st['merit'])}</div><div class="c">доблести</div></div>
-          <div class="tile"><div class="v" style="color:#fbbf24">{fmt(st['gold'])}</div><div class="c">золота гильдии</div></div>
-          <div class="tile"><div class="v" style="color:#2dd4bf">{fmt(st['items'])}</div><div class="c">предметов</div></div>
-          <div class="tile"><div class="v" style="color:#a78bfa">{time.strftime('%d.%m.%Y', time.localtime(events[0]['time']))} — {time.strftime('%d.%m.%Y', time.localtime(events[-1]['time']))}</div><div class="c">период</div></div>
+          <div class="tile"><div class="v" style="color:var(--warn)">{fmt(st['merit'])}</div><div class="c">доблести</div></div>
+          <div class="tile"><div class="v" style="color:var(--warn)">{fmt(st['gold'])}</div><div class="c">золота гильдии</div></div>
+          <div class="tile"><div class="v" style="color:var(--info)">{fmt(st['items'])}</div><div class="c">предметов</div></div>
+          <div class="tile"><div class="v" style="color:var(--accent2)">{time.strftime('%d.%m.%Y', time.localtime(events[0]['time']))} — {time.strftime('%d.%m.%Y', time.localtime(events[-1]['time']))}</div><div class="c">период</div></div>
         </div>
       </div>
 
       <div class="card">
         <h2>События гильдии</h2>
         <div class="row">
-          <span>Действие:</span><select style="width:220px"><option>все</option></select>
-          <span>Поиск:</span><input style="width:220px" placeholder="ник, действие ...">
-          <span class="hint">строк: {len(events)}</span>
-          <button>копировать</button><button>выгрузить CSV</button><button>сохранить снимок</button>
+          <span>Действие:</span><select style="width:210px"><option>все</option></select>
+          <span>Поиск:</span><input style="width:210px" placeholder="ник, действие ...">
+          <span class="hint" style="margin:0">строк: {len(events)}</span>
+          <button class="flat">копировать</button><button>выгрузить CSV</button>
+          <button class="good">сохранить снимок</button>
         </div>
         {hist_table(events)}
-        <div class="note">Цветная полоска слева показывает тип действия.
-        Нажмите на заголовок, чтобы отсортировать.</div>
+        <div class="note">Цветная полоска слева показывает тип действия. Нажмите на заголовок, чтобы отсортировать.</div>
       </div>
 
-      <div class="card">
-        <h2>5. Разбор боя</h2>
-        <div class="hint">Берёт расшифрованные потоки s2c.bin и c2s.bin из папки результата
-        и собирает статистику по урону.</div>
-        <div class="row"><input class="wide" value="{esc(os.path.join(ROOT, 'result'))}">
-          <button>папка ...</button><button>из результата</button>
-          <button class="primary">Разобрать</button></div>
+      <div class="card alt">
+        <h2>Разбор боя</h2>
+        <div class="sub">Берёт расшифрованные потоки s2c.bin и c2s.bin из папки записи</div>
+        <div class="row">
+          <input class="wide" value="{esc(os.path.join(ROOT, 'examples', 'session'))}">
+          <button>папка ...</button><button class="primary">Разобрать</button>
+        </div>
       </div>
 
       <div class="card">
@@ -336,11 +400,11 @@ def main():
         <div class="tiles">
           <div class="tile"><div class="v" style="color:var(--bad)">{fmt(total)}</div><div class="c">всего урона</div></div>
           <div class="tile"><div class="v" style="color:var(--accent)">{hits}</div><div class="c">ударов</div></div>
-          <div class="tile"><div class="v" style="color:#a78bfa">{len(skills)}</div><div class="c">навыков</div></div>
+          <div class="tile"><div class="v" style="color:var(--accent2)">{len(skills)}</div><div class="c">навыков</div></div>
           <div class="tile"><div class="v" style="color:var(--good)">{len({t for _, s in skills for t in s['targets']})}</div><div class="c">целей</div></div>
-          <div class="tile"><div class="v" style="color:#facc15">{fmt(avg)}</div><div class="c">средний удар</div></div>
+          <div class="tile"><div class="v" style="color:var(--warn)">{fmt(avg)}</div><div class="c">средний удар</div></div>
         </div>
-        {chart(skills, total)}
+        <div class="chart">{chart_body}</div>
       </div>
 
       <div class="card">
@@ -348,8 +412,48 @@ def main():
         <div class="tabs"><a class="on">по навыкам</a><a>по целям</a><a>все удары</a></div>
         {damage_table(skills, total)}
       </div>
+
+      <div class="card">
+        <h2>Все разборы</h2>
+        <div class="tabs"><a class="on">по дате</a><a>по типу</a><a>по размеру</a></div>
+        <table class="filelist"><thead><tr>
+          <th>разбор</th><th>тип</th><th class="num">размер</th><th>создан</th></tr></thead><tbody>
+          <tr><td><span class="bar" style="background:var(--accent2)"></span>История гильдии</td>
+              <td><span class="pill" style="background:rgba(167,139,250,.16);color:var(--accent2)">таблица</span></td>
+              <td class="num">1.2 МБ</td><td>27.11.2026 14:02</td></tr>
+          <tr><td><span class="bar" style="background:var(--accent)"></span>Разбор боя</td>
+              <td><span class="pill" style="background:rgba(96,165,250,.16);color:var(--accent)">статистика</span></td>
+              <td class="num">318 КБ</td><td>27.11.2026 13:47</td></tr>
+          <tr><td><span class="bar" style="background:var(--info)"></span>Логи клиента</td>
+              <td><span class="pill" style="background:rgba(94,206,214,.16);color:var(--info)">журнал</span></td>
+              <td class="num">64 КБ</td><td>26.11.2026 21:15</td></tr>
+        </tbody></table>
+      </div>
+
+      <div class="card">
+        <h2>Пока ничего не выбрано</h2>
+        <div class="empty">
+          <span class="ic">\u25a7</span>
+          <span class="t">Здесь появятся разборы записи</span>
+          <span class="h">Выберите запись в списке слева или запустите новый разбор — результат будет сохранён сюда и в базу.</span>
+        </div>
+      </div>
+
     </div>
   </div>
+
+  <div class="status">
+    <span class="dot"></span>
+    <span>Готово</span>
+    <span class="sep"></span>
+    <span>Запись: 27.11.2026 14:02</span>
+    <span class="right">
+      <span class="pill" style="background:rgba(90,200,130,.16);color:var(--good)">\u25cf база подключена</span>
+      <span class="sep"></span>
+      <span>всего разборов: 24</span>
+    </span>
+  </div>
+
 </div>
 </body></html>"""
 
