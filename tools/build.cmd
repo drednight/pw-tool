@@ -77,11 +77,12 @@ if errorlevel 1 (
 )
 
 rem  xcopy — команда из DOS, и она не понимает завершающий обратный
-rem  слэш ВНУТРИ кавычек и список исключений в кавычках: из-за этого
-rem  она ругалась «Недопустимое число параметров». Поэтому папки
-rem  созданы выше, в destination без слэша, а имя исключения пишем
-rem  без кавычек — в нём нет пробелов.
-xcopy /E /I /Y /Q "%ROOT%\tools\*" "%DIST%\tools" /XD __pycache__
+rem  слэш ВНУТРИ кавычек: из-за этого она ругалась «Недопустимое
+rem  число параметров». Поэтому папки созданы выше, а в назначении
+rem  нет слэша. Список исключений тоже не передаём — старый разбор
+rem  аргументов xcopy считает его лишним параметром; ненужный кэш
+rem  Python убираем простым rmdir.
+xcopy /E /I /Y /Q "%ROOT%\tools\*" "%DIST%\tools"
 if exist "%DIST%\tools\__pycache__" rmdir /s /q "%DIST%\tools\__pycache__"
 
 if exist "%ROOT%\examples\*" xcopy /E /I /Y /Q "%ROOT%\examples\*" "%DIST%\examples"
