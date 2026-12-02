@@ -13,10 +13,31 @@ SRC = list(Path(sys.argv[2] if len(sys.argv) > 2 else "rust/src").glob("*.rs"))
 
 # Собираем сигнатуры всех pub fn из egui, epaint, emath, eframe.
 sigs = {}
+# Варианты enum: `ViewportCommand::Visible(bool)` и подобные. Они вызываются
+# как `egui::Тип::Вариант(...)`, но объявлены не как `fn`, поэтому собираем их
+# отдельно — иначе проверка ругается на совершенно рабочий код.
+variants = {}
 for f in EGUI.rglob("*.rs"):
     if "/target/" in str(f):
         continue
     text = f.read_text(encoding="utf-8", errors="ignore")
+    for m in re.finditer(r"\bpub enum (\w+)\s*\{", text):
+        name = m.group(1)
+        i = m.end()
+        depth = 1
+        body = ""
+        while i < len(text) and depth > 0:
+            c = text[i]
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            body += c
+            i += 1
+        for vm in re.finditer(r"^\s*([A-Z]\w*)\s*(\([^)]*\))?\s*[,{]?\s*$", body, re.M):
+            variants.setdefault(name, set()).add(vm.group(1))
     for m in re.finditer(r"pub (?:const |unsafe )?fn (\w+)\s*(<[^>]*>)?\s*\(", text):
         name = m.group(1)
         # Считаем число аргументов до закрывающей скобки.
@@ -57,8 +78,12 @@ for f in SRC:
             problems.append((f.name, "painter." + name, "нет такого метода"))
     for m in re.finditer(r"egui::(\w+)::(\w+)\s*\(", text):
         t, name = m.group(1), m.group(2)
-        if name not in sigs and name != "default":
-            problems.append((f.name, f"egui::{t}::{name}", "нет такого метода"))
+        # Вариант enum — не функция: проверяем по списку вариантов.
+        if name in sigs or name == "default":
+            continue
+        if name in variants.get(t, set()):
+            continue
+        problems.append((f.name, f"egui::{t}::{name}", "нет такого метода"))
 
 if problems:
     print("НАЙДЕНЫ ПРОБЛЕМЫ:")

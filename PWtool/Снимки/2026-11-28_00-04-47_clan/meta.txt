@@ -1,6 +1,0 @@
-saved = 2026-11-28 00:04:47
-source = Z:\Projects\pw-tool\rust\target\debug\PWtool\Записи\2026-11-27_21-27-08\запись.pcap
-rows = 0
-table = clan
-
-Снимок таблицы PWtool. Файл: clan.csv

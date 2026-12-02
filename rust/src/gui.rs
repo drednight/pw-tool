@@ -10,8 +10,8 @@ use std::time::Duration;
 use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 
 use crate::{
-    actions, chat, clientlogs, csv, damage, datagrid, faction, fmt, history, monitor, monsters,
-    reports, skill_names, time, workspace,
+    actions, chat, clientlogs, csv, damage, datagrid, db, faction, fmt, history, monitor, monsters,
+    reports, sessions, skill_names, time, workspace,
 };
 
 const ACCENT: Color32 = Color32::from_rgb(96, 165, 250);
@@ -29,23 +29,70 @@ const BAD: Color32 = Color32::from_rgb(240, 120, 120);
 enum Tab {
     /// Стартовый экран: все возможности приложения сразу.
     Overview,
+    /// Единый захват: пишет трафик и сразу расшифровывает.
     Capture,
-    Live,
+    /// Расшифровка готового файла.
     Analyze,
-    Table,
-    History,
-    Damage,
-    Chat,
+    /// Универсальная страница разборов: выбрал запись — открыл любой разбор.
+    Analysis,
     /// Логи игрового клиента: хвост журналов и бои FightStat (только чтение).
     ClientLogs,
-    Session,
-    /// Все готовые разборы в одном месте: MD/CSV внутри, PDF снаружи.
-    Reports,
     Settings,
 }
 
+/// Какой разбор открыт на универсальной странице.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AnalysisView {
+    /// Сводка по записи: что расшифровано, какой процент разобран.
+    Summary,
+    /// Таблицы, собранные из этой записи.
+    Tables,
+    /// Разбор боя по этой записи.
+    Damage,
+    /// Чат из этой записи.
+    Chat,
+    /// Отчёты по этой записи.
+    Reports,
+    /// Покрытие расшифровки: что разобрано, что потеряно.
+    Coverage,
+    /// История гильдии из файлов игры.
+    History,
+}
+
+impl AnalysisView {
+    fn title(self) -> &'static str {
+        match self {
+            AnalysisView::Summary => "Сводка",
+            AnalysisView::Tables => "Таблицы",
+            AnalysisView::Damage => "Бой",
+            AnalysisView::Chat => "Чат",
+            AnalysisView::Reports => "Отчёты",
+            AnalysisView::Coverage => "Покрытие",
+            AnalysisView::History => "История гильдии",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            AnalysisView::Summary => "◈",
+            AnalysisView::Tables => "▦",
+            AnalysisView::Damage => "⚔",
+            AnalysisView::Chat => "☷",
+            AnalysisView::Reports => "▧",
+            AnalysisView::Coverage => "◐",
+            AnalysisView::History => "♜",
+        }
+    }
+}
+
 enum Job {
-    Capture(actions::CaptureStats, String),
+    /// Захват завершён: папка сессии готова, можно запускать разбор.
+    Capture {
+        /// Итог единого захвата (статистика + результат пост-обработки).
+        summary: actions::CaptureSummary,
+        /// Папка записи.
+        dir: PathBuf,
+    },
     Analyze {
         lines: Vec<String>,
         info: String,
@@ -58,6 +105,8 @@ enum Job {
         c2s_bytes: usize,
         table_files: Vec<PathBuf>,
         damage: damage::Analysis,
+        /// Покрытие расшифровки: что разобрано, что осталось неизвестным.
+        coverage: Option<sessions::Coverage>,
     },
     History {
         files: Vec<faction::HistoryFile>,
@@ -140,6 +189,10 @@ fn focus_existing_window() {
         }
     }
 }
+
+/// Вне Windows отдельного процесса-«предшественника» нет: поднимать нечего.
+#[cfg(not(windows))]
+fn focus_existing_window() {}
 
 /// Стартовый размер окна под железо пользователя: на 1366×768 и на 1920×1080
 /// окно целиком помещается на экране, а на большом мониторе остаётся просторно.
@@ -275,6 +328,23 @@ struct App {
     session_summary: Option<SessionSummary>,
     dmg_grid: datagrid::DataGrid,
     dmg_view: DmgView,
+    // универсальная страница разборов
+    /// Все записи, найденные в папке `Записи`.
+    sessions: Vec<sessions::Session>,
+    /// Какая запись выбрана на странице разборов.
+    session_sel: Option<usize>,
+    /// Какой разбор открыт для выбранной записи.
+    analysis_view: AnalysisView,
+    /// Покрытие расшифровки выбранной записи.
+    coverage: Option<sessions::Coverage>,
+    /// Файлы отчётов выбранной записи.
+    session_reports: Vec<PathBuf>,
+    /// Таблицы выбранной записи.
+    session_tables: Vec<PathBuf>,
+    /// База персонажей и прочих сущностей.
+    database: db::Database,
+    /// Показывать ли подробный разбор байтов в «Покрытии».
+    coverage_detail: bool,
     /// Подписи навыков: загружаются один раз из `PWtool\skills\`.
     skill_names: skill_names::Book,
     /// Справочник монстров и снимок WID → существо (только чтение).
@@ -413,6 +483,14 @@ impl App {
             session_summary: None,
             dmg_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
             dmg_view: DmgView::Skills,
+            sessions: sessions::list(),
+            session_sel: None,
+            analysis_view: AnalysisView::Summary,
+            coverage: None,
+            session_reports: Vec::new(),
+            session_tables: Vec::new(),
+            database: db::Database::load(),
+            coverage_detail: false,
             skill_names: skill_names::Book::load(),
             monsters: monsters::Book::load(),
             wids: monsters::WidMap::load_latest(),
@@ -525,49 +603,73 @@ impl App {
 
     fn handle_job(&mut self, job: Job) {
         match job {
-            Job::Capture(s, path) => {
+            Job::Capture { summary, dir } => {
                 self.stop = None;
                 self.busy = false;
-                // Следующая запись не должна перезаписать предыдущий .pcap:
-                // для неё создаётся своя папка сессии.
-                self.capture_file = workspace::planned_capture_path()
-                    .to_string_lossy()
-                    .into_owned();
-                let verdict = if s.syn > 0 {
+                let live = &summary.live;
+                let verdict = if live.syn > 0 {
                     "SYN есть — рукопожатие поймано"
                 } else {
                     "SYN нет — нужен ключ из keys.txt"
                 };
+                // Объём — реальный размер файла записи на диске, а не оценка
+                // по числу пакетов: в pcap попадают и заголовки, и Ethernet.
+                let pcap_path = dir.join(sessions::RAW_PCAP);
+                let bytes = fs::metadata(&pcap_path).map(|m| m.len()).unwrap_or(0);
                 self.say(format!(
                     "готово: {} пакетов (GNET {}, SYN {}, {} КБ) -> {}. {}",
-                    s.packets,
-                    s.gnet,
-                    s.syn,
-                    s.bytes / 1024,
-                    path,
+                    live.packets,
+                    live.gnet,
+                    live.syn,
+                    bytes / 1024,
+                    dir.display(),
                     verdict
                 ));
                 // Описание папки: чтобы было понятно, что к чему относится.
-                if let Some(dir) = Path::new(&path).parent() {
-                    workspace::describe(
-                        dir,
-                        &format!("запись трафика ({})", path),
-                        &format!(
-                            "пакетов: {}, GNET: {}, рукопожатие: {}",
-                            s.packets,
-                            s.gnet,
-                            if s.syn > 0 {
-                                "поймано"
-                            } else {
-                                "нет"
-                            }
-                        ),
-                    );
-                    let pcap = PathBuf::from(&path);
-                    self.pcap_file = pcap.to_string_lossy().into_owned();
-                    self.out_dir = dir.to_string_lossy().into_owned();
-                    self.start_analyze_file(pcap, dir.to_path_buf());
+                workspace::describe(
+                    &dir,
+                    &format!("запись трафика ({})", dir.display()),
+                    &format!(
+                        "пакетов: {}, GNET: {}, рукопожатие: {}",
+                        live.packets,
+                        live.gnet,
+                        if live.syn > 0 { "поймано" } else { "нет" }
+                    ),
+                );
+                let pcap = dir.join(sessions::RAW_PCAP);
+                self.pcap_file = pcap.to_string_lossy().into_owned();
+                // Путь записи должен указывать на ИМЕННО этот файл: следующая
+                // сессия получит свою папку, а эта — уже записанный pcap.
+                self.capture_file = self.pcap_file.clone();
+                self.out_dir = dir.to_string_lossy().into_owned();
+                // Пост-обработка уже выполнена внутри захвата: расшифровка,
+                // таблицы, покрытие, сводка и общая база. Сообщаем итог.
+                for l in &summary.post.lines {
+                    self.say(l.clone());
                 }
+                self.say(summary.post.status.clone());
+                self.coverage = summary.post.coverage.clone();
+                // Общая база пополнилась — перечитываем.
+                self.database = db::Database::load();
+                // Сводка записи после захвата — те же цифры, что и при ручном
+                // разборе: пакеты, соединения, потоки, таблицы, урон.
+                let report = dir.join(sessions::REPORTS_DIR).join("разбор_записи.md");
+                self.session_summary = Some(SessionSummary {
+                    pcap: pcap.clone(),
+                    dir: dir.clone(),
+                    gnet_packets: summary.post.gnet_packets,
+                    connections: summary.post.connections,
+                    s2c_bytes: summary.post.s2c_bytes,
+                    c2s_bytes: summary.post.c2s_bytes,
+                    table_files: summary.post.table_files.clone(),
+                    damage: summary.post.damage.clone().unwrap_or_default(),
+                    report,
+                });
+                // Запись готова — сразу показываем её сводку.
+                self.reload_sessions();
+                self.select_session_by_dir(&dir);
+                self.tab = Tab::Analysis;
+                self.analysis_view = AnalysisView::Summary;
             }
             Job::Analyze {
                 lines,
@@ -581,6 +683,7 @@ impl App {
                 c2s_bytes,
                 table_files,
                 damage: analysis,
+                coverage,
             } => {
                 self.busy = false;
                 let lines_text = lines.join("\n");
@@ -605,6 +708,9 @@ impl App {
                     &format!("расшифровка {}", saved_src),
                     &format!("снимок таблицы: {}", s_dir),
                 );
+                // Отчёты по записи лежат в её же папке — `разборы\`.
+                let rdir = dir.join(sessions::REPORTS_DIR);
+                let _ = fs::create_dir_all(&rdir);
                 let body = format!(
                     "Источник: `{}`\nПапка результата: `{}`\nСнимок таблицы: {}\n\n## Таблицы\n\n```\n{}\n```\n\n## Ключи и статистика\n\n```\n{}\n```\n",
                     saved_src,
@@ -613,14 +719,14 @@ impl App {
                     lines_text,
                     info
                 );
-                match reports::save_text("расшифровка", &body) {
+                match reports::save_text_in(&rdir, "расшифровка", &body) {
                     Ok(p) => self.saved_report(&p, "разбор расшифровки"),
                     Err(e) => self.say(format!("не удалось сохранить разбор расшифровки: {}", e)),
                 }
                 self.handle_job(Job::Damage {
                     analysis: analysis.clone(),
                 });
-                let report = dir.join("разбор_сессии.md");
+                let report = rdir.join("разбор_записи.md");
                 let table_list = if table_files.is_empty() {
                     "- CSV-таблицы не найдены.".to_string()
                 } else {
@@ -635,13 +741,24 @@ impl App {
                         .collect::<Vec<_>>()
                         .join("\n")
                 };
+                let cov_text = match coverage.as_ref() {
+                    Some(c) => format!(
+                        "Разобрано байт: {:.1}% (известные типы {:.1}%, неизвестные {:.1}%, потеряно {:.1}%)\n",
+                        c.parsed_percent(),
+                        c.known_percent(),
+                        c.unknown_percent(),
+                        c.lost_percent()
+                    ),
+                    None => String::new(),
+                };
                 let session_text = format!(
-                    "# Разбор записи\n\nИсточник: `{}`\n\nПакетов GNET: {}\nСоединений: {}\ns2c: {} байт\nc2s: {} байт\nУдаров: {} (входящих {}, исходящих {})\nИсходящий урон: {}\nВходящий урон: {}\n\n## Таблицы\n\n{}\n\n## Полный дамп\n\n`dump\\NOTES.md`, `dump\\gnet_packets.csv`, `dump\\gnet_types.csv`, `dump\\markers.csv` и исходные строки находятся в папке `dump`.\n\n## Чат\n\nТекстовые сообщения чата в этой записи автоматически не извлечены: для этого формата пока нет подтверждённого сетевого декодера.\n",
+                    "# Разбор записи\n\nИсточник: `{}`\n\nПакетов GNET: {}\nСоединений: {}\ns2c: {} байт\nc2s: {} байт\n{}Ударов: {} (входящих {}, исходящих {})\nИсходящий урон: {}\nВходящий урон: {}\n\n## Таблицы\n\n{}\n\n## Полный дамп\n\n`dump\\NOTES.md`, `dump\\gnet_packets.csv`, `dump\\gnet_types.csv`, `dump\\markers.csv` и исходные строки находятся в папке `dump`.\n\n## Покрытие\n\n`покрытие.md` и `покрытие.csv` показывают, какая доля байтов разобрана и что осталось неизвестным.\n\n## Чат\n\nТекстовые сообщения чата в этой записи автоматически не извлечены: для этого формата пока нет подтверждённого сетевого декодера.\n",
                     saved_src,
                     gnet_packets,
                     connections,
                     s2c_bytes,
                     c2s_bytes,
+                    cov_text,
                     analysis.hits.len(),
                     analysis.incoming_hits(),
                     analysis.outgoing_hits(),
@@ -652,9 +769,12 @@ impl App {
                 if let Err(e) = fs::write(&report, session_text) {
                     self.say(format!("не удалось сохранить сводку записи: {}", e));
                 }
+                // База пополнилась — перечитываем, чтобы цифры в «Общей базе»
+                // были свежими.
+                self.database = db::Database::load();
                 self.session_summary = Some(SessionSummary {
                     pcap: PathBuf::from(saved_src),
-                    dir,
+                    dir: dir.clone(),
                     gnet_packets,
                     connections,
                     s2c_bytes,
@@ -663,8 +783,13 @@ impl App {
                     damage: analysis,
                     report: report.clone(),
                 });
+                self.coverage = coverage;
                 self.refresh_reports(Some(&report));
-                self.tab = Tab::Session;
+                // Запись готова — сразу показываем её сводку.
+                self.reload_sessions();
+                self.select_session_by_dir(&dir);
+                self.tab = Tab::Analysis;
+                self.analysis_view = AnalysisView::Summary;
             }
             Job::History { files, errors } => {
                 self.busy = false;
@@ -902,13 +1027,14 @@ impl App {
                     self.say(line);
                 }
                 if let actions::LiveEvent::Done(summary) = ev {
-                    self.busy = false;
-                    self.stop = None;
+                    // Запись закончилась. Полный разбор (расшифровка, таблицы,
+                    // покрытие, сводка, общая база) делает `post_process`
+                    // сразу после захвата — итог придёт отдельным
+                    // `Job::Capture`. Здесь только запоминаем пути.
                     let pcap = PathBuf::from(summary.raw_pcap);
                     let dir = PathBuf::from(summary.session_dir);
                     self.pcap_file = pcap.to_string_lossy().into_owned();
                     self.out_dir = dir.to_string_lossy().into_owned();
-                    self.start_analyze_file(pcap, dir);
                 }
             }
             Job::Blocks { blocks } => {
@@ -984,27 +1110,46 @@ impl App {
         }
     }
 
+    /// Единый захват: пишет трафик, попутно расшифровывает, а после
+    /// остановки сам раскладывает результаты по папке записи.
     fn start_capture(&mut self) {
-        let path = PathBuf::from(&self.capture_file);
-        // Папка сессии создаётся только когда запись действительно начинается.
-        if let Some(dir) = path.parent() {
-            workspace::ensure_dir(dir);
-        }
-        let label = self.capture_file.clone();
-        let (tx, rx) = mpsc::channel();
+        // Каждая запись — своя папка с датой и временем.
+        let session = workspace::new_session();
+        let pcap = session.join(sessions::RAW_PCAP);
         let flag = Arc::new(AtomicBool::new(true));
-        let worker = flag.clone();
-        let dev = self.dev_idx;
+        let stop = flag.clone();
+        let (jobtx, jobrx) = mpsc::channel::<Job>();
         self.stop = Some(flag);
-        self.rx = Some(rx);
+        self.rx = Some(jobrx);
         self.busy = true;
-        self.say(format!("запись в {} ...", path.display()));
-        std::thread::spawn(move || match actions::capture(&path, Some(dev), worker) {
-            Ok(n) => {
-                let _ = tx.send(Job::Capture(n, label));
+        // Показываем реальный путь файла записи сразу, а не «планируемый»:
+        // папка уже создана и имя у неё окончательное.
+        self.capture_file = pcap.to_string_lossy().into_owned();
+        self.pcap_file = self.capture_file.clone();
+        self.out_dir = session.to_string_lossy().into_owned();
+        self.say(format!("запись в {} ...", session.display()));
+        let (etx, erx) = mpsc::channel();
+        let dev = self.dev_idx;
+        let session2 = session.clone();
+        let pcap2 = pcap.clone();
+        let flag2 = stop.clone();
+        let jobtx_err = jobtx.clone();
+        let jobtx_cap = jobtx.clone();
+        std::thread::spawn(move || {
+            match actions::capture_session(&pcap2, &session2, Some(dev), flag2, etx) {
+                Ok(summary) => {
+                    let _ = jobtx_cap.send(Job::Capture { summary, dir: session2 });
+                }
+                Err(e) => {
+                    let _ = jobtx_err.send(Job::Error(e));
+                }
             }
-            Err(e) => {
-                let _ = tx.send(Job::Error(e));
+        });
+        std::thread::spawn(move || {
+            while let Ok(ev) = erx.recv() {
+                if jobtx.send(Job::Live(ev)).is_err() {
+                    break;
+                }
             }
         });
     }
@@ -1027,9 +1172,31 @@ impl App {
                 let mut lines = vec![format!("пакетов GNET: {} в {} соединениях", seen, count)];
                 lines.extend(actions::make_tables(&dir, &cfg, &dec)?);
                 let analysis = damage::analyze_dir(&dir)?;
+                // Общая база накапливает персонажей, гильдии и боевые факты
+                // МЕЖДУ записями: ручной разбор тоже должен её пополнять,
+                // иначе база зависела бы только от автоматического захвата.
+                match db::absorb(&dir, Some(&analysis)) {
+                    Ok(m) => lines.push(m.summary()),
+                    Err(e) => lines.push(format!("общая база: {}", e)),
+                }
+                // Покрытие расшифровки: что удалось разобрать, а что осталось
+                // неизвестным. Считаем по самой папке записи.
+                let coverage = sessions::coverage_in(&dir);
+                if let Some(c) = coverage.as_ref() {
+                    lines.push(c.headline());
+                    match sessions::save_coverage(&dir, c) {
+                        Ok((md, csv)) => {
+                            lines.push(format!("покрытие: {}", md.display()));
+                            lines.push(format!("покрытие (таблица): {}", csv.display()));
+                        }
+                        Err(e) => lines.push(format!("покрытие: {}", e)),
+                    }
+                }
+                // Таблицы лежат в подпапке `таблицы\`.
+                let tdir = dir.join(sessions::TABLES_DIR);
                 let mut table_files = Vec::new();
-                for entry in fs::read_dir(&dir)
-                    .map_err(|e| format!("не удалось прочитать {}: {}", dir.display(), e))?
+                for entry in fs::read_dir(&tdir)
+                    .map_err(|e| format!("не удалось прочитать {}: {}", tdir.display(), e))?
                 {
                     let path = entry.map_err(|e| e.to_string())?.path();
                     if path
@@ -1055,6 +1222,7 @@ impl App {
                     c2s_bytes: dec.c2s.len(),
                     table_files,
                     damage: analysis,
+                    coverage,
                 })
             })();
             let _ = tx.send(job.unwrap_or_else(Job::Error));
@@ -1246,12 +1414,14 @@ impl App {
     /// Перейти в общий список, обновив его перед показом.
     fn goto_reports(&mut self) {
         self.refresh_reports(None);
-        self.tab = Tab::Reports;
+        self.tab = Tab::Analysis;
+        self.analysis_view = AnalysisView::Reports;
     }
 
     fn open_report_path(&mut self, path: &Path) {
         self.refresh_reports(Some(path));
-        self.tab = Tab::Reports;
+        self.tab = Tab::Analysis;
+        self.analysis_view = AnalysisView::Reports;
     }
 
     /// Сообщить в журнал, что разбор сохранён и появился в общем списке.
@@ -1425,15 +1595,23 @@ impl App {
         }
     }
 
+    /// Загрузить список CSV-таблиц: сначала подпапка `таблицы\`, потом
+    /// корень папки (старые записи, где таблицы лежали рядом с pcap).
     fn load_table_files(&mut self, dir: &Path, prefer: &str) {
-        let mut files: Vec<PathBuf> = fs::read_dir(dir)
-            .ok()
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("csv"))
-            .collect();
+        let mut files: Vec<PathBuf> = Vec::new();
+        for sub in [dir.join(sessions::TABLES_DIR), dir.to_path_buf()] {
+            let mut v: Vec<PathBuf> = fs::read_dir(&sub)
+                .ok()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("csv"))
+                .collect();
+            v.sort();
+            files.extend(v);
+        }
         files.sort();
+        files.dedup();
         if let Some(i) = files
             .iter()
             .position(|p| p.file_name().and_then(|x| x.to_str()) == Some(prefer))
@@ -1443,6 +1621,104 @@ impl App {
         }
         self.table_files = files;
         self.show_table(0);
+    }
+
+    /// Перечитать список записей с диска.
+    fn reload_sessions(&mut self) {
+        self.sessions = sessions::list();
+        if self.session_sel.is_some_and(|i| i >= self.sessions.len()) {
+            self.session_sel = None;
+        }
+    }
+
+    /// Выбрать запись по индексу и загрузить её содержимое.
+    fn select_session(&mut self, idx: usize) {
+        if idx >= self.sessions.len() {
+            return;
+        }
+        self.session_sel = Some(idx);
+        let session = self.sessions[idx].clone();
+        // Таблицы записи — из подпапки `таблицы\`.
+        let tdir = session.tables_dir();
+        self.session_tables = if tdir.is_dir() {
+            let mut v: Vec<PathBuf> = fs::read_dir(&tdir)
+                .ok()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("csv"))
+                .collect();
+            v.sort();
+            v
+        } else {
+            Vec::new()
+        };
+        // Отчёты записи — из подпапки `разборы\`.
+        let rdir = session.reports_dir();
+        self.session_reports = if rdir.is_dir() {
+            let mut v: Vec<PathBuf> = fs::read_dir(&rdir)
+                .ok()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| {
+                    p.extension()
+                        .and_then(|x| x.to_str())
+                        .map(|x| matches!(x.to_ascii_lowercase().as_str(), "md" | "csv" | "pdf"))
+                        .unwrap_or(false)
+                })
+                .collect();
+            v.sort();
+            v
+        } else {
+            Vec::new()
+        };
+        // Покрытие считаем по этой записи.
+        self.coverage = sessions::coverage_in(&session.dir);
+        // Таблица для просмотра — первая из найденных.
+        if let Some(first) = self.session_tables.first().cloned() {
+            self.table_files = self.session_tables.clone();
+            if let Some(i) = self
+                .table_files
+                .iter()
+                .position(|p| *p == first)
+            {
+                self.show_table(i);
+            }
+        } else {
+            self.table_files.clear();
+            self.header.clear();
+            self.rows.clear();
+            self.grid.set_rows(Vec::new(), Vec::new());
+            self.table_path = None;
+        }
+        // Разбор боя — по этой же записи.
+        self.dmg_dir = session.dir.to_string_lossy().into_owned();
+        self.dmg = None;
+    }
+
+    /// Выбрать запись по пути к её папке (после только что сделанного разбора).
+    fn select_session_by_dir(&mut self, dir: &Path) {
+        self.reload_sessions();
+        if let Some(i) = self.sessions.iter().position(|s| s.dir == dir) {
+            self.select_session(i);
+        }
+    }
+
+    /// Открыть таблицу из произвольного пути в общей сетке.
+    fn open_table_in(&mut self, path: PathBuf) {
+        match actions::read_csv(&path) {
+            Ok((header, rows)) => {
+                self.header = header.clone();
+                self.rows = rows.clone();
+                self.grid.set_rows(header, rows);
+                self.grid.filter.clear();
+                self.grid.sort_col = None;
+                self.say(format!("таблица загружена: {}", path.display()));
+                self.table_path = Some(path);
+            }
+            Err(e) => self.say(format!("ошибка чтения {}: {}", path.display(), e)),
+        }
     }
 
     fn show_table(&mut self, idx: usize) {
@@ -1644,7 +1920,7 @@ impl eframe::App for App {
                         self.tab = Tab::Overview;
                     }
                     if ui.button("▧  Разборы").clicked() {
-                        self.goto_reports();
+                        self.tab = Tab::Analysis;
                     }
                     Self::pill(
                         ui,
@@ -1681,19 +1957,13 @@ impl eframe::App for App {
                 self.tab = Tab::Overview;
             }
             ui.add_space(10.0);
-            ui.label(RichText::new("ПУТЬ: ОТ ЗАХВАТА К ТАБЛИЦЕ").small().color(MUTED));
+            ui.label(RichText::new("ПУТЬ: ОТ ЗАХВАТА К РАЗБОРУ").small().color(MUTED));
             ui.add_space(2.0);
             for (n, tab, icon, title, hint) in [
-                (1, Tab::Capture, "◉", "Перехват", "записать порт 29000"),
-                (2, Tab::Live, "≋", "Live-захват", "писать и расшифровывать сразу"),
-                (3, Tab::Analyze, "✧", "Расшифровка", "ключи, RC4/MPPC, pcap/pcapng"),
-                (4, Tab::Table, "▦", "Таблицы", "CSV, поиск, экспорт"),
-                (5, Tab::History, "♜", "История гильдии", "файлы и поиск в трафике"),
-                (6, Tab::Damage, "⚔", "Разбор боя", "урон, навыки, цели"),
-                (7, Tab::Chat, "☷", "Чат", "каналы, действия, лента"),
-                (8, Tab::ClientLogs, "▤", "Логи клиента", "журналы игры и бои FightStat"),
-                (9, Tab::Session, "◈", "Разбор записи", "сводка последнего захвата"),
-                (10, Tab::Reports, "▧", "Все разборы", "единый список отчётов"),
+                (1, Tab::Capture, "◉", "Захват", "запись порта 29000 сразу с разбором"),
+                (2, Tab::Analyze, "✧", "Расшифровка", "ключи, RC4/MPPC, pcap/pcapng"),
+                (3, Tab::Analysis, "▧", "Разборы", "любой разбор выбранной записи"),
+                (4, Tab::ClientLogs, "▤", "Логи клиента", "журналы игры и бои FightStat"),
             ] {
                 let active = self.tab == tab;
                 let btn = egui::Button::new(RichText::new(format!("{}  {}", icon, title)).strong())
@@ -1708,11 +1978,7 @@ impl eframe::App for App {
                         if active { ACCENT } else { CARD_BORDER },
                     ));
                 if ui.add(btn).clicked() {
-                    if tab == Tab::Reports {
-                        self.goto_reports();
-                    } else {
-                        self.tab = tab;
-                    }
+                    self.tab = tab;
                 }
                 if !compact {
                     ui.label(RichText::new(format!("{}    {}", n, hint)).small().color(MUTED));
@@ -1732,7 +1998,7 @@ impl eframe::App for App {
             }
             if !compact {
                 ui.label(
-                    RichText::new(                    "11    трей, вид окна").small().color(MUTED),
+                    RichText::new(                    "5    трей, вид окна").small().color(MUTED),
                 );
             }
 
@@ -1808,15 +2074,9 @@ impl eframe::App for App {
                     match self.tab {
                         Tab::Overview => self.overview_ui(ui),
                         Tab::Capture => self.capture_ui(ui),
-                        Tab::Live => self.live_ui(ui),
                         Tab::Analyze => self.analyze_ui(ui),
-                        Tab::Table => self.table_ui(ui),
-                        Tab::History => self.history_ui(ui),
-                        Tab::Damage => self.damage_ui(ui),
-                        Tab::Chat => self.chat_ui(ui),
+                        Tab::Analysis => self.analysis_ui(ui),
                         Tab::ClientLogs => self.client_logs_ui(ui),
-                        Tab::Session => self.session_ui(ui),
-                        Tab::Reports => self.reports_ui(ui),
                         Tab::Settings => self.settings_ui(ui),
                     }
                     ui.add_space(16.0);
@@ -1873,7 +2133,9 @@ impl App {
         title: &str,
         desc: &str,
         target: Tab,
+        target_view: Option<AnalysisView>,
         current: &mut Tab,
+        current_view: &mut AnalysisView,
     ) -> bool {
         egui::Frame::new()
             .fill(TILE)
@@ -1888,6 +2150,9 @@ impl App {
                 let clicked = ui.add(b).on_hover_text(desc).clicked();
                 if clicked {
                     *current = target;
+                    if let Some(v) = target_view {
+                        *current_view = v;
+                    }
                 }
                 ui.label(RichText::new(desc).small().color(MUTED));
                 clicked
@@ -1901,8 +2166,8 @@ impl App {
         ui.add_space(2.0);
     }
 
-    fn card(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
-        egui::Frame::new()
+    fn card<R>(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        let out = egui::Frame::new()
             .fill(CARD)
             .corner_radius(12.0)
             .inner_margin(14.0)
@@ -1910,9 +2175,11 @@ impl App {
             .show(ui, |ui| {
                 ui.label(RichText::new(title).size(16.0).strong().color(HEADING));
                 ui.add_space(8.0);
-                body(ui);
-            });
+                body(ui)
+            })
+            .inner;
         ui.add_space(12.0);
+        out
     }
 
     /// Компактная плитка с коротким значением; ширина задаётся колонкой,
@@ -2129,26 +2396,17 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 for (n, title, tab) in [
-                    (1, "Записать", Tab::Capture),
-                    (2, "Live", Tab::Live),
-                    (3, "Расшифровать", Tab::Analyze),
-                    (4, "Таблицы", Tab::Table),
-                    (5, "История", Tab::History),
-                    (6, "Бой", Tab::Damage),
-                    (7, "Чат", Tab::Chat),
-                    (8, "Разбор записи", Tab::Session),
-                    (9, "Разборы", Tab::Reports),
+                    (1, "Захват", Tab::Capture),
+                    (2, "Расшифровка", Tab::Analyze),
+                    (3, "Разборы", Tab::Analysis),
+                    (4, "Логи клиента", Tab::ClientLogs),
                 ] {
                     let b = egui::Button::new(format!("{}. {}", n, title))
-                        .min_size(Vec2::new(96.0, 24.0));
+                        .min_size(Vec2::new(110.0, 24.0));
                     if ui.add(b).clicked() {
-                        if tab == Tab::Reports {
-                            self.goto_reports();
-                        } else {
-                            self.tab = tab;
-                        }
+                        self.tab = tab;
                     }
-                    if n < 8 {
+                    if n < 4 {
                         ui.label(RichText::new("→").small().color(MUTED));
                     }
                 }
@@ -2162,84 +2420,97 @@ impl App {
                     .color(MUTED),
             );
             ui.add_space(6.0);
-            let features: [(&str, &str, &str, Tab); 13] = [
+            let features: [(&str, &str, &str, Tab, Option<AnalysisView>); 13] = [
                 (
                     "≋",
                     "Live-захват",
-                    "Пишет raw .pcap и сразу расшифровывает: рукопожатия, ключи, live.log.",
-                    Tab::Live,
+                    "Пишет запись трафика и сразу расшифровывает: рукопожатия, ключи, live.log.",
+                    Tab::Capture,
+                    None,
                 ),
                 (
                     "◉",
                     "Перехват",
                     "Запись порта 29000 с выбранного адаптера, затем разбор офлайн.",
                     Tab::Capture,
+                    None,
                 ),
                 (
                     "✧",
                     "Расшифровка",
                     "Свой pwcap: TCP-сборка, RC4/MPPC, .pcap и .pcapng, s2c.bin/c2s.bin.",
                     Tab::Analyze,
+                    None,
                 ),
                 (
                     "⚿",
                     "Ключи",
                     "keys.txt для каждого соединения/сервера; новые сеансы без повторного логина.",
                     Tab::Analyze,
+                    None,
                 ),
                 (
                     "▦",
                     "Таблицы",
                     "Готовые и свои таблицы по tables.ini: поиск, сортировка, экспорт.",
-                    Tab::Table,
+                    Tab::Analysis,
+                    Some(AnalysisView::Tables),
                 ),
                 (
                     "♜",
                     "История",
                     "Выгрузка FactionHistoryData из файлов и поиск истории прямо в s2c.bin.",
-                    Tab::History,
+                    Tab::Analysis,
+                    Some(AnalysisView::History),
                 ),
                 (
                     "⚔",
                     "Разбор боя",
                     "Урон, навыки, цели и попадания по расшифрованному потоку.",
-                    Tab::Damage,
+                    Tab::Analysis,
+                    Some(AnalysisView::Damage),
                 ),
                 (
                     "☷",
                     "Чат",
-                    "Лента из Разбора боя: каналы, поиск, действия персонажа и честные ID.",
-                    Tab::Chat,
+                    "Лента из разбора: каналы, поиск, действия персонажа и честные ID.",
+                    Tab::Analysis,
+                    Some(AnalysisView::Chat),
                 ),
                 (
                     "◈",
                     "Сводка записи",
                     "После остановки захвата открывает таблицы, сводку боя и полный дамп.",
-                    Tab::Session,
+                    Tab::Analysis,
+                    Some(AnalysisView::Summary),
                 ),
                 (
                     "▧",
                     "Все разборы",
                     "Один список всех MD/CSV/PDF: каждый открывается без поиска по папкам.",
-                    Tab::Reports,
+                    Tab::Analysis,
+                    Some(AnalysisView::Reports),
                 ),
                 (
                     "▤",
                     "Полный дамп",
                     "gnet_packets.csv, типы пакетов, строки, сырьё — неизвестное не выбрасывается.",
-                    Tab::Analyze,
+                    Tab::Analysis,
+                    Some(AnalysisView::Summary),
                 ),
                 (
                     "◫",
                     "Навыки",
                     "skills.db из configs.pck: названия и иконки .sgc, 282 записи.",
                     Tab::Analyze,
+                    None,
                 ),
                 (
                     "⌁",
                     "Папки",
-                    "Записи, История гильдии, Разбор боя, Снимки — всё в PWtool\\.",
+                    "Записи, База, История гильдии, Снимки — всё в PWtool\\.",
                     Tab::Capture,
+                    None,
                 ),
             ];
             let available = ui.available_width();
@@ -2252,13 +2523,21 @@ impl App {
             };
             for chunk in features.chunks(cols) {
                 ui.columns(chunk.len(), |columns| {
-                    for (col, (icon, title, desc, tab)) in columns.iter_mut().zip(chunk.iter()) {
-                        let clicked = col.vertical(|ui| {
-                            Self::feature_card(ui, icon, title, desc, *tab, &mut self.tab)
+                    for (col, (icon, title, desc, tab, view)) in
+                        columns.iter_mut().zip(chunk.iter())
+                    {
+                        col.vertical(|ui| {
+                            Self::feature_card(
+                                ui,
+                                icon,
+                                title,
+                                desc,
+                                *tab,
+                                *view,
+                                &mut self.tab,
+                                &mut self.analysis_view,
+                            );
                         });
-                        if clicked.inner && *tab == Tab::Reports {
-                            self.goto_reports();
-                        }
                     }
                 });
                 ui.add_space(6.0);
@@ -2424,17 +2703,76 @@ impl App {
         });
     }
 
+    /// Единый захват: пишет трафик и сразу расшифровывает.
+    ///
+    /// Раньше здесь были две вкладки — «Перехват» и «Live-захват». Различие
+    /// было только в том, расшифровывается ли трафик на лету. Теперь
+    /// захват всегда один: он пишет `запись.pcap`, попутно учит ключи и
+    /// показывает живой лог, а после остановки сам раскладывает по папке
+    /// записи все результаты: потоки, таблицы, отчёты и покрытие.
     fn capture_ui(&mut self, ui: &mut egui::Ui) {
         Self::screen_header(
             ui,
             "◉",
-            "Перехват трафика",
-            "Шаг 1: слушаем порт 29000 и сохраняем запись, чтобы потом получить ключи и таблицы.",
+            "Захват трафика",
+            "Шаг 1: пишем порт 29000 и сразу расшифровываем. После остановки все результаты \
+             лягут в папку этой записи.",
         );
-        Self::card(ui, "1. Перехват трафика", |ui| {
-            ui.label("Выберите сетевой адаптер и имя файла. Запись захватывает только порт 29000.");
-            ui.add_space(10.0);
-            Self::field_label(ui, "Адаптер:");
+
+        // ── Запуск и остановка ───────────────────────────────────────────
+        Self::card(ui, "Запись", |ui| {
+            let running = self.stop.is_some();
+            ui.horizontal(|ui| {
+                if !running {
+                    let b = egui::Button::new(RichText::new("●  Начать запись").strong())
+                        .fill(Color32::from_rgb(46, 120, 90));
+                    let r = ui.add_enabled(!self.busy, b).on_hover_text(
+                        "Начните запись до входа в игру — так поймается рукопожатие и ключ сохранится в keys.txt",
+                    );
+                    if r.clicked() {
+                        self.start_capture();
+                    }
+                } else {
+                    let b = egui::Button::new(RichText::new("■  Остановить").strong())
+                        .fill(Color32::from_rgb(160, 65, 65));
+                    if ui.add(b).clicked() {
+                        if let Some(f) = &self.stop {
+                            f.store(false, Ordering::SeqCst);
+                        }
+                        self.say("остановка записи ... разбор запустится автоматически");
+                    }
+                }
+                if running && self.busy {
+                    ui.label(
+                        RichText::new("идёт разбор записи…")
+                            .small()
+                            .color(WARN),
+                    );
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(
+                    "Запись и расшифровка идут одновременно: ключи учатся на лету, поэтому \
+                     в журнале сразу видно, поймано рукопожатие или нет. После остановки \
+                     программа сама разберёт запись и откроет сводку.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            if !self.capture_file.is_empty() {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("файл записи: {}", self.capture_file))
+                        .small()
+                        .color(ACCENT),
+                );
+            }
+        });
+
+        // ── Адаптер ──────────────────────────────────────────────────────
+        Self::card(ui, "Адаптер", |ui| {
+            Self::field_label(ui, "Сетевой адаптер:");
             ui.horizontal(|ui| {
                 let w = (ui.available_width() - 90.0).max(180.0);
                 egui::ComboBox::from_id_salt("dev")
@@ -2462,25 +2800,9 @@ impl App {
                     }
                 }
             });
-            ui.add_space(6.0);
-            Self::field_label(ui, "Файл:");
-            ui.add(egui::TextEdit::singleline(&mut self.capture_file).desired_width(f32::INFINITY));
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("Номера адаптеров совпадают с командой pwtool devices. Если нужного нет — запустите от имени администратора и нажмите «обновить».")
-                    .small()
-                    .color(MUTED),
-            );
             ui.add_space(8.0);
             ui.label(
                 RichText::new("Активность адаптеров прямо сейчас (обновляется само):").small(),
-            );
-            ui.label(
-                RichText::new(
-                    "GNET — пакеты игры, SYN — рукопожатие. Нужен адаптер, у которого растёт GNET.",
-                )
-                .small()
-                .color(MUTED),
             );
             egui::Grid::new("dev_stats").striped(true).show(ui, |ui| {
                 ui.label(RichText::new("адаптер").small());
@@ -2522,99 +2844,140 @@ impl App {
                     ui.end_row();
                 }
             });
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                if self.stop.is_none() {
-                    let b = egui::Button::new(RichText::new("● Начать запись").strong())
-                        .fill(Color32::from_rgb(46, 120, 90));
-                    let r = ui.add_enabled(!self.busy, b).on_hover_text(
-                        "Начните запись до входа в игру — так поймается рукопожатие и ключи сохранятся в keys.txt",
-                    );
-                    if r.clicked() {
-                        self.start_capture();
-                    }
-                } else {
-                    let b = egui::Button::new(RichText::new("■ Остановить").strong())
-                        .fill(Color32::from_rgb(160, 65, 65));
-                    if ui.add(b).clicked() {
-                        if let Some(f) = &self.stop {
-                            f.store(false, Ordering::SeqCst);
-                        }
-                        self.say("остановка записи ...");
-                    }
-                }
-                ui.label(
-                    RichText::new("затем откройте окно клана в игре (G)")
-                        .small()
-                        .color(MUTED),
-                );
-            });
-            ui.add_space(12.0);
-            egui::Frame::new()
-                .fill(Color32::from_rgb(44, 36, 26))
-                .corner_radius(8.0)
-                .inner_margin(12.0)
-                .stroke(Stroke::new(1.0, WARN))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("⚠").size(16.0).color(WARN));
-                        ui.vertical(|ui| {
-                            ui.label(
-                                RichText::new("Главное правило: первая запись — до входа в игру")
-                                    .strong()
-                                    .color(WARN),
-                            );
-                            ui.label(
-                                RichText::new("Запустите запись на экране входа, ДО нажатия «Войти в игру». После удачной расшифровки ключ сохраняется в keys.txt: новые записи того же сеанса расшифровываются без рукопожатия. Если вы вышли и вошли заново — нужна новая запись с рукопожатием.")
-                                    .small()
-                                    .color(Color32::from_rgb(215, 205, 190)),
-                            );
-                        });
-                    });
-                });
         });
-        Self::card(ui, "Папка PWtool", |ui| {
+
+        // ── Куда пишем ───────────────────────────────────────────────────
+        Self::card(ui, "Папка записи", |ui| {
             ui.label(
-                RichText::new(
-                    "Сюда программа складывает все файлы — записи, расшифровку и таблицы.",
-                )
-                .small()
-                .color(MUTED),
+                RichText::new("Каждая запись — отдельная папка с датой и временем. Внутри:")
+                    .small()
+                    .color(MUTED),
             );
-            ui.add_space(4.0);
-            ui.label(RichText::new(workspace::root_text()).small().color(ACCENT));
+            ui.add_space(6.0);
+            egui::Grid::new("layout")
+                .striped(true)
+                .spacing([16.0, 3.0])
+                .show(ui, |ui| {
+                    let rows: [(&str, &str); 9] = [
+                        ("запись.pcap", "исходный трафик (порт 29000)"),
+                        ("live.log", "журнал захвата и расшифровки"),
+                        ("session.txt", "ключи сеанса и статистика"),
+                        ("s2c.bin / c2s.bin", "расшифрованные потоки"),
+                        ("connections\\", "каждое соединение отдельно"),
+                        ("таблицы\\", "CSV, собранные из этих потоков"),
+                        ("разборы\\", "отчёты по этой записи"),
+                        ("dump\\", "полный дамп без потерь"),
+                        ("покрытие.md", "что разобрано, а что осталось неизвестным"),
+                    ];
+                    for (f, d) in rows {
+                        ui.label(RichText::new(f).small().color(ACCENT));
+                        ui.label(RichText::new(d).small().color(MUTED));
+                        ui.end_row();
+                    }
+                });
             ui.add_space(8.0);
             ui.horizontal(|ui| {
-                if ui.button("открыть папку").clicked() {
+                if ui.button("открыть папку PWtool").clicked() {
                     match actions::open_folder(&workspace::ensure_root()) {
                         Ok(()) => self.say("открыта папка PWtool"),
                         Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
                     }
                 }
-                if ui.button("записи").clicked() {
+                if ui.button("открыть записи").clicked() {
                     match actions::open_folder(&workspace::ensure_dir(&workspace::recordings())) {
                         Ok(()) => self.say("открыта папка с записями"),
                         Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
                     }
                 }
-                if ui.button("снимки").clicked() {
-                    match actions::open_folder(&workspace::ensure_dir(&workspace::snapshots())) {
-                        Ok(()) => self.say("открыта папка со снимками"),
+                if ui.button("общая база").clicked() {
+                    match actions::open_folder(&db::ensure_dir()) {
+                        Ok(()) => self.say("открыта папка общей базы"),
                         Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
                     }
                 }
             });
-            ui.add_space(6.0);
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(workspace::root_text()).small().color(ACCENT),
+            );
+        });
+
+        // ── Снимок клиента ───────────────────────────────────────────────
+        Self::card(ui, "Клиент игры: ID, имена, HP (только чтение)", |ui| {
+            ui.label(
+                "Снимок памяти связывает сетевые ID с именем, типом, уровнем и HP. \
+                 Это проверка «кто есть кто», а не замена разбору трафика.",
+            );
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label("Процесс игры:");
+                ui.add_sized(
+                    [220.0, 24.0],
+                    egui::TextEdit::singleline(&mut self.probe_process)
+                        .hint_text("elementclient.exe"),
+                );
+                let b = egui::Button::new(RichText::new("сделать снимок").strong())
+                    .fill(Color32::from_rgb(46, 120, 90));
+                if ui.add(b).clicked() {
+                    self.start_probe();
+                }
+                if ui.button("папка Снимки").clicked() {
+                    match actions::open_folder(&workspace::ensure_dir(&workspace::snapshots())) {
+                        Ok(()) => self.say("открыта папка Снимки"),
+                        Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                    }
+                }
+            });
+            if !self.probe_note.is_empty() {
+                ui.label(RichText::new(&self.probe_note).small().color(ACCENT));
+            }
+        });
+
+        // ── Живой лог ────────────────────────────────────────────────────
+        Self::card(ui, "Живой лог", |ui| {
             ui.label(
                 RichText::new(
-                    "В папке «Записи» каждая сессия лежит в своей папке с датой и временем: \
-                     запись.pcap, s2c.bin, c2s.bin, session.txt, таблицы CSV и описание.txt. \
-                     «История гильдии», «Разбор боя» и «Снимки» — отдельные папки.",
+                    "События захвата и расшифровки; тот же лог пишется в live.log папки сессии.",
                 )
                 .small()
                 .color(MUTED),
             );
+            ui.add_space(8.0);
+            if self.log.is_empty() {
+                ui.label(
+                    RichText::new("Лог пуст. Нажмите «Начать запись», чтобы увидеть пакеты, ключи и ошибки.")
+                        .small()
+                        .color(MUTED),
+                );
+                return;
+            }
+            egui::ScrollArea::vertical()
+                .max_height(240.0)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    for line in self.log.iter().skip(self.log.len().saturating_sub(200)) {
+                        let low = line.to_lowercase();
+                        let color = if low.contains("ошиб") || low.contains("не удалось") {
+                            BAD
+                        } else if low.contains("ключ")
+                            || low.contains("рукопож")
+                            || low.contains("готово")
+                        {
+                            GOOD
+                        } else if low.contains("внимание") || low.contains("ожид") {
+                            WARN
+                        } else {
+                            Color32::from_rgb(200, 210, 225)
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("›").color(MUTED));
+                            ui.label(RichText::new(line).small().monospace().color(color));
+                        });
+                    }
+                });
         });
+
+        // ── Окружение ────────────────────────────────────────────────────
         Self::card(ui, "Захват (свой pwcap)", |ui| {
             let devices = self.pcap.devices.clone();
             let admin = self.pcap.admin;
@@ -2637,17 +3000,6 @@ impl App {
                     .color(MUTED),
                 );
             });
-            ui.add_space(6.0);
-            match &devices {
-                Ok(list) => {
-                    for d in list {
-                        ui.label(RichText::new(d.as_str()).small().color(MUTED));
-                    }
-                }
-                Err(e) => {
-                    ui.label(RichText::new(e.as_str()).small().color(BAD));
-                }
-            }
             ui.add_space(8.0);
             if ui.button("проверить заново").clicked() {
                 self.pcap = actions::pcap_status();
@@ -2663,7 +3015,783 @@ impl App {
                 .color(MUTED),
             );
         });
+
+        // ── Правило первого запуска ─────────────────────────────────────
+        egui::Frame::new()
+            .fill(Color32::from_rgb(44, 36, 26))
+            .corner_radius(8.0)
+            .inner_margin(12.0)
+            .stroke(Stroke::new(1.0, WARN))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("⚠").size(16.0).color(WARN));
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new("Главное правило: первая запись — до входа в игру")
+                                .strong()
+                                .color(WARN),
+                        );
+                        ui.label(
+                            RichText::new("Запустите запись на экране входа, ДО нажатия «Войти в игру». После удачной расшифровки ключ сохраняется в keys.txt: новые записи того же сеанса расшифровываются без рукопожатия. Если вы вышли и вошли заново — нужна новая запись с рукопожатием.")
+                                .small()
+                                .color(Color32::from_rgb(215, 205, 190)),
+                        );
+                    });
+                });
+            });
+    }
+
+    /// Универсальная страница разборов.
+    ///
+    /// Раньше для каждого вида разбора была своя вкладка: «Таблицы»,
+    /// «История гильдии», «Разбор боя», «Чат», «Разбор записи», «Все
+    /// разборы». Пользователю приходилось помнить, где что лежит, и
+    /// переключаться между вкладками, теряя выбранную запись.
+    ///
+    /// Теперь выбираешь запись — и открываешь любой её разбор. Сама
+    /// запись выбирается в списке слева, вид разбора — кнопками сверху.
+    fn analysis_ui(&mut self, ui: &mut egui::Ui) {
+        Self::screen_header(
+            ui,
+            "▧",
+            "Разборы",
+            "Выберите запись — и откройте любой её разбор: сводку, таблицы, бой, чат, \
+             отчёты или покрытие расшифровки.",
+        );
+
+        // ── Список записей ──────────────────────────────────────────────
+        Self::card(ui, "Записи", |ui| {
+            if self.sessions.is_empty() {
+                ui.label(
+                    RichText::new(
+                        "Записей пока нет. Сделайте запись на вкладке «Захват» — папка \
+                         создастся сама и всё разложится по ней.",
+                    )
+                    .small()
+                    .color(MUTED),
+                );
+            } else {
+                // Список рисуем по снимку: иначе нельзя менять выбранную
+                // запись прямо во время отрисовки (borrow не даёт).
+                let rows: Vec<(String, String, String, String, bool, bool)> = self
+                    .sessions
+                    .iter()
+                    .map(|s| {
+                        (
+                            s.title(),
+                            s.contents.state().to_string(),
+                            fmt::bytes(s.size),
+                            s.dir.display().to_string(),
+                            s.contents.is_decoded(),
+                            s.contents.pcap,
+                        )
+                    })
+                    .collect();
+                egui::ScrollArea::vertical()
+                    .max_height(190.0)
+                    .show(ui, |ui| {
+                        for (i, (title, state, size, dir, decoded, has_pcap)) in
+                            rows.iter().enumerate()
+                        {
+                            let active = self.session_sel == Some(i);
+                            let state_color = if *decoded {
+                                GOOD
+                            } else if *has_pcap {
+                                WARN
+                            } else {
+                                MUTED
+                            };
+                            let btn = egui::Button::new(
+                                RichText::new(format!("{}   {}   {}", title, state, size)).strong(),
+                            )
+                            .fill(if active {
+                                Color32::from_rgb(36, 72, 124)
+                            } else {
+                                Color32::from_rgb(28, 32, 42)
+                            })
+                            .min_size(Vec2::new(ui.available_width(), 26.0));
+                            if ui.add(btn).clicked() {
+                                self.select_session(i);
+                            }
+                            // Цветная точка состояния — расшифровано / нет.
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("●").color(state_color));
+                                ui.label(
+                                    RichText::new(format!("{}   {}   {}", state, size, dir))
+                                        .small()
+                                        .color(MUTED),
+                                );
+                            });
+                            ui.add_space(2.0);
+                        }
+                    });
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("обновить список").clicked() {
+                    self.reload_sessions();
+                    self.say("список записей обновлён");
+                }
+                if ui.button("привести к единой структуре").clicked() {
+                    let m = sessions::migrate_all();
+                    self.say(format!("миграция: {}", m.summary()));
+                    for n in &m.notes {
+                        self.say(format!("миграция: {}", n));
+                    }
+                    self.reload_sessions();
+                }
+                if ui.button("пересобрать базу").clicked() {
+                    match db::rebuild_from_recordings() {
+                        Ok((m, n)) => {
+                            self.say(format!("база собрана из {} записей: {}", n, m.summary()));
+                            self.database = db::Database::load();
+                        }
+                        Err(e) => self.say(format!("не удалось собрать базу: {}", e)),
+                    }
+                }
+                if ui.button("открыть папку записей").clicked() {
+                    match actions::open_folder(&workspace::ensure_dir(&workspace::recordings())) {
+                        Ok(()) => self.say("открыта папка с записями"),
+                        Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                    }
+                }
+            });
+        });
+
+        // ── Выбор вида разбора ──────────────────────────────────────────
+        let selected = self.session_sel.and_then(|i| self.sessions.get(i)).cloned();
+        let Some(session) = selected else {
+            Self::card(ui, "Что дальше", |ui| {
+                ui.label("Выберите запись в списке выше — здесь появятся её разборы.");
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(
+                        "Запись без расшифровки тоже полезна: её исходный трафик сохранён, \
+                         а покрытие покажет, чего не хватило (обычно нужен ключ из keys.txt).",
+                    )
+                    .small()
+                    .color(MUTED),
+                );
+            });
+            self.log_ui(ui);
+            return;
+        };
+
+        Self::card(ui, "Вид разбора", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for view in [
+                    AnalysisView::Summary,
+                    AnalysisView::Tables,
+                    AnalysisView::Damage,
+                    AnalysisView::Chat,
+                    AnalysisView::Reports,
+                    AnalysisView::Coverage,
+                    AnalysisView::History,
+                ] {
+                    let active = self.analysis_view == view;
+                    let btn = egui::Button::new(
+                        RichText::new(format!("{}  {}", view.icon(), view.title())).strong(),
+                    )
+                    .fill(if active {
+                        Color32::from_rgb(36, 72, 124)
+                    } else {
+                        Color32::from_rgb(28, 32, 42)
+                    })
+                    .stroke(Stroke::new(
+                        1.0,
+                        if active { ACCENT } else { CARD_BORDER },
+                    ));
+                    if ui.add(btn).clicked() {
+                        self.analysis_view = view;
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!(
+                    "Запись: {}   ·   папка: {}",
+                    session.title(),
+                    session.dir.display()
+                ))
+                .small()
+                .color(MUTED),
+            );
+        });
+
+        // ── Содержимое выбранного разбора ───────────────────────────────
+        match self.analysis_view {
+            AnalysisView::Summary => self.analysis_summary(ui, &session),
+            AnalysisView::Tables => self.analysis_tables(ui, &session),
+            AnalysisView::Damage => self.analysis_damage(ui, &session),
+            AnalysisView::Chat => self.analysis_chat(ui, &session),
+            AnalysisView::Reports => self.analysis_reports(ui, &session),
+            AnalysisView::Coverage => self.analysis_coverage(ui, &session),
+            AnalysisView::History => self.history_ui(ui),
+        }
         self.log_ui(ui);
+    }
+
+    /// Сводка по выбранной записи: что получилось и что осталось.
+    fn analysis_summary(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
+        let c = session.contents.clone();
+        Self::card(ui, "Сводка по записи", |ui| {
+            let refs: Vec<(&str, &str, Color32)> = vec![
+                (
+                    if c.pcap { "есть" } else { "нет" },
+                    "исходная запись",
+                    if c.pcap { GOOD } else { MUTED },
+                ),
+                (
+                    if c.streams { "есть" } else { "нет" },
+                    "расшифрованные потоки",
+                    if c.streams { GOOD } else { WARN },
+                ),
+                (
+                    if c.tables { "есть" } else { "нет" },
+                    "таблицы",
+                    if c.tables { GOOD } else { MUTED },
+                ),
+                (
+                    if c.reports { "есть" } else { "нет" },
+                    "отчёты",
+                    if c.reports { GOOD } else { MUTED },
+                ),
+            ];
+            Self::tiles_row(ui, &refs);
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(format!(
+                    "Состояние: {}. Размер папки: {}.",
+                    c.state(),
+                    fmt::bytes(session.size)
+                ))
+                .small(),
+            );
+            if !c.is_decoded() {
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(
+                        "Расшифровки нет: ключ сеанса не найден. Исходный трафик сохранён \
+                         целиком — его можно расшифровать позже, когда появится ключ \
+                         (например, после записи с рукопожатием).",
+                    )
+                    .small()
+                    .color(WARN),
+                );
+            }
+            // Итог последнего разбора этой же записи — если он был.
+            if let Some(sm) = self.session_summary.clone() {
+                if sm.dir == session.dir {
+                    ui.add_space(8.0);
+                    let n_gnet = sm.gnet_packets.to_string();
+                    let n_conn = sm.connections.to_string();
+                    let b_s2c = fmt::bytes(sm.s2c_bytes as u64);
+                    let b_c2s = fmt::bytes(sm.c2s_bytes as u64);
+                    let refs: Vec<(&str, &str, Color32)> = vec![
+                        (n_gnet.as_str(), "пакетов GNET", ACCENT),
+                        (n_conn.as_str(), "соединений", GOOD),
+                        (b_s2c.as_str(), "s2c", WARN),
+                        (b_c2s.as_str(), "c2s", MUTED),
+                    ];
+                    Self::tiles_row(ui, &refs);
+                    ui.add_space(6.0);
+                    // Таблицы этой записи — они уже разложены в `таблицы\`.
+                    if !sm.table_files.is_empty() {
+                        ui.label(
+                            RichText::new(format!(
+                                "таблиц: {} · исходная запись: {}",
+                                sm.table_files.len(),
+                                sm.pcap
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                            ))
+                            .small()
+                            .color(MUTED),
+                        );
+                    }
+                    // Урон из разбора боя этой же записи.
+                    let hits = sm.damage.hits.len();
+                    if hits > 0 {
+                        let dmg = sm.damage.clone();
+                        let out_avg = if dmg.outgoing_hits() > 0 {
+                            dmg.outgoing_total / dmg.outgoing_hits() as u64
+                        } else {
+                            0
+                        };
+                        ui.label(
+                            RichText::new(format!(
+                                "ударов: {} · исходящий урон: {} · входящий: {} · средний удар: {}",
+                                hits,
+                                fmt::num(dmg.outgoing_total),
+                                fmt::num(dmg.incoming_total),
+                                fmt::num(out_avg)
+                            ))
+                            .small()
+                            .color(MUTED),
+                        );
+                    }
+                    ui.add_space(6.0);
+                    if ui.button("открыть сводку записи").clicked() {
+                        self.open_report_path(&sm.report);
+                    }
+                }
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("открыть папку записи").clicked() {
+                    match actions::open_folder(&session.dir) {
+                        Ok(()) => self.say("открыта папка записи"),
+                        Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                    }
+                }
+                if ui.button("пересчитать покрытие").clicked() {
+                    self.coverage = sessions::coverage_in(&session.dir);
+                    match self.coverage.as_ref() {
+                        Some(c) => {
+                            let _ = sessions::save_coverage(&session.dir, c);
+                            self.say(c.headline());
+                        }
+                        None => self.say("потоков в записи нет — покрытие не считается"),
+                    }
+                }
+            });
+        });
+
+        // Что внутри папки — наглядный список файлов.
+        Self::card(ui, "Файлы записи", |ui| {
+            let mut files: Vec<(String, String, u64)> = Vec::new();
+            if let Ok(rd) = fs::read_dir(&session.dir) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    let size = e.metadata().map(|m| m.len()).unwrap_or(0);
+                    let kind = if p.is_dir() {
+                        "папка".to_string()
+                    } else {
+                        match p.extension().and_then(|s| s.to_str()) {
+                            Some("pcap") | Some("pcapng") => "исходный трафик".to_string(),
+                            Some("bin") => "расшифрованный поток".to_string(),
+                            Some("csv") => "таблица".to_string(),
+                            Some("md") => "отчёт".to_string(),
+                            Some("pdf") => "отчёт PDF".to_string(),
+                            Some("log") => "журнал".to_string(),
+                            Some("txt") => "текст".to_string(),
+                            _ => "файл".to_string(),
+                        }
+                    };
+                    files.push((name, kind, size));
+                }
+            }
+            files.sort();
+            egui::Grid::new("session_files")
+                .striped(true)
+                .spacing([16.0, 3.0])
+                .show(ui, |ui| {
+                    ui.label(RichText::new("файл").small().color(MUTED));
+                    ui.label(RichText::new("что это").small().color(MUTED));
+                    ui.label(RichText::new("размер").small().color(MUTED));
+                    ui.end_row();
+                    for (name, kind, size) in &files {
+                        ui.label(RichText::new(name).small().color(ACCENT));
+                        ui.label(RichText::new(kind).small());
+                        ui.label(RichText::new(fmt::bytes(*size)).small().color(MUTED));
+                        ui.end_row();
+                    }
+                });
+        });
+
+        // Общая база: что накоплено по всем записям.
+        Self::card(ui, "Общая база", |ui| {
+            ui.label(
+                RichText::new(
+                    "База накапливается от записи к записи: персонажи, гильдии и факты боя \
+                     не перезаписываются, а дополняются.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            ui.add_space(8.0);
+            let n_char = self.database.characters.len().to_string();
+            let n_guild = self.database.guilds.len().to_string();
+            let n_facts = self.database.facts.len().to_string();
+            let refs: Vec<(&str, &str, Color32)> = vec![
+                (n_char.as_str(), "персонажей", ACCENT),
+                (n_guild.as_str(), "гильдий", GOOD),
+                (n_facts.as_str(), "фактов", WARN),
+            ];
+            Self::tiles_row(ui, &refs);
+            ui.add_space(6.0);
+            if !self.database.characters.is_empty() {
+                let mut shown = 0;
+                for c in self.database.characters.by_id.values() {
+                    if shown >= 8 {
+                        break;
+                    }
+                    shown += 1;
+                    ui.label(
+                        RichText::new(format!(
+                            "{}  {}  {}{}",
+                            c.id,
+                            c.nickname,
+                            c.class,
+                            if c.clan.is_empty() {
+                                String::new()
+                            } else {
+                                format!("  [{}]", c.clan)
+                            }
+                        ))
+                        .small(),
+                    );
+                }
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("открыть базу").clicked() {
+                    match actions::open_folder(&db::ensure_dir()) {
+                        Ok(()) => self.say("открыта папка общей базы"),
+                        Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                    }
+                }
+                if ui.button("обновить базу").clicked() {
+                    self.database = db::Database::load();
+                    self.say("база перечитана с диска");
+                }
+            });
+        });
+    }
+
+    /// Таблицы выбранной записи.
+    fn analysis_tables(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
+        // Таблицы берём из папки выбранной записи: так вид всегда соответствует
+        // именно ей, даже если список записей успел обновиться.
+        let tdir = session.tables_dir();
+        let tables: Vec<PathBuf> = if tdir.is_dir() {
+            let mut v: Vec<PathBuf> = fs::read_dir(&tdir)
+                .ok()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("csv"))
+                .collect();
+            v.sort();
+            v
+        } else {
+            Vec::new()
+        };
+        Self::card(ui, "Таблицы записи", |ui| {
+            if tables.is_empty() {
+                ui.label(
+                    RichText::new(
+                        "Таблиц нет. Они появляются после расшифровки, когда из потока \
+                         собираются списки клана и гильдий.",
+                    )
+                    .small()
+                    .color(MUTED),
+                );
+                return;
+            }
+            egui::ScrollArea::vertical()
+                .max_height(120.0)
+                .show(ui, |ui| {
+                    for path in &tables {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(
+                                    path.file_name().unwrap_or_default().to_string_lossy(),
+                                )
+                                .small()
+                                .color(ACCENT),
+                            );
+                            if ui.small_button("открыть").clicked() {
+                                let p = path.clone();
+                                self.open_table_in(p);
+                            }
+                            if ui.small_button("файл").clicked() {
+                                let p = path.clone();
+                                self.table_path = Some(p);
+                                self.open_table_file();
+                            }
+                        });
+                    }
+                });
+        });
+        // Содержимое выбранной таблицы — общей сеткой.
+        if self.rows.is_empty() {
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new("Выберите таблицу выше, чтобы увидеть её содержимое.")
+                    .small()
+                    .color(MUTED),
+            );
+            return;
+        }
+        Self::card(ui, "Данные таблицы", |ui| {
+            ui.horizontal(|ui| {
+                let right = 330.0;
+                let field_w = (ui.available_width() - right).max(140.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.grid.filter)
+                        .desired_width(field_w)
+                        .hint_text("ник, титул ..."),
+                );
+                let shown = self.grid.view().len();
+                ui.label(
+                    RichText::new(format!("строк: {} из {}", shown, self.rows.len())).color(MUTED),
+                );
+                if ui.button("копировать").clicked() {
+                    let text = String::from_utf8_lossy(&self.grid.to_csv()).into_owned();
+                    ui.ctx().copy_text(text);
+                    self.say("таблица скопирована в буфер");
+                }
+                if ui.button("сохранить CSV").clicked() {
+                    let name = self
+                        .table_path
+                        .as_ref()
+                        .and_then(|p| p.file_name())
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("clan.csv")
+                        .to_string();
+                    if let Some(path) = rfd::FileDialog::new().set_file_name(&name).save_file() {
+                        match fs::write(&path, self.grid.to_csv()) {
+                            Ok(_) => self.say(format!("сохранено: {}", path.display())),
+                            Err(e) => self.say(format!("ошибка сохранения: {}", e)),
+                        }
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            if let Some(m) = Self::grid_settings_panel(
+                ui,
+                &mut self.grid,
+                "grid_tables",
+                &mut self.grid_settings,
+                &workspace::table_layout_file(),
+            ) {
+                self.say(m);
+            }
+            ui.add_space(8.0);
+            self.grid.show(ui, "grid_tables");
+        });
+    }
+
+    /// Разбор боя по выбранной записи.
+    /// Разбор боя по выбранной записи.
+    fn analysis_damage(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
+        if !session.contents.is_decoded() {
+            Self::card(ui, "Разбор боя", |ui| {
+                ui.label(
+                    RichText::new(
+                        "Нужен расшифрованный поток: в этой записи его нет. Сначала \
+                         расшифруйте запись (вкладка «Расшифровка»).",
+                    )
+                    .small()
+                    .color(WARN),
+                );
+            });
+            return;
+        }
+        // Разбор боя привязан к папке выбранной записи.
+        if self.dmg_dir != session.dir.to_string_lossy() {
+            self.dmg_dir = session.dir.to_string_lossy().into_owned();
+            self.dmg = None;
+        }
+        self.damage_panel(ui);
+    }
+
+    /// Чат из выбранной записи.
+    /// Чат из выбранной записи.
+    fn analysis_chat(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
+        Self::card(ui, "Чат записи", |ui| {
+            ui.label(
+                RichText::new(
+                    "Текстовые сообщения чата в записи автоматически не выделены: для \
+                     этого сетевого формата пока нет подтверждённого декодера. Сырые строки \
+                     и маркеры остаются в папке `dump` — из них чат и будет разобран.",
+                )
+                .small()
+                .color(WARN),
+            );
+            ui.add_space(8.0);
+            let dump = session.dump_dir();
+            if ui.button("открыть дамп записи").clicked() {
+                match actions::open_folder(&dump) {
+                    Ok(()) => self.say("открыта папка dump"),
+                    Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                }
+            }
+        });
+        self.chat_panel(ui);
+    }
+
+    /// Отчёты по выбранной записи.
+    /// Отчёты по выбранной записи.
+    fn analysis_reports(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
+        let files = self.session_reports.clone();
+        Self::card(ui, "Отчёты по этой записи", |ui| {
+            if files.is_empty() {
+                ui.label(
+                    RichText::new(
+                        "Отчётов пока нет. Они создаются при разборе: сводка записи, \
+                         разбор боя, покрытие расшифровки.",
+                    )
+                    .small()
+                    .color(MUTED),
+                );
+            } else {
+                for path in &files {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(name).small().color(ACCENT));
+                        if ui.small_button("открыть").clicked() {
+                            let p = path.clone();
+                            self.open_report_path(&p);
+                        }
+                    });
+                }
+            }
+            ui.add_space(8.0);
+            if ui.button("открыть папку разборов").clicked() {
+                match actions::open_folder(&session.reports_dir()) {
+                    Ok(()) => self.say("открыта папка разборов"),
+                    Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                }
+            }
+        });
+        self.reports_panel(ui);
+    }
+
+    /// Покрытие расшифровки выбранной записи.
+    fn analysis_coverage(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
+        // Считаем покрытие по папке записи, если для неё ещё не считали.
+        if self.coverage.is_none() || self.dmg_dir != session.dir.to_string_lossy() {
+            self.coverage = sessions::coverage_in(&session.dir);
+        }
+        let Some(c) = self.coverage.clone() else {
+            Self::card(ui, "Покрытие расшифровки", |ui| {
+                ui.label(
+                    RichText::new(
+                        "Расшифрованных потоков в записи нет, поэтому считать нечего. \
+                         Исходный трафик сохранён — расшифруйте запись, и покрытие появится.",
+                    )
+                    .small()
+                    .color(WARN),
+                );
+            });
+            return;
+        };
+        Self::card(ui, "Покрытие расшифровки", |ui| {
+            ui.label(
+                RichText::new(
+                    "Проценты показывают, какую долю байтов удалось разобрать. «Неизвестный \
+                     тип пакета» — это не потеря: заголовок и длина восстановлены, непонятен \
+                     только смысл содержимого.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            ui.add_space(10.0);
+            // Полосы по категориям.
+            let total = c.total.max(1) as f32;
+            let bars: [(&str, usize, Color32); 3] = [
+                ("известный тип пакета", c.known, GOOD),
+                ("неизвестный тип пакета", c.unknown, WARN),
+                ("потеряно (пропуск синхронизации)", c.lost, BAD),
+            ];
+            for (name, value, color) in bars {
+                let frac = value as f32 / total;
+                ui.horizontal(|ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::Vec2::new(ui.available_width() * 0.38, 18.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.label(RichText::new(name).small());
+                        },
+                    );
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::Vec2::new(ui.available_width() * 0.44, 16.0),
+                        egui::Sense::hover(),
+                    );
+                    ui.painter().rect_filled(
+                        rect,
+                        3.0,
+                        Color32::from_rgb(38, 42, 52),
+                    );
+                    let filled = egui::Rect::from_min_max(
+                        rect.min,
+                        egui::pos2(rect.min.x + rect.width() * frac, rect.max.y),
+                    );
+                    ui.painter().rect_filled(filled, 3.0, color);
+                    ui.label(
+                        RichText::new(format!(
+                            "{}  ({:.1}%)",
+                            fmt::bytes(value as u64),
+                            frac * 100.0
+                        ))
+                        .small()
+                        .monospace(),
+                    );
+                });
+                ui.add_space(3.0);
+            }
+            ui.add_space(10.0);
+            let p_bytes = format!("{:.1}%", c.parsed_percent());
+            let p_packets = format!("{:.1}%", c.packets_percent());
+            let n_types = c.types.to_string();
+            let n_spots = c.lost_spots.to_string();
+            let refs: Vec<(&str, &str, Color32)> = vec![
+                (p_bytes.as_str(), "байт разобрано", ACCENT),
+                (p_packets.as_str(), "пакетов известного типа", GOOD),
+                (n_types.as_str(), "разных типов пакетов", WARN),
+                (n_spots.as_str(), "участков с потерей", BAD),
+            ];
+            Self::tiles_row(ui, &refs);
+            ui.add_space(8.0);
+            ui.label(RichText::new(c.headline()).small().color(HEADING));
+            ui.add_space(8.0);
+            // Подробный разбор: те же показатели, что и в `покрытие.csv`.
+            ui.checkbox(&mut self.coverage_detail, "подробно (как в покрытие.csv)");
+            if self.coverage_detail {
+                let (header, rows) = c.csv_rows();
+                ui.add_space(4.0);
+                egui::Grid::new("grid_coverage_detail")
+                    .num_columns(header.len())
+                    .striped(true)
+                    .show(ui, |ui| {
+                        for h in &header {
+                            ui.label(RichText::new(h).strong());
+                        }
+                        ui.end_row();
+                        for row in &rows {
+                            for cell in row {
+                                ui.label(cell);
+                            }
+                            ui.end_row();
+                        }
+                    });
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("пересчитать").clicked() {
+                    self.coverage = sessions::coverage_in(&session.dir);
+                    match self.coverage.as_ref() {
+                        Some(cc) => {
+                            let _ = sessions::save_coverage(&session.dir, cc);
+                            self.say(cc.headline());
+                        }
+                        None => self.say("потоков нет"),
+                    }
+                }
+                if ui.button("открыть покрытие.md").clicked() {
+                    let p = session.dir.join(sessions::COVERAGE_MD);
+                    if p.exists() {
+                        self.open_report_path(&p);
+                    } else {
+                        self.say("покрытие.md ещё не сохранено — нажмите «пересчитать»");
+                    }
+                }
+            });
+        });
     }
 
     fn analyze_ui(&mut self, ui: &mut egui::Ui) {
@@ -2742,197 +3870,6 @@ impl App {
             }
         });
         self.log_ui(ui);
-    }
-
-    fn table_ui(&mut self, ui: &mut egui::Ui) {
-        Self::screen_header(
-            ui,
-            "▦",
-            "Таблицы",
-            "Шаг 4: готовые и пользовательские CSV — поиск, сортировка и экспорт.",
-        );
-        Self::card(ui, "Сохранённые таблицы", |ui| {
-            let labels: Vec<String> = self.saved.iter().map(|s| s.label.clone()).collect();
-            if labels.is_empty() {
-                ui.label("Сохранённых таблиц пока нет — расшифруйте запись на шаге 2.");
-            } else {
-                let mut sel = self.selected.unwrap_or(0).min(labels.len() - 1);
-                let before = sel;
-                egui::ComboBox::from_id_salt("saved_table")
-                    .width(ui.available_width())
-                    .selected_text(&labels[sel])
-                    .show_ui(ui, |ui| {
-                        for (i, l) in labels.iter().enumerate() {
-                            ui.selectable_value(&mut sel, i, l);
-                        }
-                    });
-                if sel != before {
-                    self.selected = Some(sel);
-                    if let Some(s) = self.saved.get(sel) {
-                        let dir = s.dir.clone();
-                        let header = s.header.clone();
-                        let data = s.data.clone();
-                        self.load_table_files(&dir, "clan.csv");
-                        if self.table_files.is_empty() {
-                            self.header = header;
-                            self.rows = data;
-                            self.grid.set_rows(self.header.clone(), self.rows.clone());
-                        }
-                    }
-                }
-                if let Some(s) = self.saved.get(sel) {
-                    ui.add_space(8.0);
-                    ui.label(RichText::new(format!("Дата сохранения: {}", s.saved)).small());
-                    ui.label(RichText::new(format!("Строк: {}", s.rows_count)).small());
-                    ui.label(
-                        RichText::new(format!("Источник: {}", s.source))
-                            .small()
-                            .color(MUTED),
-                    );
-                    ui.label(
-                        RichText::new(format!("Папка: {}", s.dir.display()))
-                            .small()
-                            .color(MUTED),
-                    );
-                }
-            }
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                if ui.button("Сохранить текущую таблицу").clicked() {
-                    let src = self
-                        .selected
-                        .and_then(|i| self.saved.get(i))
-                        .map(|s| PathBuf::from(&s.source))
-                        .unwrap_or_else(|| PathBuf::from(&self.pcap_file));
-                    let name = self
-                        .table_path
-                        .as_ref()
-                        .and_then(|p| p.file_stem())
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("clan")
-                        .to_string();
-                    let header = self.header.clone();
-                    let rows = self.rows.clone();
-                    match history::save_rows(&src, &name, &header, &rows, None) {
-                        Ok(s) => {
-                            self.say(format!("сохранено: {} ({})", s.dir.display(), s.saved));
-                            self.saved.insert(0, s);
-                            self.selected = Some(0);
-                        }
-                        Err(e) => self.say(format!("ошибка сохранения: {}", e)),
-                    }
-                }
-                if ui.button("Открыть папку сохранения").clicked() {
-                    let _ = std::process::Command::new("explorer")
-                        .arg(history::folder())
-                        .spawn();
-                }
-                if ui.button("Обновить базу персонажей").clicked() {
-                    match crate::characters::refresh() {
-                        Ok((m, n)) => {
-                            self.say(format!(
-                                "база персонажей: {} файлов, +{}, всего {}",
-                                n, m.added, m.total
-                            ));
-                            self.wids = monsters::WidMap::load_latest();
-                        }
-                        Err(e) => self.say(format!("ошибка базы персонажей: {}", e)),
-                    }
-                }
-            });
-        });
-        Self::card(ui, "3. Таблица", |ui| {
-            Self::field_label(ui, "Таблица:");
-            ui.horizontal(|ui| {
-                let names: Vec<String> = self
-                    .table_files
-                    .iter()
-                    .map(|p| {
-                        p.file_name()
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("?")
-                            .to_string()
-                    })
-                    .collect();
-                if names.is_empty() {
-                    ui.label("нет CSV — расшифруйте запись на шаге 2");
-                } else {
-                    let mut picked = self.table_idx.min(names.len() - 1);
-                    let w = (ui.available_width() - 110.0).max(160.0);
-                    egui::ComboBox::from_id_salt("table_file")
-                        .width(w)
-                        .selected_text(&names[picked])
-                        .show_ui(ui, |ui| {
-                            for (i, n) in names.iter().enumerate() {
-                                ui.selectable_value(&mut picked, i, n);
-                            }
-                        });
-                    if picked != self.table_idx {
-                        self.show_table(picked);
-                    }
-                }
-                if ui.button("Открыть файл").clicked() {
-                    self.open_table_file();
-                }
-            });
-            ui.add_space(6.0);
-            Self::field_label(ui, "Поиск:");
-            ui.horizontal(|ui| {
-                let right = 330.0;
-                let field_w = (ui.available_width() - right).max(140.0);
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.grid.filter)
-                        .desired_width(field_w)
-                        .hint_text("ник, титул ..."),
-                );
-                let shown = self.grid.view().len();
-                ui.label(
-                    RichText::new(format!("строк: {} из {}", shown, self.rows.len())).color(MUTED),
-                );
-                if ui.button("копировать").clicked() {
-                    let text = String::from_utf8_lossy(&self.grid.to_csv()).into_owned();
-                    ui.ctx().copy_text(text);
-                    self.say("таблица скопирована в буфер");
-                }
-                if ui.button("сохранить CSV").clicked() {
-                    let name = self
-                        .table_path
-                        .as_ref()
-                        .and_then(|p| p.file_name())
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("clan.csv")
-                        .to_string();
-                    if let Some(path) = rfd::FileDialog::new().set_file_name(&name).save_file() {
-                        match fs::write(&path, self.grid.to_csv()) {
-                            Ok(_) => self.say(format!("сохранено: {}", path.display())),
-                            Err(e) => self.say(format!("ошибка сохранения: {}", e)),
-                        }
-                    }
-                }
-            });
-            ui.add_space(6.0);
-            if let Some(m) = Self::grid_settings_panel(
-                ui,
-                &mut self.grid,
-                "grid_tables",
-                &mut self.grid_settings,
-                &workspace::table_layout_file(),
-            ) {
-                self.say(m);
-            }
-            ui.add_space(8.0);
-            if self.rows.is_empty() {
-                ui.label("Пока нет данных. Запустите расшифровку на шаге 2.");
-            } else {
-                self.grid.show(ui, "grid_tables");
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new("Нажмите на заголовок столбца, чтобы отсортировать. Числа выровнены вправо, левая полоска показывает категорию строки.")
-                        .small()
-                        .color(MUTED),
-                );
-            }
-        });
     }
 
     fn history_ui(&mut self, ui: &mut egui::Ui) {
@@ -3337,300 +4274,8 @@ impl App {
     }
 
     /// Live-захват + параллельная расшифровка + живой лог.
-    fn live_ui(&mut self, ui: &mut egui::Ui) {
-        Self::screen_header(
-            ui,
-            "≋",
-            "Live-захват",
-            "Шаг 2: запись и расшифровка идут одновременно — ключи и live.log видны сразу.",
-        );
-        Self::card(
-            ui,
-            "Live-захват и расшифровка на лету",
-            |ui| {
-                ui.label("Пишет raw .pcap и одновременно расшифровывает поток: ловит рукопожатия, учит ключи (keys.txt), сопоставляет с известными, пишет live.log. После остановки запускается тот же полный разбор записи, что и для обычного захвата.");
-                ui.add_space(8.0);
-                Self::field_label(ui, "Корень PWtool:");
-                ui.label(RichText::new(workspace::root_text()).small().color(ACCENT));
-                ui.add_space(4.0);
-                Self::field_label(ui, "keys.txt:");
-                ui.label(
-                    RichText::new(crate::keys::path().display().to_string())
-                        .small()
-                        .color(ACCENT),
-                );
-                ui.add_space(10.0);
-                let running = self.busy && self.stop.is_some();
-                if !running {
-                    let b = egui::Button::new(RichText::new("≋  Начать live-захват").strong())
-                        .fill(Color32::from_rgb(46, 120, 90));
-                    let r = ui.add_enabled(!self.busy, b).on_hover_text(
-                        "Одновременно пишет raw .pcap и расшифровывает поток, обновляя live.log",
-                    );
-                    if r.clicked() {
-                        self.start_live();
-                    }
-                } else {
-                    let r = ui.button("■  Остановить");
-                    if r.clicked() {
-                        if let Some(flag) = &self.stop {
-                            flag.store(false, Ordering::SeqCst);
-                            self.say("остановка live-захвата... ожидание завершения записи");
-                        }
-                    }
-                    if self.busy && self.stop.is_none() {
-                        ui.label(
-                            RichText::new("Выполняется автоматический разбор записи…")
-                                .small()
-                                .color(WARN),
-                        );
-                    }
-                }
-                ui.add_space(8.0);
-                ui.label("Живой лог ниже + в журнале. После остановки откроется общая сводка; s2c/c2s и dump сохраняются в `PWtool\\Записи\\<сессия>`.");
-            },
-        );
-        Self::card(
-            ui,
-            "Клиент игры: ID, имена, HP (только чтение)",
-            |ui| {
-                ui.label(
-                    "Снимок памяти связывает сетевые ID с именем, типом, уровнем и HP. \
-                 Это проверка «кто есть кто», а не замена разбору трафика.",
-                );
-                ui.label(
-                RichText::new(
-                    "Только OpenProcess(PROCESS_VM_READ) + ReadProcessMemory: без записи, DLL и хуков. \
-                     Если игра запущена от администратора, PWtool тоже нужен запуск от администратора.",
-                )
-                .small()
-                .color(MUTED),
-            );
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.label("Процесс игры:");
-                    ui.add_sized(
-                        [220.0, 24.0],
-                        egui::TextEdit::singleline(&mut self.probe_process)
-                            .hint_text("elementclient.exe"),
-                    );
-                    let b = egui::Button::new(RichText::new("сделать снимок").strong())
-                        .fill(Color32::from_rgb(46, 120, 90));
-                    if ui.add(b).clicked() {
-                        self.start_probe();
-                    }
-                    if ui.button("папка Снимки").clicked() {
-                        match actions::open_folder(&workspace::ensure_dir(&workspace::snapshots()))
-                        {
-                            Ok(()) => self.say("открыта папка Снимки"),
-                            Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
-                        }
-                    }
-                });
-                if !self.probe_note.is_empty() {
-                    ui.label(RichText::new(&self.probe_note).small().color(ACCENT));
-                }
-                ui.label(
-                RichText::new(
-                    "Адреса — в PWtool\\client_offsets.ini; пресет помечен как кандидат под конкретную 32-битную сборку.",
-                )
-                .small()
-                .color(MUTED),
-            );
-            },
-        );
-        Self::card(ui, "Живой лог", |ui| {
-            ui.label(
-                RichText::new(
-                    "События захвата и расшифровки; тот же лог пишется в live.log папки сессии.",
-                )
-                .small()
-                .color(MUTED),
-            );
-            ui.add_space(8.0);
-            if self.log.is_empty() {
-                ui.label(
-                    RichText::new("Лог пуст. Нажмите «Начать live-захват», чтобы увидеть пакеты, ключи и ошибки.")
-                        .small()
-                        .color(MUTED),
-                );
-                return;
-            }
-            egui::ScrollArea::vertical()
-                .max_height(240.0)
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    for line in self.log.iter().skip(self.log.len().saturating_sub(200)) {
-                        let low = line.to_lowercase();
-                        let color = if low.contains("ошиб") || low.contains("не удалось")
-                        {
-                            BAD
-                        } else if low.contains("ключ")
-                            || low.contains("рукопож")
-                            || low.contains("готово")
-                        {
-                            GOOD
-                        } else if low.contains("внимание") || low.contains("ожид") {
-                            WARN
-                        } else {
-                            Color32::from_rgb(200, 210, 225)
-                        };
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("›").color(MUTED));
-                            ui.label(RichText::new(line).small().monospace().color(color));
-                        });
-                    }
-                });
-        });
-    }
-
-    fn start_live(&mut self) {
-        let session = workspace::new_session();
-        let pcap = session.join("запись.pcap");
-        let flag = Arc::new(AtomicBool::new(true));
-        let stop = flag.clone();
-        let (jobtx, jobrx) = mpsc::channel::<Job>();
-        self.stop = Some(flag);
-        self.rx = Some(jobrx);
-        self.busy = true;
-        self.say(format!("live-захват -> {}", session.display()));
-        let (etx, erx) = mpsc::channel();
-        let dev = self.dev_idx;
-        let session2 = session.clone();
-        let pcap2 = pcap.clone();
-        let flag2 = stop.clone();
-        let jobtx_err = jobtx.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = actions::capture_live(&pcap2, &session2, Some(dev), flag2, etx) {
-                let _ = jobtx_err.send(Job::Error(e));
-            }
-        });
-        std::thread::spawn(move || {
-            while let Ok(ev) = erx.recv() {
-                if jobtx.send(Job::Live(ev)).is_err() {
-                    break;
-                }
-            }
-        });
-    }
-
-    fn session_ui(&mut self, ui: &mut egui::Ui) {
-        Self::screen_header(
-            ui,
-            "◈",
-            "Разбор записи",
-            "Единая сводка для обычного и live-захвата: расшифровка, таблицы, бой и полный дамп.",
-        );
-        let Some(summary) = self.session_summary.clone() else {
-            Self::card(ui, "Нет готового разбора", |ui| {
-                ui.label("После остановки записи программа автоматически расшифрует её и откроет эту страницу.");
-            });
-            self.log_ui(ui);
-            return;
-        };
-
-        Self::card(ui, "Источник и расшифровка", |ui| {
-            ui.label(
-                RichText::new(summary.pcap.to_string_lossy())
-                    .small()
-                    .color(MUTED),
-            );
-            ui.label(RichText::new(format!("Папка результата: {}", summary.dir.display())).small());
-            ui.add_space(8.0);
-            let tiles = [
-                (summary.gnet_packets.to_string(), "пакетов GNET", ACCENT),
-                (summary.connections.to_string(), "соединений", GOOD),
-                (summary.s2c_bytes.to_string(), "байт s2c", WARN),
-                (summary.c2s_bytes.to_string(), "байт c2s", WARN),
-            ];
-            let refs: Vec<(&str, &str, Color32)> = tiles
-                .iter()
-                .map(|(value, label, color)| (value.as_str(), *label, *color))
-                .collect();
-            Self::tiles_row(ui, &refs);
-            ui.add_space(6.0);
-            if ui.button("Открыть сводку расшифровки").clicked() {
-                self.open_report_path(&summary.report);
-            }
-        });
-
-        let mut open_path = None;
-        Self::card(ui, "Найденные таблицы", |ui| {
-            if summary.table_files.is_empty() {
-                ui.label(RichText::new("CSV-таблицы не найдены.").color(MUTED));
-            }
-            for path in &summary.table_files {
-                ui.horizontal(|ui| {
-                    ui.label(path.file_name().unwrap_or_default().to_string_lossy());
-                    if ui.button("Открыть таблицу").clicked() {
-                        open_path = Some(path.clone());
-                    }
-                });
-            }
-        });
-        if let Some(path) = open_path.take() {
-            self.open_report_path(&path);
-        }
-
-        Self::card(ui, "Бой", |ui| {
-            let analysis = &summary.damage;
-            ui.label(format!(
-                "{} ударов: исходящих {}, входящих {}; урон {} / {}",
-                analysis.hits.len(),
-                analysis.outgoing_hits(),
-                analysis.incoming_hits(),
-                fmt::num(analysis.outgoing_total),
-                fmt::num(analysis.incoming_total)
-            ));
-            ui.add_space(6.0);
-            if ui.button("Открыть полный разбор боя").clicked() {
-                self.tab = Tab::Damage;
-            }
-        });
-
-        let dump_paths = [
-            summary.dir.join("dump").join("NOTES.md"),
-            summary.dir.join("dump").join("coverage.csv"),
-            summary.dir.join("dump").join("gnet_packets.csv"),
-            summary.dir.join("dump").join("gnet_types.csv"),
-            summary.dir.join("dump").join("markers.csv"),
-        ];
-        Self::card(ui, "Полный дамп и чат", |ui| {
-            ui.label(
-                "Дамп сохраняет распознанные пакеты, маркеры и строки без потери исходных потоков.",
-            );
-            ui.add_space(6.0);
-            for path in &dump_paths {
-                if path.exists()
-                    && ui
-                        .button(path.file_name().unwrap_or_default().to_string_lossy())
-                        .clicked()
-                {
-                    open_path = Some(path.clone());
-                }
-            }
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(
-                    "Чат из этой записи автоматически не выделен: для этого сетевого формата пока нет подтверждённого декодера.",
-                )
-                .small()
-                .color(WARN),
-            );
-        });
-        if let Some(path) = open_path {
-            self.open_report_path(&path);
-        }
-        self.log_ui(ui);
-    }
-
-    fn damage_ui(&mut self, ui: &mut egui::Ui) {
-        Self::screen_header(
-            ui,
-            "⚔",
-            "Разбор боя",
-            "Шаг 6: урон по целям, навыки и попадания из готового s2c.bin/c2s.bin.",
-        );
+    /// Панель разбора боя. Вызывается с универсальной страницы разборов.
+    fn damage_panel(&mut self, ui: &mut egui::Ui) {
         Self::card(ui, "Разбор боя", |ui| {
             ui.label("Берёт расшифрованные потоки s2c.bin и c2s.bin из папки результата и собирает статистику по урону.");
             ui.add_space(10.0);
@@ -3935,14 +4580,8 @@ impl App {
     }
 
     /// Чат из готового отчёта `Разбор боя\чат_весь.csv`.
-    fn chat_ui(&mut self, ui: &mut egui::Ui) {
-        Self::screen_header(
-            ui,
-            "☷",
-            "Чат",
-            "Шаг 7: лента сообщений из разбора, каналы с честными ID и действия персонажа Perfect World.",
-        );
-
+    /// Панель чата. Вызывается с универсальной страницы разборов.
+    fn chat_panel(&mut self, ui: &mut egui::Ui) {
         Self::card(ui, "Отчёт чата", |ui| {
             ui.label(
                 "Читается готовый CSV из `PWtool\\Разбор боя\\`. Время восстановлено по MPPC-блокам, точность — в пределах блока сжатия.",
@@ -4380,7 +5019,6 @@ impl App {
             .map(|s| s.title.clone())
             .unwrap_or_default();
 
-        let mut message = None;
         if fight_view {
             let log = self.client.fight.clone().unwrap();
             let player = self
@@ -4623,7 +5261,8 @@ impl App {
 
     /// Все готовые разборы в одном месте. Список строится прямо из файлов
     /// PWtool\, поэтому новые отчёты не нужно добавлять вручную.
-    fn reports_ui(&mut self, ui: &mut egui::Ui) {
+    /// Панель всех разборов. Вызывается с универсальной страницы.
+    fn reports_panel(&mut self, ui: &mut egui::Ui) {
         enum View {
             None,
             Text(String),
@@ -4635,13 +5274,6 @@ impl App {
             Pdf,
             Error(String),
         }
-
-        Self::screen_header(
-            ui,
-            "▧",
-            "Все разборы",
-            "Каждый готовый отчёт PWtool\\ в одном списке: MD и CSV читаются здесь, PDF открывается внешней программой.",
-        );
 
         Self::card(ui, "Список разборов", |ui| {
             ui.label(

@@ -3,7 +3,7 @@
 
 Запуск:
     python tools/check_all.py
-    python tools/check_all.py --egui /tmp/egui-src/crates
+    python tools/check_all.py --egui ~/egui-src/crates
 
 Что проверяется:
   1. синтаксис всех Rust-модулей (tree-sitter, если установлен);
@@ -76,14 +76,28 @@ def _refs():
         raise RuntimeError(out[:600])
 
 
+def egui_path():
+    """Путь к исходникам egui: `--egui ПУТЬ` или просто первый позиционный аргумент."""
+    args = sys.argv[1:]
+    for i, a in enumerate(args):
+        if a == "--egui" and i + 1 < len(args):
+            return args[i + 1]
+        if a.startswith("--egui="):
+            return a.split("=", 1)[1]
+    for a in args:
+        if not a.startswith("-"):
+            return a
+    return None
+
+
 @step("API egui 0.37")
 def _egui():
-    args = sys.argv[1:]
-    if not args:
+    path = egui_path()
+    if not path:
         print("      (пропущено: исходники egui не указаны)")
         return
     out = run(
-        [sys.executable, str(TOOLS / "check_egui_api.py"), args[0], str(ROOT / "rust" / "src")]
+        [sys.executable, str(TOOLS / "check_egui_api.py"), path, str(ROOT / "rust" / "src")]
     )
     if "ПРОБЛЕМ" in out:
         raise RuntimeError(out[:600])

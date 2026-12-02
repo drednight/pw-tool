@@ -138,7 +138,7 @@ pub struct Bucket {
 pub const BUCKET_SECS: f64 = 5.0;
 
 /// Общий разбор боя.
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Debug)]
 pub struct Analysis {
     pub hits: Vec<Hit>,
     /// Исходящий урон по навыкам.

@@ -237,6 +237,65 @@ pub struct CaptureStats {
     pub outgoing: usize,
 }
 
+/// Единая функция захвата: пишет исходный трафик И сразу расшифровывает его.
+///
+/// Раньше было две разные функции — `capture` (просто пишет pcap) и
+/// `capture_live` (пишет pcap и параллельно расшифровывает). Пользователю
+/// это различие было не нужно: он просто хотел записать игру и получить
+/// разбор. Теперь захват всегда один: пишет `запись.pcap` в папку сессии и
+/// одновременно учит ключи, а после остановки вызывает `post_process`,
+/// который раскладывает по той же папке все результаты.
+///
+/// Если ключа нет — это не ошибка: исходная запись сохраняется как есть,
+/// а статус честно сообщает, что расшифровать не удалось.
+pub fn capture_session(
+    out: &Path,
+    session_dir: &Path,
+    dev_idx: Option<usize>,
+    stop: Arc<AtomicBool>,
+    events: std::sync::mpsc::Sender<LiveEvent>,
+) -> Result<CaptureSummary, String> {
+    let live = capture_live(out, session_dir, dev_idx, stop, events)?;
+    // Расшифровка идёт после остановки: сначала собираем всё, что успели
+    // расшифровать на лету, потом — полный разбор файла.
+    let post = post_process(session_dir);
+    Ok(CaptureSummary { live, post })
+}
+
+/// Итог единого захвата: что записано и что удалось разобрать.
+#[derive(Clone, Debug, Default)]
+pub struct CaptureSummary {
+    /// Статистика живого захвата.
+    pub live: LiveSummary,
+    /// Результат пост-обработки (расшифровка и разборы).
+    pub post: PostResult,
+}
+
+/// Что получилось после остановки записи.
+#[derive(Clone, Debug, Default)]
+pub struct PostResult {
+    /// Расшифровка удалась.
+    pub decoded: bool,
+    /// Понятный статус для пользователя.
+    pub status: String,
+    /// Строки журнала разбора.
+    pub lines: Vec<String>,
+    /// Покрытие расшифровки в процентах (если удалось посчитать).
+    pub coverage: Option<crate::sessions::Coverage>,
+    /// Пакетов GNET в записи.
+    pub gnet_packets: usize,
+    /// Соединений в записи.
+    pub connections: usize,
+    /// Размер расшифрованного потока s2c.
+    pub s2c_bytes: usize,
+    /// Размер расшифрованного потока c2s.
+    pub c2s_bytes: usize,
+    /// CSV-таблицы, собранные из записи.
+    pub table_files: Vec<std::path::PathBuf>,
+    /// Разбор боя по записи.
+    pub damage: Option<crate::damage::Analysis>,
+}
+
 pub fn capture(
     out: &Path,
     dev_idx: Option<usize>,
@@ -470,9 +529,143 @@ pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), S
     Ok((best.clone(), seen, count))
 }
 
+/// Полный разбор записи после остановки: расшифровка, таблицы, отчёты,
+/// покрытие — всё складывается в папку этой же записи.
+///
+/// Порядок важен:
+///   1. расшифровка (`запись.pcap` → `s2c.bin`, `c2s.bin`, `session.txt`,
+///      `connections\`, `dump\`);
+///   2. таблицы → `таблицы\`;
+///   3. покрытие расшифровки → `покрытие.md` и `покрытие.csv`;
+///   4. сводка по записи → `разборы\разбор_записи.md`;
+///   5. общая база → `База\` (персонажи, гильдии, факты).
+///
+/// Если ключа нет — `decode_file` вернёт ошибку, но исходная запись и её
+/// описание остаются на месте, а статус объясняет, что произошло.
+pub fn post_process(dir: &Path) -> PostResult {
+    let mut res = PostResult::default();
+    let pcap = dir.join(crate::sessions::RAW_PCAP);
+    let cfg = config_path();
+
+    // 1) расшифровка.
+    let decoded = if pcap.is_file() {
+        match decode_file(&pcap, dir) {
+            Ok((dec, seen, count)) => {
+                res.gnet_packets = seen;
+                res.connections = count;
+                res.s2c_bytes = dec.s2c.len();
+                res.c2s_bytes = dec.c2s.len();
+                res.lines.push(format!(
+                    "расшифровано: пакетов GNET {} в {} соединениях",
+                    seen, count
+                ));
+                // 2) таблицы.
+                match make_tables(dir, &cfg, &dec) {
+                    Ok(lines) => res.lines.extend(lines),
+                    Err(e) => res.lines.push(format!("таблицы: {}", e)),
+                }
+                // Собранные CSV — чтобы сводка показывала те же таблицы,
+                // что и ручной разбор.
+                if let Ok(rd) = fs::read_dir(dir.join(crate::sessions::TABLES_DIR)) {
+                    let mut files: Vec<std::path::PathBuf> =
+                        rd.flatten().map(|e| e.path()).collect();
+                    files.sort();
+                    res.table_files = files;
+                }
+                // 3) покрытие.
+                if let Some(cov) = crate::sessions::coverage_in(dir) {
+                    res.coverage = Some(cov);
+                    match crate::sessions::save_coverage(dir, &cov) {
+                        Ok((md, csv)) => res
+                            .lines
+                            .push(format!("покрытие: {} (и {})", md.display(), csv.display())),
+                        Err(e) => res.lines.push(format!("покрытие: {}", e)),
+                    }
+                }
+                // 4) сводка по записи.
+                write_session_report(dir, &dec, seen, count);
+                // 5) общая база: персонажи и гильдии из таблиц, боевые факты
+                //    из разбора удара по целям.
+                let dmg = crate::damage::analyze_dir(dir).ok();
+                res.damage = dmg.clone();
+                match crate::db::absorb(dir, dmg.as_ref()) {
+                    Ok(m) => res.lines.push(m.summary()),
+                    Err(e) => res.lines.push(format!("общая база: {}", e)),
+                }
+                Some(dec)
+            }
+            Err(e) => {
+                res.lines.push(format!("расшифровка не удалась: {}", e));
+                None
+            }
+        }
+    } else {
+        res.lines.push(format!("исходная запись не найдена: {}", pcap.display()));
+        None
+    };
+
+    res.decoded = decoded.is_some();
+    res.status = match (&decoded, res.coverage.as_ref()) {
+        (Some(_), Some(c)) => format!(
+            "готово: расшифровано, разобрано {:.1}% байт. Файлы в {}",
+            c.parsed_percent(),
+            dir.display()
+        ),
+        (Some(_), None) => format!("готово: расшифровано. Файлы в {}", dir.display()),
+        (None, _) => format!(
+            "запись сохранена без расшифровки: ключ не найден. Исходный трафик в {}",
+            dir.display()
+        ),
+    };
+    res
+}
+
+/// Сводка по записи: `разборы\разбор_записи.md`.
+fn write_session_report(dir: &Path, dec: &Decoded, seen: usize, count: usize) {
+    let reports = dir.join(crate::sessions::REPORTS_DIR);
+    let _ = fs::create_dir_all(&reports);
+    let cov = crate::sessions::coverage_in(dir);
+    let mut body = String::new();
+    body.push_str("# Разбор записи\n\n");
+    body.push_str(&format!("Источник: `{}`\n\n", dir.join(crate::sessions::RAW_PCAP).display()));
+    body.push_str(&format!("Пакетов GNET: {}\n", seen));
+    body.push_str(&format!("Соединений: {}\n", count));
+    body.push_str(&format!("s2c: {} байт\n", dec.s2c.len()));
+    body.push_str(&format!("c2s: {} байт\n", dec.c2s.len()));
+    if let Some(c) = cov.as_ref() {
+        body.push_str(&format!(
+            "Разобрано байт: {:.1}% (известные типы {:.1}%, неизвестные {:.1}%, потеряно {:.1}%)\n",
+            c.parsed_percent(),
+            c.known_percent(),
+            c.unknown_percent(),
+            c.lost_percent()
+        ));
+    }
+    body.push_str("\n## Что в папке записи\n\n");
+    body.push_str("| файл | что это |\n|---|---|\n");
+    body.push_str(&format!(
+        "| `{}` | исходная запись трафика (порт 29000) |\n",
+        crate::sessions::RAW_PCAP
+    ));
+    body.push_str(&format!(
+        "| `{}` | ключи сеанса и статистика пакетов |\n",
+        crate::sessions::SESSION_TXT
+    ));
+    body.push_str("| `s2c.bin` / `c2s.bin` | расшифрованные потоки основной сессии |\n");
+    body.push_str("| `connections\\` | каждое TCP-соединение отдельно |\n");
+    body.push_str("| `таблицы\\` | CSV, собранные из этих потоков |\n");
+    body.push_str("| `разборы\\` | отчёты по этой записи |\n");
+    body.push_str("| `dump\\` | полный дамп без потерь |\n");
+    let _ = fs::write(reports.join("разбор_записи.md"), body);
+}
+
 pub fn make_tables(dir: &Path, cfg: &Path, dec: &Decoded) -> Result<Vec<String>, String> {
     let tables = tables::load(cfg)?;
     let mut lines = vec![format!("конфиг: {}", cfg.display())];
+    // Таблицы живут в подпапке `таблицы\`: в корне сессии остаются только
+    // исходная запись и потоки, поэтому структура папки всегда одинакова.
+    let tdir = dir.join(crate::sessions::TABLES_DIR);
+    let _ = fs::create_dir_all(&tdir);
     for t in &tables {
         let src = if t.source == "c2s" {
             &dec.c2s
@@ -484,7 +677,7 @@ pub fn make_tables(dir: &Path, cfg: &Path, dec: &Decoded) -> Result<Vec<String>,
             lines.push(format!("  {}: ничего (порог {} строк)", t.name, t.min_rows));
             continue;
         }
-        let path = dir.join(format!("{}.csv", t.name));
+        let path = tdir.join(format!("{}.csv", t.name));
         tables::write_csv(&path, t, &rows)?;
         lines.push(format!(
             "  {}: {} строк -> {}",
@@ -492,15 +685,6 @@ pub fn make_tables(dir: &Path, cfg: &Path, dec: &Decoded) -> Result<Vec<String>,
             rows.len(),
             path.display()
         ));
-        if t.name == "clan" {
-            match crate::characters::merge_files(&[path.clone()]) {
-                Ok(m) => lines.push(format!(
-                    "  база персонажей: +{} / {} всего",
-                    m.added, m.total
-                )),
-                Err(e) => lines.push(format!("  база персонажей: ошибка: {}", e)),
-            }
-        }
     }
     Ok(lines)
 }

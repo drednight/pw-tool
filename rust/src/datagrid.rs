@@ -419,7 +419,11 @@ impl DataGrid {
                     let row_rect =
                         Rect::from_min_size(Pos2::new(origin.x, y), Vec2::new(total_w, row_h));
                     let resp =
-                        ui.interact(row_rect, grid_id.with(("row", *row_idx)), Sense::click());
+                        ui.interact(
+                            row_rect,
+                            grid_id.clone().with(("row", *row_idx)),
+                            Sense::click(),
+                        );
                     if resp.clicked() {
                         self.selected = Some(*row_idx);
                     }
@@ -516,7 +520,8 @@ impl DataGrid {
                 for (k, &col) in cols.iter().enumerate() {
                     let Some(w) = widths.get(k) else { break };
                     let rect = Rect::from_min_size(Pos2::new(hx, header_y), Vec2::new(*w, head_h));
-                    let resp = ui.interact(rect, grid_id.with(("head", col)), Sense::click());
+                    let resp =
+                        ui.interact(rect, grid_id.clone().with(("head", col)), Sense::click());
                     if resp.clicked() {
                         sort_click = Some(col);
                     }

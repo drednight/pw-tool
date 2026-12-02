@@ -96,9 +96,15 @@ pub fn default_sources() -> Vec<PathBuf> {
             continue;
         };
         for e in entries.flatten() {
-            let csv = e.path().join("clan.csv");
-            if csv.exists() {
-                out.push(csv);
+            // Таблицы записи лежат в `таблицы\`; в корне ищем только у
+            // старых записей, сделанных до перехода на единую структуру.
+            let dir = e.path();
+            for sub in [dir.join(crate::sessions::TABLES_DIR), dir] {
+                let csv = sub.join("clan.csv");
+                if csv.exists() {
+                    out.push(csv);
+                    break;
+                }
             }
         }
     }

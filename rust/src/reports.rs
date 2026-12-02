@@ -243,6 +243,16 @@ pub fn save_table(label: &str, header: &[String], rows: &[Vec<String>]) -> Resul
 /// Сохранить текстовый отчёт в `PWtool\Разбор боя\` с меткой времени.
 pub fn save_text(label: &str, body: &str) -> Result<PathBuf, String> {
     let dir = workspace::ensure_dir(&workspace::damage_out());
+    save_text_in(&dir, label, body)
+}
+
+/// Сохранить текстовый отчёт в указанную папку.
+///
+/// Отчёты по записи должны лежать в папке самой записи — тогда видно,
+/// к какой записи относится каждый файл. Поэтому у `save_text` есть
+/// вариант с явной папкой.
+pub fn save_text_in(dir: &Path, label: &str, body: &str) -> Result<PathBuf, String> {
+    let dir = workspace::ensure_dir(dir);
     let path = stamp_path(&dir, label, "md");
     let text = format!(
         "# {}\n\nСоздан: {}\n\n{}",
@@ -251,6 +261,14 @@ pub fn save_text(label: &str, body: &str) -> Result<PathBuf, String> {
         body
     );
     fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// Сохранить табличный отчёт в указанную папку.
+pub fn save_table_in(dir: &Path, label: &str, header: &[String], rows: &[Vec<String>]) -> Result<PathBuf, String> {
+    let dir = workspace::ensure_dir(dir);
+    let path = stamp_path(&dir, label, "csv");
+    csv::write(&path, header, rows)?;
     Ok(path)
 }
 
