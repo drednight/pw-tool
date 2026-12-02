@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod actions;
+mod base;
 mod batch;
 mod characters;
 mod chat;
@@ -33,6 +34,7 @@ mod sessions;
 #[cfg(test)]
 mod selftest;
 mod setup;
+mod sqlite;
 mod skill_names;
 mod tables;
 mod theme;
@@ -48,7 +50,22 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+/// Не превращать прерванный вывод в панику.
+///
+/// `pwtool base rows | head` закрывает трубу раньше, чем программа дописала
+/// всё. Это не поломка: программа просто тихо заканчивает работу.
+fn quiet_broken_pipe() {
+    std::panic::set_hook(Box::new(|info| {
+        let text = info.to_string();
+        if text.contains("Broken pipe") || text.contains("os error 32") {
+            std::process::exit(0);
+        }
+        eprintln!("{}", text);
+    }));
+}
+
 fn main() {
+    quiet_broken_pipe();
     // На Windows печатаем русский текст в UTF-8: иначе консоль показывает
     // его в своей OEM-кодовой странице и получаются кракозябры.
     #[cfg(windows)]
@@ -162,6 +179,12 @@ fn help() {
   pwtool faction <папка> [out.csv]  история гильдии -> CSV
   pwtool characters [clan.csv ...] собрать базу персонажей из clan.csv
                                      без аргументов — из всех записей и снимков
+  pwtool base                     сводка по общей базе (SQLite) и её путь
+  pwtool base rebuild             пересобрать базу по всем записям
+  pwtool base absorb <запись>     поглотить запись в базу (персонажи, гильдии, факты)
+  pwtool base rows [число]        показать наблюдения с происхождением значений
+  pwtool base where <значение>    найти, откуда взялось значение в базе
+  pwtool base fact <вид> <ключ>    показать, из чего сложился факт
   pwtool traffic <папка> [out.csv]  история гильдии прямо в s2c.bin -> CSV
   pwtool damage <папка> [out.csv]   разбор боя по s2c.bin -> CSV
   pwtool opcodes <папка>            типы GNET-пакетов и привязка маркеров урона
@@ -903,6 +926,9 @@ fn console(a: &[String]) -> Result<(), String> {
                 files, merge.added, merge.duplicates, merge.total
             );
         }
+        Some("base") => {
+            base_console(&a[1..])?;
+        }
         Some("dump") => {
             let dir = PathBuf::from(a.get(1).ok_or("нужна папка сессии с s2c.bin/c2s.bin")?);
             let (s2c, c2s) = damage::find_streams(&dir)
@@ -974,6 +1000,138 @@ fn console(a: &[String]) -> Result<(), String> {
             }
         }
         _ => help(),
+    }
+    Ok(())
+}
+
+/// Команды общей базы: сводка, пересборка и происхождение значений.
+fn base_console(a: &[String]) -> Result<(), String> {
+    let dir = db::ensure_dir();
+    match a.first().map(|s| s.as_str()) {
+        None | Some("info") => {
+            let store = base::Base::open(&dir)?;
+            let (chars, guilds, facts, obs, sessions) = store.counts()?;
+            println!("база: {}", store.path().display());
+            println!(
+                "персонажей: {}\nгильдий: {}\nфактов: {}\nнаблюдений: {}\nзаписей: {}",
+                chars, guilds, facts, obs, sessions
+            );
+            println!("схема: версия {}", base::SCHEMA_VERSION);
+            if let Some(v) = store.meta("перенесено_из_csv") {
+                println!("перенос из CSV: {}", v);
+            }
+            for (key, path, name) in store.sessions()? {
+                println!("  запись {} — {} ({})", key, name, path);
+            }
+        }
+        Some("rebuild") => {
+            let (merge, count) = db::rebuild_from_recordings()?;
+            println!("пересобрано по {} записям", count);
+            println!("{}", merge.summary());
+            // Происхождение после пересборки — снова в базе.
+            let store = base::Base::open(&dir)?;
+            let (_, _, _, obs, _) = store.counts()?;
+            println!("наблюдений с происхождением: {}", obs);
+        }
+        Some("absorb") => {
+            let dir = PathBuf::from(a.get(1).ok_or("нужна папка записи")?);
+            let analysis = damage::analyze_dir(&dir).ok();
+            let merge = db::absorb(&dir, analysis.as_ref())?;
+            println!("{}", merge.summary());
+        }
+        Some("rows") => {
+            let limit = a
+                .get(1)
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(50);
+            let store = base::Base::open(&dir)?;
+            let rows = store.observations_all(limit)?;
+            println!(
+                "{:<10} {:<12} {:<18} {:<14} {:<10} {:>9} {:>9}",
+                "парсер", "объект", "поле", "значение", "поток", "пакет", "смещение"
+            );
+            for r in &rows {
+                let o = &r.observation;
+                println!(
+                    "{:<10} {:<12} {:<18} {:<14} {:<10} {:>9} {:>9}",
+                    o.parser,
+                    format!("{}:{}", o.entity, o.entity_key),
+                    o.field,
+                    o.value,
+                    o.stream,
+                    o.packet_id
+                        .map(|p| p.to_string())
+                        .unwrap_or_else(|| "—".into()),
+                    o.offset
+                        .map(|p| p.to_string())
+                        .unwrap_or_else(|| "—".into()),
+                );
+            }
+            println!("показано {} наблюдений", rows.len());
+        }
+        Some("where") => {
+            let needle = a.get(1).ok_or("нужно значение для поиска")?;
+            let store = base::Base::open(&dir)?;
+            let rows = store.search_value(needle, 200)?;
+            if rows.is_empty() {
+                println!("в базе нет значения «{}»", needle);
+                return Ok(());
+            }
+            for r in &rows {
+                let o = &r.observation;
+                println!(
+                    "{} {} = {} — запись «{}», парсер {}, поток {}, пакет {}, смещение {}",
+                    o.entity,
+                    o.entity_key,
+                    o.value,
+                    r.session,
+                    o.parser,
+                    o.stream,
+                    o.packet_id
+                        .map(|p| p.to_string())
+                        .unwrap_or_else(|| "—".into()),
+                    o.offset
+                        .map(|p| p.to_string())
+                        .unwrap_or_else(|| "—".into()),
+                );
+            }
+            println!("найдено {} совпадений", rows.len());
+        }
+        Some("fact") => {
+            let kind = a.get(1).ok_or("нужен вид факта")?;
+            let key = a.get(2).ok_or("нужен ключ факта")?;
+            let store = base::Base::open(&dir)?;
+            let rows = store.observations_of_fact(kind, key)?;
+            if rows.is_empty() {
+                println!("факт {} {} не подтверждён наблюдениями", kind, key);
+                return Ok(());
+            }
+            let mut total = 0.0;
+            for r in &rows {
+                let o = &r.observation;
+                total += o.num.unwrap_or(0.0);
+                println!(
+                    "{} {} = {} — пакет {}, смещение {} (запись «{}»)",
+                    o.entity,
+                    o.entity_key,
+                    o.value,
+                    o.packet_id
+                        .map(|p| p.to_string())
+                        .unwrap_or_else(|| "—".into()),
+                    o.offset
+                        .map(|p| p.to_string())
+                        .unwrap_or_else(|| "—".into()),
+                    r.session,
+                );
+            }
+            println!("сложилось из {} наблюдений, сумма {}", rows.len(), total);
+        }
+        Some(_) => {
+            println!(
+                "команды базы: info, rebuild, absorb <запись>, rows [N], where <значение>, \
+                 fact <вид> <ключ>"
+            );
+        }
     }
     Ok(())
 }

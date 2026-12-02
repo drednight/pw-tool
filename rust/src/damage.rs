@@ -78,6 +78,17 @@ pub struct Hit {
     /// Откуда удар: `main` или папка соединения.
     pub stream: String,
     pub direction: Side,
+    /// Тип пакета GNET, в котором найден удар.
+    ///
+    /// Нужен, чтобы по значению в базе можно было вернуться к конкретному
+    /// пакету трафика, а не только к смещению в потоке.
+    pub packet_id: Option<u32>,
+    /// Смещение пакета в потоке.
+    pub packet_offset: Option<usize>,
+    /// Смещение самого значения урона в потоке.
+    pub value_offset: Option<usize>,
+    /// Длина значения урона в байтах.
+    pub value_len: Option<usize>,
 }
 
 /// Итог по навыку.
@@ -427,6 +438,9 @@ fn parse_stream(s2c: &[u8], c2s: &[u8], stream: &str, time: Option<&TimeMap>) ->
             _ => Side::Unknown,
         };
         let t = time.and_then(|m| crate::timeline::time_for(m, k));
+        // Пакет, в котором лежит урон: маркер `22 19 18 8e 00` начинается
+        // с заголовка GNET, поэтому сам пакет ищем по его началу.
+        let packet = gnet::packet_at(s2c, k);
         let hit = Hit {
             offset: k,
             attacker,
@@ -440,6 +454,10 @@ fn parse_stream(s2c: &[u8], c2s: &[u8], stream: &str, time: Option<&TimeMap>) ->
             time: t,
             stream: stream.to_string(),
             direction,
+            packet_id: packet.map(|p| p.kind),
+            packet_offset: packet.map(|p| p.offset),
+            value_offset: Some(k + 13),
+            value_len: Some(4),
         };
         if a.hits.is_empty() {
             a.first_offset = hit.offset;
@@ -483,6 +501,10 @@ fn parse_stream(s2c: &[u8], c2s: &[u8], stream: &str, time: Option<&TimeMap>) ->
                 time: time.and_then(|m| crate::timeline::time_for(m, pkt.offset)),
                 stream: stream.to_string(),
                 direction: Side::Incoming,
+                packet_id: Some(pkt.kind),
+                packet_offset: Some(pkt.offset),
+                value_offset: Some(b + 7),
+                value_len: Some(4),
             };
             a.first_offset = if a.hits.is_empty() {
                 hit.offset
@@ -1024,6 +1046,61 @@ mod tests {
         assert_eq!(a.hits[0].damage, 14707596);
     }
 
+    /// Происхождение удара должно указывать на настоящий пакет: значение
+    /// урона обязано лежать внутри тела того пакета, который указан в Hit.
+    #[test]
+    fn удар_указывает_на_свой_пакет() {
+        let mut s2c = Vec::new();
+        // Исходящий урон: маркер сам начинает пакет.
+        let mut body = vec![0x18, 0x8e, 0x00];
+        body.extend_from_slice(&0x00007FE0u32.to_le_bytes());
+        body.extend_from_slice(&7936u32.to_le_bytes());
+        body.extend_from_slice(&1234u32.to_le_bytes());
+        body.extend_from_slice(&[0, 0, 0, 0, 0x10, 0, 0, 0, 0x15, 0x01]);
+        s2c.extend_from_slice(&frame(&body));
+        let c2s = Vec::new();
+        let a = analyze(&s2c, &c2s);
+        assert_eq!(a.hits.len(), 1);
+        let h = &a.hits[0];
+        assert_eq!(h.packet_id, Some(0x22));
+        assert_eq!(h.packet_offset, Some(0));
+        assert_eq!(h.value_offset, Some(13));
+        assert_eq!(h.value_len, Some(4));
+        // Значение лежит внутри пакета, который указан в Hit.
+        let pkt = gnet::packet_at(&s2c, h.packet_offset.unwrap()).expect("пакет");
+        let start = h.value_offset.unwrap();
+        assert!(start >= pkt.body && start + 4 <= pkt.body + pkt.len);
+    }
+
+    /// Входящий урон: пакет 34 найден по телу, значение лежит внутри него.
+    #[test]
+    fn входящий_удар_указывает_на_свой_пакет() {
+        let mut s2c = Vec::new();
+        let mut attack = vec![0x11, 0x55, 0x00];
+        attack.extend_from_slice(&0x8410087Fu32.to_le_bytes());
+        attack.extend_from_slice(&0x7B60E130u32.to_le_bytes());
+        attack.extend_from_slice(&26u32.to_le_bytes());
+        attack.extend_from_slice(&[0x2e, 0x09, 0x01]);
+        s2c.extend_from_slice(&frame(&attack));
+
+        let mut dmg = vec![0x13, 0x18, 0x00];
+        dmg.extend_from_slice(&0x8410087Fu32.to_le_bytes());
+        dmg.extend_from_slice(&14707596u32.to_le_bytes());
+        dmg.extend_from_slice(&[0; 8]);
+        dmg.push(0x11);
+        s2c.extend_from_slice(&frame(&dmg));
+
+        let mut c2s = vec![0x22, 0x07, 0x06, 0xa9, 0x7b];
+        c2s.extend_from_slice(&0x7B60E130u32.to_le_bytes());
+        let a = analyze(&s2c, &c2s);
+        assert_eq!(a.hits.len(), 1);
+        let h = &a.hits[0];
+        assert_eq!(h.packet_id, Some(0x22));
+        let pkt = gnet::packet_at(&s2c, h.packet_offset.unwrap()).expect("пакет");
+        let start = h.value_offset.unwrap();
+        assert!(start >= pkt.body && start + 4 <= pkt.body + pkt.len);
+    }
+
     #[test]
     fn target_name_uses_character_db_without_entities() {
         let mut wids = monsters::WidMap::default();
@@ -1055,6 +1132,10 @@ mod tests {
             time: Some(time),
             stream: "main".into(),
             direction: side,
+            packet_id: None,
+            packet_offset: None,
+            value_offset: None,
+            value_len: None,
         }
     }
 

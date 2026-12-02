@@ -107,6 +107,13 @@ pub struct Table {
 }
 
 impl Table {
+    /// Имена полей в порядке колонок — по ним значение ставится в базу.
+    pub fn field_names(&self) -> Vec<String> {
+        self.fields.iter().map(|f| f.name.clone()).collect()
+    }
+}
+
+impl Table {
     fn new(name: String) -> Self {
         Self {
             name,
@@ -265,6 +272,31 @@ impl Cell {
     }
 }
 
+/// Ячейка вместе с её положением в потоке.
+///
+/// Смещение и длина нужны, чтобы у каждого значения можно было указать,
+/// откуда оно взялось: «вот эти байты потока, начиная с такого-то места».
+/// Раньше разбор отбрасывал эти данные, и в базу попадали только значения.
+#[derive(Clone)]
+pub struct CellAt {
+    /// Само значение.
+    pub cell: Cell,
+    /// Смещение значения в потоке (от начала потока).
+    pub offset: usize,
+    /// Длина значения в байтах.
+    pub length: usize,
+}
+
+impl CellAt {
+    /// Значение текстом — так его видно и в CSV, и в базе.
+    pub fn text(&self) -> String {
+        match &self.cell {
+            Cell::Num(n) => n.to_string(),
+            Cell::Text(s) => s.clone(),
+        }
+    }
+}
+
 fn decode_utf16(b: &[u8]) -> Option<String> {
     if b.len() % 2 != 0 {
         return None;
@@ -297,17 +329,22 @@ fn read_num_be(b: &[u8]) -> u64 {
     }
 }
 
-fn push_num(cells: &mut Vec<Cell>, v: u64, map: Option<&Vec<(u64, String)>>) {
+fn push_num(cells: &mut Vec<CellAt>, at: CellAt, map: Option<&Vec<(u64, String)>>) {
     if let Some(m) = map {
-        if let Some(e) = m.iter().find(|e| e.0 == v) {
-            cells.push(Cell::Text(e.1.clone()));
-            return;
+        if let Cell::Num(v) = at.cell {
+            if let Some(e) = m.iter().find(|e| e.0 == v) {
+                cells.push(CellAt {
+                    cell: Cell::Text(e.1.clone()),
+                    ..at
+                });
+                return;
+            }
         }
     }
-    cells.push(Cell::Num(v));
+    cells.push(at);
 }
 
-fn parse_record(d: &[u8], i: usize, t: &Table) -> Option<(Vec<Cell>, usize)> {
+fn parse_record(d: &[u8], i: usize, t: &Table) -> Option<(Vec<CellAt>, usize)> {
     if let Some((at, bytes)) = &t.magic {
         let p = i.checked_add(at.eval(0, 0))?;
         let e = p.checked_add(bytes.len())?;
@@ -326,7 +363,11 @@ fn parse_record(d: &[u8], i: usize, t: &Table) -> Option<(Vec<Cell>, usize)> {
                 if s >= d.len() {
                     return None;
                 }
-                push_num(&mut cells, d[s] as u64, f.map.as_ref());
+                push_num(&mut cells, CellAt {
+                    cell: Cell::Num(d[s] as u64),
+                    offset: s,
+                    length: 1,
+                }, f.map.as_ref());
                 p = off + 1;
             }
             Kind::U16Le | Kind::U32Le | Kind::U16Be | Kind::U32Be => {
@@ -344,7 +385,11 @@ fn parse_record(d: &[u8], i: usize, t: &Table) -> Option<(Vec<Cell>, usize)> {
                     Kind::U16Be | Kind::U32Be => read_num_be(&d[s..e]),
                     _ => read_num(&d[s..e]),
                 };
-                push_num(&mut cells, v, f.map.as_ref());
+                push_num(&mut cells, CellAt {
+                    cell: Cell::Num(v),
+                    offset: s,
+                    length: n,
+                }, f.map.as_ref());
                 p = off + n;
             }
             Kind::Utf16At(_) | Kind::Utf16Next => {
@@ -363,7 +408,11 @@ fn parse_record(d: &[u8], i: usize, t: &Table) -> Option<(Vec<Cell>, usize)> {
                 if e > d.len() {
                     return None;
                 }
-                cells.push(Cell::Text(decode_utf16(&d[s..e])?));
+                cells.push(CellAt {
+                    cell: Cell::Text(decode_utf16(&d[s..e])?),
+                    offset: s,
+                    length: len,
+                });
                 p = off + 1 + len;
                 tpos = p;
             }
@@ -386,7 +435,11 @@ fn find_bytes(d: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         .map(|p| from + p)
 }
 
-pub fn extract(d: &[u8], t: &Table) -> Vec<Vec<Cell>> {
+/// Разобрать поток по таблице.
+///
+/// Возвращает ячейки вместе со смещениями в потоке: по ним в базу кладётся
+/// происхождение значения (откуда оно взялось).
+pub fn extract(d: &[u8], t: &Table) -> Vec<Vec<CellAt>> {
     // Записи с маркером могут идти с пропусками — ищем каждую по маркеру.
     if let Some((at, bytes)) = &t.magic {
         let off = at.eval(0, 0);
@@ -398,7 +451,7 @@ pub fn extract(d: &[u8], t: &Table) -> Vec<Vec<Cell>> {
                 if let Some((cells, _)) = parse_record(d, i, t) {
                     if !cells
                         .iter()
-                        .any(|c| matches!(c, Cell::Text(s) if s.is_empty()))
+                        .any(|c| matches!(&c.cell, Cell::Text(s) if s.is_empty()))
                     {
                         rows.push(cells);
                     }
@@ -413,9 +466,9 @@ pub fn extract(d: &[u8], t: &Table) -> Vec<Vec<Cell>> {
         }
         return rows;
     }
-    let mut best: Vec<Vec<Cell>> = Vec::new();
+    let mut best: Vec<Vec<CellAt>> = Vec::new();
     for start in 0..d.len() {
-        let mut rows: Vec<Vec<Cell>> = Vec::new();
+        let mut rows: Vec<Vec<CellAt>> = Vec::new();
         let mut i = start;
         loop {
             match parse_record(d, i, t) {
@@ -434,11 +487,19 @@ pub fn extract(d: &[u8], t: &Table) -> Vec<Vec<Cell>> {
     best
 }
 
-fn sort_rows(rows: &mut [Vec<Cell>], t: &Table) {
+/// То же, но без смещений — когда нужен только сам разбор.
+pub fn extract_cells(d: &[u8], t: &Table) -> Vec<Vec<Cell>> {
+    extract(d, t)
+        .into_iter()
+        .map(|row| row.into_iter().map(|c| c.cell).collect())
+        .collect()
+}
+
+fn sort_rows(rows: &mut [Vec<CellAt>], t: &Table) {
     if let Some((name, desc)) = &t.sort {
         if let Some(idx) = t.fields.iter().position(|f| &f.name == name) {
             rows.sort_by(|a, b| {
-                let ord = a[idx].cmp_cell(&b[idx]);
+                let ord = a[idx].cell.cmp_cell(&b[idx].cell);
                 if *desc {
                     ord.reverse()
                 } else {
@@ -449,11 +510,8 @@ fn sort_rows(rows: &mut [Vec<Cell>], t: &Table) {
     }
 }
 
-fn csv_cell(c: &Cell) -> String {
-    let s = match c {
-        Cell::Num(n) => n.to_string(),
-        Cell::Text(s) => s.clone(),
-    };
+fn csv_cell(c: &CellAt) -> String {
+    let s = c.text();
     if s.contains(';') || s.contains('"') || s.contains('\n') {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
@@ -461,7 +519,7 @@ fn csv_cell(c: &Cell) -> String {
     }
 }
 
-pub fn write_csv(path: &Path, t: &Table, rows: &[Vec<Cell>]) -> Result<(), String> {
+pub fn write_csv(path: &Path, t: &Table, rows: &[Vec<CellAt>]) -> Result<(), String> {
     let mut out = vec![0xef, 0xbb, 0xbf];
     let header: Vec<String> = t.fields.iter().map(|f| f.name.clone()).collect();
     out.extend_from_slice(header.join(";").as_bytes());
@@ -470,6 +528,52 @@ pub fn write_csv(path: &Path, t: &Table, rows: &[Vec<Cell>]) -> Result<(), Strin
         let line: Vec<String> = row.iter().map(csv_cell).collect();
         out.extend_from_slice(line.join(";").as_bytes());
         out.push(b'\n');
+    }
+    fs::write(path, out).map_err(|e| e.to_string())
+}
+
+/// Записать файл происхождения: где в потоке лежит каждое значение.
+///
+/// Рядом с CSV таблицы кладётся файл `.provenance`. В нём для каждого поля
+/// каждой строки — смещение и длина в потоке и пакет GNET, внутри которого
+/// значение найдено. По нему база знает, откуда взялось каждое значение:
+/// без этого файла в базу попадали бы только сами числа.
+///
+/// Формат (разделитель `;`, одна строка на строку таблицы):
+///
+///     поля=id;Никнейм;Уровень
+///     поток=s2c
+///     строк=42
+///     0;12:4:-1:-1;16:20:34:4096
+///
+/// В последней строке для каждого поля: `смещение:длина:тип_пакета:смещение_пакета`.
+/// Минус один означает «пакет определить не удалось».
+pub fn write_provenance(
+    path: &Path,
+    t: &Table,
+    rows: &[Vec<CellAt>],
+    src: &[u8],
+) -> Result<(), String> {
+    let scan = crate::gnet::scan(src);
+    let mut out = String::new();
+    out.push_str(&format!("поля={}\n", t.field_names().join(";")));
+    out.push_str(&format!("поток={}\n", t.source));
+    out.push_str(&format!("строк={}\n", rows.len()));
+    for row in rows {
+        let mut parts: Vec<String> = Vec::with_capacity(row.len());
+        for cell in row {
+            let pkt = crate::gnet::packet_containing(&scan, cell.offset);
+            let (pid, poff) = match pkt {
+                Some(p) => (p.kind as i64, p.offset as i64),
+                None => (-1, -1),
+            };
+            parts.push(format!(
+                "{}:{}:{}:{}",
+                cell.offset, cell.length, pid, poff
+            ));
+        }
+        out.push_str(&parts.join(";"));
+        out.push('\n');
     }
     fs::write(path, out).map_err(|e| e.to_string())
 }

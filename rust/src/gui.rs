@@ -55,6 +55,8 @@ enum Tab {
     Analysis,
     /// Логи игрового клиента: хвост журналов и бои FightStat (только чтение).
     ClientLogs,
+    /// Постоянная база: накопленные данные и происхождение каждого значения.
+    Base,
     Settings,
 }
 
@@ -94,6 +96,7 @@ impl Tab {
             Tab::Analyze => "Расшифровка",
             Tab::Analysis => "Разборы",
             Tab::ClientLogs => "Логи клиента",
+            Tab::Base => "База",
             Tab::Settings => "Настройки",
         }
     }
@@ -400,6 +403,16 @@ struct App {
     session_tables: Vec<PathBuf>,
     /// База персонажей и прочих сущностей.
     database: db::Database,
+    /// Постоянная база SQLite: наблюдения с происхождением.
+    base_store: Option<crate::base::Base>,
+    /// Таблица наблюдений в базе.
+    base_grid: datagrid::DataGrid,
+    /// Что показывать в базе: `наблюдения`, `персонажи`, `гильдии`, `факты`.
+    base_view: BaseView,
+    /// Поиск значения в базе — откуда оно взялось.
+    base_query: String,
+    /// Поиск уже выполнялся (чтобы не искать на каждый кадр).
+    base_searched: bool,
     /// Показывать ли подробный разбор байтов в «Покрытии».
     coverage_detail: bool,
     /// Подписи навыков: загружаются один раз из `PWtool\skills\`.
@@ -460,6 +473,30 @@ enum DmgView {
     Timeline,
     IncomingSkills,
     IncomingSources,
+}
+
+/// Что показано на странице постоянной базы.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BaseView {
+    /// Наблюдения: каждое значение вместе с его происхождением.
+    Observations,
+    /// Канонические персонажи.
+    Characters,
+    /// Канонические гильдии.
+    Guilds,
+    /// Канонические факты.
+    Facts,
+}
+
+impl BaseView {
+    fn title(self) -> &'static str {
+        match self {
+            BaseView::Observations => "Происхождение",
+            BaseView::Characters => "Персонажи",
+            BaseView::Guilds => "Гильдии",
+            BaseView::Facts => "Факты",
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -555,6 +592,11 @@ impl App {
             session_reports: Vec::new(),
             session_tables: Vec::new(),
             database: db::Database::load(),
+            base_store: crate::base::Base::open(&db::ensure_dir()).ok(),
+            base_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
+            base_view: BaseView::Observations,
+            base_query: String::new(),
+            base_searched: false,
             coverage_detail: false,
             skill_names: skill_names::Book::load(),
             monsters: monsters::Book::load(),
@@ -2221,6 +2263,7 @@ impl eframe::App for App {
                     // В right_to_left их нужно перечислять в обратном
                     // порядке, иначе они выйдут перевёрнутыми.
                     for (title, tab) in [
+                        ("База", Tab::Base),
                         ("Логи", Tab::ClientLogs),
                         ("Разборы", Tab::Analysis),
                         ("Расшифровка", Tab::Analyze),
@@ -2302,6 +2345,18 @@ impl eframe::App for App {
 
             ui.add_space(10.0);
             Self::nav_group(ui, "ДАННЫЕ");
+            if Self::nav_item(
+                ui,
+                "◈",
+                "База",
+                "накопленное и происхождение каждого значения",
+                self.tab == Tab::Base,
+                item_w,
+                btn_h,
+                ACCENT,
+            ) {
+                self.tab = Tab::Base;
+            }
             if Self::nav_item(
                 ui,
                 "▤",
@@ -2442,6 +2497,7 @@ impl eframe::App for App {
                         Tab::Analyze => self.analyze_ui(ui),
                         Tab::Analysis => self.analysis_ui(ui),
                         Tab::ClientLogs => self.client_logs_ui(ui),
+                        Tab::Base => self.base_ui(ui),
                         Tab::Settings => self.settings_ui(ui),
                     }
                     ui.add_space(16.0);
@@ -3065,6 +3121,7 @@ impl App {
                     (2, "✧  Расшифровка", "разобрать готовый файл", Tab::Analyze),
                     (3, "▧  Разборы", "таблицы, бой, чат, отчёты", Tab::Analysis),
                     (4, "▤  Логи клиента", "журналы игры и FightStat", Tab::ClientLogs),
+                    (5, "◈  База", "накопленное и его происхождение", Tab::Base),
                 ] {
                     let b = egui::Button::new(RichText::new(title).strong())
                         .min_size(Vec2::new(132.0, 30.0))
@@ -3074,7 +3131,7 @@ impl App {
                     if ui.add(b).on_hover_text(hint).clicked() {
                         self.tab = tab;
                     }
-                    if n < 4 {
+                    if n < 5 {
                         ui.label(RichText::new("→").color(FAINT));
                     }
                 }
@@ -4259,6 +4316,9 @@ impl App {
             }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
+                if ui.button("смотреть базу").clicked() {
+                    self.tab = Tab::Base;
+                }
                 if ui.button("открыть базу").clicked() {
                     match actions::open_folder(&db::ensure_dir()) {
                         Ok(()) => self.say("открыта папка общей базы"),
@@ -4267,6 +4327,8 @@ impl App {
                 }
                 if ui.button("обновить базу").clicked() {
                     self.database = db::Database::load();
+                    self.base_store = crate::base::Base::open(&db::ensure_dir()).ok();
+                    self.base_searched = false;
                     self.say("база перечитана с диска");
                 }
             });
@@ -6239,6 +6301,312 @@ impl App {
         });
 
         self.log_ui(ui);
+    }
+
+    /// Постоянная база: накопленные данные и происхождение каждого значения.
+    ///
+    /// Главное здесь — не сами числа, а то, откуда они взялись: у каждого
+    /// наблюдения есть парсер, запись, пакет GNET и смещение в потоке.
+    fn base_ui(&mut self, ui: &mut egui::Ui) {
+        Self::screen_header(
+            ui,
+            "◈",
+            "База",
+            "Постоянная база PWtool: всё, что собрано из записей. У каждого значения \
+             видно, из какого пакета и по какому смещению оно получено.",
+        );
+
+        // База могла не открыться: SQLite может отсутствовать в системе.
+        let (path, counts) = match self.base_store.as_ref() {
+            Some(store) => {
+                let c = store.counts().unwrap_or((0, 0, 0, 0, 0));
+                (store.path().display().to_string(), Some(c))
+            }
+            None => (String::new(), None),
+        };
+
+        let mut rebuild = false;
+        let mut reload = false;
+        let mut open = false;
+
+        Self::card(ui, "Хранилище", |ui| {
+            if counts.is_none() {
+                ui.label(
+                    RichText::new(
+                        "SQLite в системе недоступен — база работает в режиме CSV. \
+                         Происхождение значений в этом режиме не собирается.",
+                    )
+                    .small()
+                    .color(WARN),
+                );
+                ui.add_space(6.0);
+            } else {
+                let (chars, guilds, facts, obs, sessions) = counts.unwrap();
+                let n_char = chars.to_string();
+                let n_guild = guilds.to_string();
+                let n_facts = facts.to_string();
+                let n_obs = obs.to_string();
+                let n_sess = sessions.to_string();
+                let refs: Vec<(&str, &str, Color32)> = vec![
+                    (n_char.as_str(), "персонажей", ACCENT),
+                    (n_guild.as_str(), "гильдий", GOOD),
+                    (n_facts.as_str(), "фактов", WARN),
+                    (n_obs.as_str(), "наблюдений", ACCENT),
+                    (n_sess.as_str(), "записей", MUTED),
+                ];
+                Self::tiles_row(ui, &refs);
+                ui.add_space(6.0);
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(&path).small().color(MUTED));
+            });
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("пересобрать").clicked() {
+                    rebuild = true;
+                }
+                if ui.button("обновить").clicked() {
+                    reload = true;
+                }
+                if ui.button("открыть папку").clicked() {
+                    open = true;
+                }
+            });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Пересборка проходит по всем записям заново: база не растёт от \
+                     повторов, а собирается с нуля.",
+                )
+                .small()
+                .color(MUTED),
+            );
+        });
+
+        if rebuild {
+            match db::rebuild_from_recordings() {
+                Ok((merge, count)) => {
+                    self.database = db::Database::load();
+                    self.base_store = crate::base::Base::open(&db::ensure_dir()).ok();
+                    self.base_searched = false;
+                    self.say(format!(
+                        "база пересобрана по {} записям: {}",
+                        count,
+                        merge.summary()
+                    ));
+                }
+                Err(e) => self.say(format!("не удалось пересобрать базу: {}", e)),
+            }
+        }
+        if reload {
+            self.database = db::Database::load();
+            self.base_store = crate::base::Base::open(&db::ensure_dir()).ok();
+            self.base_searched = false;
+            self.say("база перечитана с диска");
+        }
+        if open {
+            match actions::open_folder(&db::ensure_dir()) {
+                Ok(()) => self.say("открыта папка общей базы"),
+                Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+            }
+        }
+
+        // Что показать.
+        let mut view = self.base_view;
+        Self::card(ui, "Что показать", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for v in [
+                    BaseView::Observations,
+                    BaseView::Characters,
+                    BaseView::Guilds,
+                    BaseView::Facts,
+                ] {
+                    let active = view == v;
+                    let b = egui::Button::new(
+                        RichText::new(v.title())
+                            .small()
+                            .color(if active { ACCENT } else { MUTED }),
+                    )
+                    .fill(if active { tint(ACCENT, 34) } else { TILE })
+                    .stroke(Stroke::new(
+                        1.0,
+                        if active { tint(ACCENT, 120) } else { CARD_BORDER },
+                    ))
+                    .corner_radius(R_CTRL);
+                    if ui.add(b).clicked() {
+                        view = v;
+                    }
+                }
+            });
+        });
+        self.base_view = view;
+
+        // Поиск значения: откуда оно взялось.
+        if view == BaseView::Observations {
+            let mut run = false;
+            Self::card(ui, "Откуда взялось значение", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("найти").color(MUTED));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.base_query)
+                            .desired_width(260.0)
+                            .hint_text("имя, число, навык…"),
+                    );
+                    if ui.button("найти").clicked() {
+                        run = true;
+                    }
+                    if !self.base_query.is_empty() && ui.button("очистить").clicked() {
+                        self.base_query.clear();
+                        run = true;
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(
+                        "Поиск идёт по наблюдениям: показывает запись, парсер, пакет и \
+                         смещение, где значение лежит в потоке.",
+                    )
+                    .small()
+                    .color(MUTED),
+                );
+            });
+            if run {
+                self.base_searched = true;
+            }
+        }
+
+        // Содержимое выбранного вида.
+        let (header, rows) = self.base_table(view);
+        self.base_grid.set_rows(header, rows);
+        if self.base_grid.rows.is_empty() {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("В базе пока нет данных этого вида.").small().color(MUTED),
+            );
+        } else {
+            ui.add_space(10.0);
+            self.base_grid.show(ui, "base_grid");
+        }
+    }
+
+    /// Данные выбранного вида базы: заголовок и строки для таблицы.
+    fn base_table(&self, view: BaseView) -> (Vec<String>, Vec<Vec<String>>) {
+        let Some(store) = self.base_store.as_ref() else {
+            return (Vec::new(), Vec::new());
+        };
+        match view {
+            BaseView::Observations => {
+                let rows = if !self.base_query.trim().is_empty() && self.base_searched {
+                    store.search_value(self.base_query.trim(), 2000).unwrap_or_default()
+                } else {
+                    store.observations_all(2000).unwrap_or_default()
+                };
+                let header = vec![
+                    "объект".into(),
+                    "поле".into(),
+                    "значение".into(),
+                    "парсер".into(),
+                    "поток".into(),
+                    "пакет".into(),
+                    "смещение".into(),
+                    "запись".into(),
+                ];
+                let data = rows
+                    .iter()
+                    .map(|r| {
+                        let o = &r.observation;
+                        vec![
+                            format!("{}:{}", o.entity, o.entity_key),
+                            o.field.clone(),
+                            o.value.clone(),
+                            o.parser.clone(),
+                            o.stream.clone(),
+                            o.packet_id
+                                .map(|p| p.to_string())
+                                .unwrap_or_else(|| "—".into()),
+                            o.offset
+                                .map(|p| p.to_string())
+                                .unwrap_or_else(|| "—".into()),
+                            r.session.clone(),
+                        ]
+                    })
+                    .collect();
+                (header, data)
+            }
+            BaseView::Characters => {
+                let map = store.characters().unwrap_or_default();
+                let header = vec![
+                    "id".into(),
+                    "никнейм".into(),
+                    "класс".into(),
+                    "клан".into(),
+                    "уровень".into(),
+                    "должность".into(),
+                    "доблесть".into(),
+                    "записей".into(),
+                ];
+                let data = map
+                    .values()
+                    .map(|c| {
+                        vec![
+                            c.id.to_string(),
+                            c.nickname.clone(),
+                            c.class.clone(),
+                            c.clan.clone(),
+                            c.level.clone(),
+                            c.post.clone(),
+                            c.merit.clone(),
+                            c.seen.to_string(),
+                        ]
+                    })
+                    .collect();
+                (header, data)
+            }
+            BaseView::Guilds => {
+                let map = store.guilds().unwrap_or_default();
+                let header = vec![
+                    "id".into(),
+                    "название".into(),
+                    "участников".into(),
+                    "записей".into(),
+                ];
+                let data = map
+                    .values()
+                    .map(|g| {
+                        vec![
+                            g.id.to_string(),
+                            g.name.clone(),
+                            g.members.clone(),
+                            g.seen.to_string(),
+                        ]
+                    })
+                    .collect();
+                (header, data)
+            }
+            BaseView::Facts => {
+                let map = store.facts().unwrap_or_default();
+                let header = vec![
+                    "вид".into(),
+                    "ключ".into(),
+                    "значение".into(),
+                    "единица".into(),
+                    "записей".into(),
+                ];
+                let data = map
+                    .values()
+                    .map(|f| {
+                        vec![
+                            f.kind.clone(),
+                            f.key.clone(),
+                            f.value.to_string(),
+                            f.unit.clone(),
+                            f.seen.to_string(),
+                        ]
+                    })
+                    .collect();
+                (header, data)
+            }
+        }
     }
 
     /// Логи игрового клиента: журналы `element\logs` и бои `userdata\FightStat`.

@@ -140,6 +140,21 @@ def _csv():
             raise RuntimeError(f"{name}: {len(data)} строк вместо {expect}")
 
 
+@step("происхождение значений в примере записи")
+def _provenance():
+    """Файлы `.provenance` должны указывать на настоящие байты потока."""
+    sys.path.insert(0, str(TOOLS))
+    import check_base_fixture as cbf  # noqa: PLC0415
+
+    session = ROOT / "examples" / "session"
+    if not session.is_dir():
+        print("      (пропущено: examples/session нет)")
+        return
+    problems = cbf.check_provenance(session)
+    if problems:
+        raise RuntimeError("; ".join(problems[:5]))
+
+
 @step("синтаксис Python в tools")
 def _py():
     import compileall
@@ -270,6 +285,7 @@ def main():
     _faction()
     _traffic()
     _csv()
+    _provenance()
     _py()
     _pdf()
     _icon()

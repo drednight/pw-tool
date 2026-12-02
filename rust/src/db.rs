@@ -6,11 +6,18 @@
 // записями, и база только растёт:
 //
 //   <корень>\PWtool\База\
-//     персонажи.csv     id;Никнейм;Класс;Клан;Уровень;Должность;Доблесть;Записей
-//     гильдии.csv       id;Название;Участников;Записей
-//     монстры.csv       id;Имя;Группа;Уровень;ХП;Записей
-//     факты.csv         Вид;Ключ;Значение;Единица;Записей
+//     pwtool.db         настоящая база: SQLite, со всеми значениями и их
+//                       происхождением (см. base.rs)
+//     персонажи.csv     выгрузка для внешних программ
+//     гильдии.csv       выгрузка для внешних программ
+//     монстры.csv       выгрузка для внешних программ
+//     факты.csv         выгрузка для внешних программ
 //     summary.txt       сводка: что собрано и откуда
+//
+// Настоящее хранилище — SQLite (`base.rs`). CSV-файлы остались выгрузкой:
+// они удобны, чтобы посмотреть данные в блокноте или забрать в Excel, но
+// хранить в них базу нельзя — они не хранит происхождение значений и не
+// обновляются частично.
 //
 // Правила накопления:
 //   * персонажи сливаются по `id` — ник и класс уточняются, но не затираются;
@@ -18,7 +25,9 @@
 //     «Х» и латинские «X» выглядят одинаково), поэтому сливать по имени
 //     нельзя;
 //   * каждый факт хранит, из скольких записей он собран, — видно, что
-//     подтверждено повторно, а что встретилось один раз.
+//     подтверждено повторно, а что встретилось один раз;
+//   * каждое значение помнит, из какой записи, пакета и смещения оно
+//     получено: происхождение — то, ради чего база переехала в SQLite.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -42,7 +51,7 @@ pub const SUMMARY: &str = "summary.txt";
 ///
 /// Нужен, чтобы повторный разбор одной и той же записи не удваивал урон:
 /// факты суммируются, поэтому без этого списка база росла бы от каждого
-/// повторного разбора.
+/// повторного разбора. В SQLite эта же роль у таблицы `sessions`.
 pub const ABSORBED: &str = "поглощённые.txt";
 
 /// Папка базы внутри рабочего пространства.
@@ -471,12 +480,16 @@ pub struct Merge {
     pub new_guilds: usize,
     /// Новых фактов.
     pub new_facts: usize,
+    /// Новых наблюдений (с происхождением).
+    pub new_observations: usize,
     /// Персонажей всего.
     pub total_characters: usize,
     /// Гильдий всего.
     pub total_guilds: usize,
     /// Фактов всего.
     pub total_facts: usize,
+    /// Наблюдений всего.
+    pub total_observations: usize,
     /// Запись уже была поглощена ранее — ничего не изменилось.
     pub skipped: bool,
 }
@@ -509,11 +522,26 @@ impl Database {
     }
 
     /// Загрузить базу из указанной папки.
+    ///
+    /// Если SQLite недоступен в системе, читаем CSV-выгрузку — программа
+    /// остаётся рабочей, просто без происхождения значений.
     pub fn load_from(dir: &Path) -> Self {
-        Database {
-            characters: Characters::load(&dir.join(CHARACTERS)),
-            guilds: Guilds::load(&dir.join(GUILDS)),
-            facts: Facts::load(&dir.join(FACTS)),
+        match crate::base::Base::open(dir) {
+            Ok(b) => {
+                let characters = b.characters().unwrap_or_default();
+                let guilds = b.guilds().unwrap_or_default();
+                let facts = b.facts().unwrap_or_default();
+                Database {
+                    characters: Characters { by_id: characters },
+                    guilds: Guilds { by_id: guilds },
+                    facts: Facts { by_id: facts },
+                }
+            }
+            Err(_) => Database {
+                characters: Characters::load(&dir.join(CHARACTERS)),
+                guilds: Guilds::load(&dir.join(GUILDS)),
+                facts: Facts::load(&dir.join(FACTS)),
+            },
         }
     }
 
@@ -523,8 +551,21 @@ impl Database {
     }
 
     /// Сохранить базу в указанную папку.
+    ///
+    /// Пишем и в SQLite (настоящее хранилище), и в CSV (выгрузка).
     pub fn save_to(&self, dir: &Path) -> Result<(), String> {
         let _ = fs::create_dir_all(dir);
+        match crate::base::Base::open(dir) {
+            Ok(b) => {
+                b.save_characters(&self.characters.by_id)?;
+                b.save_guilds(&self.guilds.by_id)?;
+                b.save_facts(&self.facts.by_id)?;
+            }
+            Err(e) => {
+                // SQLite недоступен — не теряем данные, пишем хотя бы CSV.
+                eprintln!("база: SQLite недоступен ({}), запись только в CSV", e);
+            }
+        }
         self.characters.save(&dir.join(CHARACTERS))?;
         self.guilds.save(&dir.join(GUILDS))?;
         self.facts.save(&dir.join(FACTS))?;
@@ -698,7 +739,7 @@ pub fn facts_from_damage(a: &crate::damage::Analysis) -> Vec<Fact> {
 /// отдельной папке результата. Если потоков нет (запись не расшифровалась),
 /// берём исходный трафик; если и его нет — запись без ключа, и она будет
 /// поглощена как обычно.
-fn record_key(dir: &Path) -> Option<String> {
+fn record_key(dir: &Path) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut any = false;
     let mut feed = |data: &[u8]| {
@@ -729,14 +770,20 @@ fn record_key(dir: &Path) -> Option<String> {
     if !any {
         let p = dir.join(crate::sessions::RAW_PCAP);
         let Ok(data) = fs::read(&p) else {
-            return None;
+            // Записи без потоков и без pcap опознаются по пути — так же,
+            // как это делает таблица `sessions` в SQLite.
+            return format!("path:{}", dir.to_string_lossy());
         };
         feed(&data);
     }
-    Some(format!("{:016x}", h))
+    format!("{:016x}", h)
 }
 
 /// Прочитать список уже поглощённых записей.
+///
+/// Старый способ — файл `поглощённые.txt`. Он остаётся совместимым с
+/// прежними базами, но настоящим источником правды теперь служит таблица
+/// `sessions` в SQLite.
 fn load_absorbed(base: &Path) -> Vec<String> {
     let Ok(text) = fs::read_to_string(base.join(ABSORBED)) else {
         return Vec::new();
@@ -757,6 +804,213 @@ fn save_absorbed(base: &Path, keys: &[String]) -> Result<(), String> {
     fs::write(base.join(ABSORBED), text).map_err(|e| e.to_string())
 }
 
+/// Происхождение значений одной таблицы: где в потоке лежит каждое поле.
+///
+/// Читается из файла `.provenance`, который кладёт рядом с CSV разбор
+/// таблиц (`tables::write_provenance`). Если файла нет — значит, запись
+/// разобрана старой версией программы, и происхождение неизвестно.
+struct Provenance {
+    /// Смещения и длины по строкам и колонкам.
+    cells: Vec<Vec<(i64, i64, i64, i64)>>,
+}
+
+impl Provenance {
+    /// Прочитать файл происхождения.
+    fn load(path: &Path) -> Option<Provenance> {
+        let text = fs::read_to_string(path).ok()?;
+        let mut rows: Vec<Vec<(i64, i64, i64, i64)>> = Vec::new();
+        for line in text.lines() {
+            // Строки «поля=…», «поток=…», «строк=…» — служебные.
+            if line.is_empty()
+                || line.starts_with("поля=")
+                || line.starts_with("поток=")
+                || line.starts_with("строк=")
+            {
+                continue;
+            }
+            let mut cells = Vec::new();
+            for part in line.split(';') {
+                let mut it = part.split(':');
+                let off = it.next().and_then(|x| x.parse().ok()).unwrap_or(-1);
+                let len = it.next().and_then(|x| x.parse().ok()).unwrap_or(-1);
+                let pid = it.next().and_then(|x| x.parse().ok()).unwrap_or(-1);
+                let poff = it.next().and_then(|x| x.parse().ok()).unwrap_or(-1);
+                cells.push((off, len, pid, poff));
+            }
+            rows.push(cells);
+        }
+        if rows.is_empty() {
+            None
+        } else {
+            Some(Provenance { cells: rows })
+        }
+    }
+
+    /// Данные о происхождении ячейки: (смещение, длина, пакет, смещение пакета).
+    fn at(&self, row: usize, col: usize) -> Option<(i64, i64, i64, i64)> {
+        self.cells.get(row)?.get(col).copied()
+    }
+}
+
+/// Наблюдения из таблицы `clan.csv` — персонажи с происхождением.
+fn clan_observations(
+    path: &Path,
+    prov: Option<&Provenance>,
+    stream: &str,
+) -> Vec<crate::base::Observation> {
+    let Ok((header, rows)) = read_csv(path) else {
+        return Vec::new();
+    };
+    let col = |name: &str| header.iter().position(|h| h.trim() == name);
+    let (Some(c_id), Some(c_nick)) = (col("id"), col("Никнейм")) else {
+        return Vec::new();
+    };
+    // Поля персонажа, которые кладём в базу: имя и всё, что о нём известно.
+    let tracked: [(&str, Option<usize>); 7] = [
+        ("id", Some(c_id)),
+        ("Никнейм", Some(c_nick)),
+        ("Титул", col("Титул")),
+        ("Уровень", col("Уровень")),
+        ("Класс", col("Класс")),
+        ("Должность", col("Должность")),
+        ("Доблесть", col("Доблесть")),
+    ];
+    table_observations(
+        &rows,
+        prov,
+        stream,
+        "tables.clan",
+        "character",
+        c_id,
+        &tracked,
+    )
+}
+
+/// Общая часть: значения ячеек таблицы превращаются в наблюдения.
+///
+/// `key_col` — колонка с идентификатором объекта; `tracked` — поля, которые
+/// кладутся в базу вместе с их колонками.
+fn table_observations(
+    rows: &[Vec<String>],
+    prov: Option<&Provenance>,
+    stream: &str,
+    parser: &str,
+    entity: &str,
+    key_col: usize,
+    tracked: &[(&str, Option<usize>)],
+) -> Vec<crate::base::Observation> {
+    let mut out = Vec::new();
+    // Если строк в CSV и в файле происхождения разное число — они
+    // рассинхронизированы (например, значение с переводом строки внутри).
+    // Тогда происхождение не привязываем: лучше его нет, чем неверное.
+    let prov = match prov {
+        Some(p) if p.cells.len() == rows.len() => Some(p),
+        _ => None,
+    };
+    for (r, row) in rows.iter().enumerate() {
+        let id = row
+            .get(key_col)
+            .map(|s| s.trim())
+            .unwrap_or("")
+            .parse::<u32>()
+            .unwrap_or(0);
+        if id == 0 {
+            continue;
+        }
+        for (name, c) in tracked.iter().map(|(n, c)| (*n, *c)) {
+            let Some(c) = c else { continue };
+            let value = row.get(c).map(|s| s.trim()).unwrap_or("");
+            if value.is_empty() {
+                continue;
+            }
+            let (off, len, pid, poff) = prov
+                .and_then(|p| p.at(r, c))
+                .unwrap_or((-1, -1, -1, -1));
+            out.push(crate::base::Observation {
+                parser: parser.into(),
+                entity: entity.into(),
+                entity_key: id.to_string(),
+                field: name.into(),
+                value: value.to_string(),
+                num: value.parse::<f64>().ok(),
+                unit: String::new(),
+                stream: stream.into(),
+                packet_id: (pid >= 0).then_some(pid),
+                packet_offset: (poff >= 0).then_some(poff),
+                packet_len: None,
+                offset: (off >= 0).then_some(off),
+                length: (len >= 0).then_some(len),
+                time: None,
+                skill: None,
+                target: None,
+                direction: None,
+            });
+        }
+    }
+    out
+}
+
+/// Наблюдения из таблицы `guilds.csv` — гильдии с происхождением.
+fn guild_observations(
+    path: &Path,
+    prov: Option<&Provenance>,
+    stream: &str,
+) -> Vec<crate::base::Observation> {
+    let Ok((header, rows)) = read_csv(path) else {
+        return Vec::new();
+    };
+    let col = |name: &str| header.iter().position(|h| h.trim() == name);
+    let (Some(c_id), Some(c_name)) = (col("ID"), col("Название")) else {
+        return Vec::new();
+    };
+    let tracked: [(&str, Option<usize>); 3] = [
+        ("ID", Some(c_id)),
+        ("Название", Some(c_name)),
+        ("Участников", col("Участников")),
+    ];
+    table_observations(
+        &rows,
+        prov,
+        stream,
+        "tables.guilds",
+        "guild",
+        c_id,
+        &tracked,
+    )
+}
+
+/// Наблюдения из разбора боя — каждый удар со своим пакетом и смещением.
+fn damage_observations(a: &crate::damage::Analysis) -> Vec<crate::base::Observation> {
+    let mut out = Vec::new();
+    for (i, h) in a.hits.iter().enumerate() {
+        let dir = match h.direction {
+            crate::damage::Side::Outgoing => 0,
+            crate::damage::Side::Incoming => 1,
+            crate::damage::Side::Unknown => 2,
+        };
+        out.push(crate::base::Observation {
+            parser: "damage".into(),
+            entity: "hit".into(),
+            entity_key: format!("{}", i),
+            field: "урон".into(),
+            value: h.damage.to_string(),
+            num: Some(h.damage as f64),
+            unit: "урон".into(),
+            stream: h.stream.clone(),
+            packet_id: h.packet_id.map(|p| p as i64),
+            packet_offset: h.packet_offset.map(|p| p as i64),
+            packet_len: None,
+            offset: h.value_offset.map(|p| p as i64),
+            length: h.value_len.map(|p| p as i64),
+            time: h.time,
+            skill: Some(h.skill as i64),
+            target: Some(h.target as i64),
+            direction: Some(dir),
+        });
+    }
+    out
+}
+
 /// Слить данные одной записи в общую базу и сохранить её.
 ///
 /// Запись не перезаписывает базу: новые сведения добавляются, старые
@@ -771,6 +1025,19 @@ pub fn absorb_into(
     a: Option<&crate::damage::Analysis>,
     base: &Path,
 ) -> Result<Merge, String> {
+    absorb_inner(dir, a, base, false)
+}
+
+/// Поглотить запись; `force` игнорирует отметку «уже поглощена».
+///
+/// Пересборка базы проходит с `force = true`: она строит базу заново, и
+/// каждая запись должна попасть в неё независимо от прежних отметок.
+fn absorb_inner(
+    dir: &Path,
+    a: Option<&crate::damage::Analysis>,
+    base: &Path,
+    force: bool,
+) -> Result<Merge, String> {
     let mut db = Database::load_from(base);
     let before_c = db.characters.len();
     let before_g = db.guilds.len();
@@ -780,17 +1047,22 @@ pub fn absorb_into(
     // суммируются, и без этой проверки урон в базе удваивался бы.
     let mut absorbed = load_absorbed(base);
     let key = record_key(dir);
-    if let Some(k) = key.as_ref() {
-        if absorbed.iter().any(|x| x == k) {
+    if !force {
+        {
+            let k = &key;
+            if absorbed.iter().any(|x| x == k) {
             return Ok(Merge {
                 new_characters: 0,
                 new_guilds: 0,
                 new_facts: 0,
+                new_observations: 0,
                 total_characters: db.characters.len(),
                 total_guilds: db.guilds.len(),
                 total_facts: db.facts.len(),
-                skipped: true,
-            });
+                total_observations: 0,
+                    skipped: true,
+                });
+            }
         }
     }
 
@@ -800,43 +1072,104 @@ pub fn absorb_into(
     if sub.is_dir() {
         tables.push(sub);
     }
-    for t in &tables {
-        let clan = t.join("clan.csv");
-        if clan.is_file() {
-            for c in characters_from_clan(&clan, "") {
-                db.characters.add(&c);
+    // Наблюдения: откуда взялось каждое значение.
+    //
+    // Если таблица лежит в двух местах (старая запись, разобранная заново),
+    // берём ту копию, у которой есть файл происхождения: без него значения
+    // всё равно попадут в базу, но без привязки к пакету — а такая копия
+    // только засоряет базу дублями.
+    let mut observations: Vec<crate::base::Observation> = Vec::new();
+    for name in ["clan", "guilds"] {
+        let mut chosen: Option<(bool, Vec<crate::base::Observation>)> = None;
+        for t in &tables {
+            let has_prov = t.join(format!("{}.provenance", name)).is_file();
+            let csv = t.join(format!("{}.csv", name));
+            if !csv.is_file() {
+                continue;
+            }
+            let obs = if name == "clan" {
+                for c in characters_from_clan(&csv, "") {
+                    db.characters.add(&c);
+                }
+                let prov = Provenance::load(&t.join("clan.provenance"));
+                clan_observations(&csv, prov.as_ref(), "s2c")
+            } else {
+                for g in guilds_from_table(&csv) {
+                    db.guilds.add(&g);
+                }
+                let prov = Provenance::load(&t.join("guilds.provenance"));
+                guild_observations(&csv, prov.as_ref(), "s2c")
+            };
+            let better = match &chosen {
+                None => true,
+                Some((was_prov, _)) => has_prov && !was_prov,
+            };
+            if better {
+                chosen = Some((has_prov, obs));
             }
         }
-        let guilds = t.join("guilds.csv");
-        if guilds.is_file() {
-            for g in guilds_from_table(&guilds) {
-                db.guilds.add(&g);
-            }
+        if let Some((_, obs)) = chosen {
+            observations.extend(obs);
         }
     }
 
+    // Урон: факты и удары, из которых они сложились.
+    // Удары добавляются после таблиц — запоминаем, где они начинаются,
+    // чтобы потом связать факты с конкретными ударами.
+    let mut hit_base = observations.len();
+    let mut fact_sources: Vec<(String, String, usize)> = Vec::new();
     if let Some(a) = a {
+        hit_base = observations.len();
+        for (i, h) in a.hits.iter().enumerate() {
+            // Факт «ударов» по навыку подтверждается этим ударом.
+            fact_sources.push(("ударов".into(), h.skill.to_string(), i));
+            if h.direction == crate::damage::Side::Outgoing {
+                fact_sources.push(("урон_навыка".into(), h.skill.to_string(), i));
+                fact_sources.push(("урон_по_цели".into(), h.target.to_string(), i));
+            }
+        }
         for f in facts_from_damage(a) {
             db.facts.add(&f);
         }
+        observations.extend(damage_observations(a));
     }
 
     let merge = Merge {
         new_characters: db.characters.len() - before_c,
         new_guilds: db.guilds.len() - before_g,
         new_facts: db.facts.len() - before_f,
+        new_observations: observations.len(),
         total_characters: db.characters.len(),
         total_guilds: db.guilds.len(),
         total_facts: db.facts.len(),
+        total_observations: observations.len(),
         skipped: false,
     };
     db.save_to(base)?;
     // Запоминаем запись, чтобы повторный разбор её не поглощал снова.
-    if let Some(k) = key {
-        if !absorbed.iter().any(|x| *x == k) {
-            absorbed.push(k);
+    if !absorbed.iter().any(|x| *x == key) {
+        absorbed.push(key.clone());
+    }
+    save_absorbed(base, &absorbed)?;
+    // Происхождение — в SQLite: там оно и живёт вместе с базой.
+    if !observations.is_empty() {
+        if let Ok(store) = crate::base::Base::open(base) {
+            let name = dir
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let sid = store.session_id(&key, dir, &name)?;
+            let mut ids = Vec::with_capacity(observations.len());
+            for o in &observations {
+                ids.push(store.add_observation(sid, o)?);
+            }
+            for (kind, fkey, hit_idx) in &fact_sources {
+                // Факты боя собираются из ударов: связываем их.
+                if let Some(obs_id) = ids.get(hit_base + hit_idx) {
+                    store.link_fact_sources(kind, fkey, &[*obs_id])?;
+                }
+            }
         }
-        save_absorbed(base, &absorbed)?;
     }
     Ok(merge)
 }
@@ -844,59 +1177,105 @@ pub fn absorb_into(
 /// Пересобрать базу по всем записям: полный проход по `PWtool\Записи`.
 ///
 /// Нужен после того, как структура папок изменилась, — чтобы старые записи
-/// тоже попали в базу.
+/// тоже попали в базу. Пересборка идёт с нуля: прежние наблюдения и записи
+/// удаляются, иначе в базе остались бы следы уже несуществующих разборов.
+///
+/// Пройдены не только записи из `PWtool\Записи`, но и те, что были
+/// поглощены из других папок: их пути хранятся в таблице `sessions`, и без
+/// них пересборка молча выбросила бы из базы то, что в неё попало.
 pub fn rebuild_from_recordings() -> Result<(Merge, usize), String> {
-    let mut db = Database::default();
-    let mut count = 0usize;
-    for s in crate::sessions::list() {
-        count += 1;
-        let mut tables = vec![s.dir.clone()];
-        let sub = s.tables_dir();
-        if sub.is_dir() {
-            tables.push(sub);
-        }
-        for t in &tables {
-            let clan = t.join("clan.csv");
-            if clan.is_file() {
-                for c in characters_from_clan(&clan, "") {
-                    db.characters.add(&c);
-                }
+    let base = ensure_dir();
+    // Пути записей, которые база уже знает: их надо пересобрать тоже.
+    let mut known: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(store) = crate::base::Base::open(&base) {
+        for (_key, path, _name) in store.sessions()? {
+            if path.is_empty() {
+                continue;
             }
-            let guilds = t.join("guilds.csv");
-            if guilds.is_file() {
-                for g in guilds_from_table(&guilds) {
-                    db.guilds.add(&g);
-                }
-            }
-        }
-        let damage = crate::damage::analyze_dir(&s.dir).ok();
-        if let Some(a) = damage.as_ref() {
-            for f in facts_from_damage(a) {
-                db.facts.add(&f);
+            let p = std::path::PathBuf::from(&path);
+            if p.is_dir() && !known.iter().any(|x| *x == p) {
+                known.push(p);
             }
         }
     }
+    // Записи из папки записей плюс те, что помнит база.
+    let mut dirs: Vec<std::path::PathBuf> = crate::sessions::list()
+        .into_iter()
+        .map(|s| s.dir)
+        .collect();
+    for p in known {
+        if !dirs.iter().any(|x| *x == p) {
+            dirs.push(p);
+        }
+    }
+    rebuild_from_dirs(&dirs, &base)
+}
+
+/// Пересобрать базу по указанным записям.
+///
+/// Прежние наблюдения, связи с фактами и отметки о записях удаляются, и
+/// всё собирается заново: повторов не остаётся, потому что запись
+/// поглощается без проверки «уже учтена».
+pub fn rebuild_from_dirs(
+    dirs: &[std::path::PathBuf],
+    base: &Path,
+) -> Result<(Merge, usize), String> {
+    // Чистим то, что собирается заново: наблюдения, их связи и записи.
+    // Канонические таблицы (персонажи, гильдии, факты) перезапишутся сами.
+    if let Ok(store) = crate::base::Base::open(base) {
+        store.clear_observations()?;
+        store.clear_sessions()?;
+    }
+
+    let mut count = 0usize;
+    let mut total_obs = 0usize;
+    let mut last = Merge {
+        new_characters: 0,
+        new_guilds: 0,
+        new_facts: 0,
+        new_observations: 0,
+        total_characters: 0,
+        total_guilds: 0,
+        total_facts: 0,
+        total_observations: 0,
+        skipped: false,
+    };
+    for dir in dirs {
+        count += 1;
+        let analysis = crate::damage::analyze_dir(dir).ok();
+        // force = true: запись должна попасть в базу, даже если раньше
+        // она уже считалась поглощённой.
+        let m = absorb_inner(dir, analysis.as_ref(), base, true)?;
+        total_obs += m.new_observations;
+        last = m;
+    }
+
+    let db = Database::load_from(base);
     let merge = Merge {
         new_characters: db.characters.len(),
         new_guilds: db.guilds.len(),
         new_facts: db.facts.len(),
+        new_observations: total_obs,
         total_characters: db.characters.len(),
         total_guilds: db.guilds.len(),
         total_facts: db.facts.len(),
+        total_observations: total_obs,
         skipped: false,
     };
-    db.save()?;
+    db.save_to(base)?;
     // Полная пересборка: список поглощённых записей тоже пересобирается,
     // иначе после пересборки записи считались бы «уже учтёнными».
+    // В список идут все пересобранные записи — включая те, что лежат
+    // вне `PWtool\Записи`.
     let mut keys: Vec<String> = Vec::new();
-    for s in crate::sessions::list() {
-        if let Some(k) = record_key(&s.dir) {
-            if !keys.iter().any(|x| *x == k) {
-                keys.push(k);
-            }
+    for dir in dirs {
+        let k = record_key(dir);
+        if !keys.iter().any(|x| *x == k) {
+            keys.push(k);
         }
     }
-    save_absorbed(&ensure_dir(), &keys)?;
+    save_absorbed(base, &keys)?;
+    let _ = last;
     Ok((merge, count))
 }
 
@@ -1032,15 +1411,15 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("s2c.bin"), "поток".as_bytes()).unwrap();
-        let k1 = record_key(&dir).unwrap();
+        let k1 = record_key(&dir);
         // Тот же поток в другой папке — тот же ключ.
         let other = dir.join("другая");
         fs::create_dir_all(&other).unwrap();
         fs::write(other.join("s2c.bin"), "поток".as_bytes()).unwrap();
-        assert_eq!(k1, record_key(&other).unwrap());
+        assert_eq!(k1, record_key(&other));
         // Другой поток — другой ключ.
         fs::write(other.join("s2c.bin"), "другой".as_bytes()).unwrap();
-        assert_ne!(k1, record_key(&other).unwrap());
+        assert_ne!(k1, record_key(&other));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1086,6 +1465,88 @@ mod tests {
         assert!(m2.skipped);
         assert_eq!(m2.new_characters, 0);
         assert_eq!(m2.total_characters, 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Происхождение из файла `.provenance` доходит до базы SQLite.
+    #[test]
+    fn происхождение_попадает_в_sqlite() {
+        if !crate::sqlite::available() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("pwtool_db_prov_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let rec = root.join("запись");
+        let base = root.join("база");
+        fs::create_dir_all(&rec).unwrap();
+        fs::create_dir_all(&base).unwrap();
+        fs::write(rec.join("s2c.bin"), "поток".as_bytes()).unwrap();
+        csv::write(
+            &rec.join("clan.csv"),
+            &[
+                "id".to_string(),
+                "Никнейм".to_string(),
+                "Уровень".to_string(),
+            ],
+            &[vec!["42".into(), "Страж".into(), "50".into()]],
+        )
+        .unwrap();
+        // Файл происхождения: смещение 100, длина 4, пакет 7 со смещением 90.
+        fs::write(
+            rec.join("clan.provenance"),
+            "поля=id;Никнейм;Уровень\nпоток=s2c\nстрок=1\n100:4:7:90;120:12:7:90;140:2:7:90\n",
+        )
+        .unwrap();
+
+        let m = absorb_into(&rec, None, &base).unwrap();
+        assert!(!m.skipped);
+        assert_eq!(m.new_observations, 3, "три поля персонажа с происхождением");
+
+        let store = crate::base::Base::open(&base).expect("открытие базы");
+        let rows = store.observations_of("character", "42").expect("чтение");
+        assert_eq!(rows.len(), 3);
+        let nick = rows
+            .iter()
+            .find(|r| r.observation.field == "Никнейм")
+            .expect("никнейм");
+        assert_eq!(nick.observation.value, "Страж");
+        assert_eq!(nick.observation.offset, Some(120));
+        assert_eq!(nick.observation.length, Some(12));
+        assert_eq!(nick.observation.packet_id, Some(7));
+        assert_eq!(nick.observation.packet_offset, Some(90));
+        assert_eq!(nick.observation.parser, "tables.clan");
+        // Персонаж при этом попал и в каноническую таблицу.
+        let chars = store.characters().expect("персонажи");
+        assert!(chars.contains_key(&42));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Если файла происхождения нет, значения всё равно попадают в базу —
+    /// просто без привязки к пакету.
+    #[test]
+    fn без_файла_происхождения_данные_сохраняются() {
+        if !crate::sqlite::available() {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("pwtool_db_noprov_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let rec = root.join("запись");
+        let base = root.join("база");
+        fs::create_dir_all(&rec).unwrap();
+        fs::create_dir_all(&base).unwrap();
+        fs::write(rec.join("s2c.bin"), "поток".as_bytes()).unwrap();
+        csv::write(
+            &rec.join("clan.csv"),
+            &["id".to_string(), "Никнейм".to_string()],
+            &[vec!["7".into(), "Маг".into()]],
+        )
+        .unwrap();
+        let m = absorb_into(&rec, None, &base).unwrap();
+        assert_eq!(m.new_observations, 2);
+        let store = crate::base::Base::open(&base).expect("открытие базы");
+        let rows = store.observations_of("character", "7").expect("чтение");
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r.observation.packet_id.is_none()));
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -890,6 +890,12 @@ pub fn make_tables(dir: &Path, cfg: &Path, dec: &Decoded) -> Result<Vec<String>,
         }
         let path = tdir.join(format!("{}.csv", t.name));
         tables::write_csv(&path, t, &rows)?;
+        // Файл происхождения: где в потоке лежит каждое значение.
+        // Без него в базу попадут только сами числа, без привязки к пакету.
+        let prov = tdir.join(format!("{}.provenance", t.name));
+        if let Err(e) = tables::write_provenance(&prov, t, &rows, src) {
+            lines.push(format!("  {}: происхождение не записано ({})", t.name, e));
+        }
         lines.push(format!(
             "  {}: {} строк -> {}",
             t.name,

@@ -693,6 +693,34 @@ pub fn packets(buf: &[u8]) -> Vec<(u32, &[u8])> {
         .collect()
 }
 
+/// Пакет, в котором лежит указанное смещение.
+///
+/// Нужен, чтобы значение из таблицы можно было привязать к пакету трафика:
+/// само смещение говорит, ГДЕ в потоке написано значение, а пакет — что это
+/// за сообщение. Пакеты в `Scan` идут по возрастанию смещения, поэтому
+/// ищем бинарным поиском по границе пакета.
+pub fn packet_containing(scan: &Scan, offset: usize) -> Option<Packet> {
+    let packets = &scan.packets;
+    // Ищем первый пакет, чей конец строго больше смещения.
+    let mut lo = 0usize;
+    let mut hi = packets.len();
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let end = packets[mid].body + packets[mid].len;
+        if end > offset {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    let p = packets.get(lo)?;
+    if offset >= p.offset && offset < p.body + p.len {
+        Some(*p)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -786,5 +814,36 @@ mod tests {
         let s = scan(&buf);
         assert_eq!(s.packets.len(), 0);
         assert_eq!(s.gaps.len(), 1);
+    }
+
+    #[test]
+    fn packet_containing_finds_the_right_message() {
+        let mut buf = Vec::new();
+        buf.extend(packet(100, &[1, 2, 3]));
+        buf.extend(packet(200, &[4; 10]));
+        let s = scan(&buf);
+        // Смещение внутри тела второго пакета.
+        let second_body = s.packets[1].body;
+        let p = packet_containing(&s, second_body + 3).expect("пакет");
+        assert_eq!(p.kind, 200);
+        // Смещение в теле первого пакета.
+        let p = packet_containing(&s, s.packets[0].body).expect("пакет");
+        assert_eq!(p.kind, 100);
+        // Между пакетами и после конца — пакета нет.
+        assert!(packet_containing(&s, buf.len() + 10).is_none());
+        assert!(packet_containing(&scan(&[]), 0).is_none());
+    }
+
+    #[test]
+    fn packet_containing_finds_every_byte_of_a_packet() {
+        let mut buf = Vec::new();
+        buf.extend(packet(300, &[7; 32]));
+        let s = scan(&buf);
+        let p = s.packets[0];
+        for off in p.offset..p.body + p.len {
+            let found = packet_containing(&s, off).expect("пакет");
+            assert_eq!(found.kind, 300);
+            assert_eq!(found.offset, p.offset);
+        }
     }
 }
