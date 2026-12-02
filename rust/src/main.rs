@@ -26,6 +26,7 @@ mod reports;
 mod sessions;
 mod skill_names;
 mod tables;
+mod theme;
 mod time;
 mod timeline;
 mod tray;

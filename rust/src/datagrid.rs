@@ -15,15 +15,17 @@ pub const PAD: f32 = 12.0;
 pub const HEADER_H: f32 = 32.0;
 pub const ROW_H: f32 = 26.0;
 
-pub const BG: Color32 = Color32::from_rgb(20, 23, 31);
-pub const HEAD_BG: Color32 = Color32::from_rgb(31, 36, 48);
-pub const ZEBRA: Color32 = Color32::from_rgb(24, 28, 37);
-pub const HOVER: Color32 = Color32::from_rgb(34, 42, 56);
-pub const SELECTED: Color32 = Color32::from_rgb(38, 68, 112);
-pub const TEXT: Color32 = Color32::from_rgb(226, 231, 240);
-pub const TEXT_DIM: Color32 = Color32::from_rgb(150, 160, 178);
-pub const LINE: Color32 = Color32::from_rgb(46, 53, 68);
-pub const ACCENT: Color32 = Color32::from_rgb(96, 165, 250);
+// Цвета таблицы — из общей темы (theme.rs). Названия оставлены прежними:
+// на них ссылается gui.rs.
+pub const BG: Color32 = crate::theme::GRID_BG;
+pub const HEAD_BG: Color32 = crate::theme::GRID_HEAD;
+pub const ZEBRA: Color32 = crate::theme::GRID_ZEBRA;
+pub const HOVER: Color32 = crate::theme::TILE_HOVER;
+pub const SELECTED: Color32 = crate::theme::GRID_SELECTED;
+pub const TEXT: Color32 = crate::theme::TEXT;
+pub const TEXT_DIM: Color32 = crate::theme::MUTED;
+pub const LINE: Color32 = crate::theme::CARD_BORDER;
+pub const ACCENT: Color32 = crate::theme::ACCENT;
 
 /// Настройки вида таблицы. Сохраняются по имени таблицы, чтобы пользователь
 /// один раз подстроил колонки под себя — и они остались после перезапуска.

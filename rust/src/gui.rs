@@ -7,23 +7,19 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::Duration;
 
-use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
+use eframe::egui::{self, Align2, Color32, FontId, RichText, Stroke, Vec2};
 
 use crate::{
     actions, chat, clientlogs, csv, damage, datagrid, db, faction, fmt, history, monitor, monsters,
-    reports, sessions, skill_names, time, workspace,
+    reports, sessions, skill_names, theme, time, workspace,
 };
 
-const ACCENT: Color32 = Color32::from_rgb(96, 165, 250);
-const BG: Color32 = Color32::from_rgb(13, 15, 21);
-const CARD: Color32 = Color32::from_rgb(22, 26, 35);
-const CARD_BORDER: Color32 = Color32::from_rgb(48, 54, 68);
-const TILE: Color32 = Color32::from_rgb(30, 35, 47);
-const HEADING: Color32 = Color32::from_rgb(238, 243, 252);
-const MUTED: Color32 = Color32::from_rgb(150, 160, 178);
-const GOOD: Color32 = Color32::from_rgb(90, 200, 130);
-const WARN: Color32 = Color32::from_rgb(255, 190, 80);
-const BAD: Color32 = Color32::from_rgb(240, 120, 120);
+// Все краски, отступы и радиусы — из общей темы (theme.rs). Здесь только
+// смысловые имена, чтобы не искать определения по всему файлу.
+use theme::{
+    mix, tint, ACCENT, ACCENT_2, BAD, CARD, CARD_BORDER, FAINT, GAP, GOOD, HEADING, INFO, MUTED,
+    NAV, PAD, R_CARD, R_CTRL, R_PILL, TILE, TILE_HOVER, TEXT, WARN,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -252,31 +248,8 @@ pub fn run() -> Result<(), String> {
         "PWtool",
         options,
         Box::new(|cc| {
-            let mut visuals = egui::Visuals::dark();
-            visuals.panel_fill = BG;
-            visuals.window_fill = CARD;
-            visuals.extreme_bg_color = Color32::from_rgb(10, 12, 17);
-            visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(25, 28, 36);
-            visuals.widgets.inactive.bg_fill = Color32::from_rgb(39, 44, 56);
-            visuals.widgets.hovered.bg_fill = Color32::from_rgb(53, 61, 77);
-            visuals.widgets.active.bg_fill = Color32::from_rgb(58, 100, 162);
-            visuals.selection.bg_fill = Color32::from_rgb(45, 90, 150);
-            visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(65, 73, 90));
-            visuals.hyperlink_color = ACCENT;
-            visuals.faint_bg_color = TILE;
-            cc.egui_ctx.set_visuals(visuals);
-            cc.egui_ctx.style_mut_of(egui::Theme::Dark, |s| {
-                s.text_styles
-                    .insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
-                s.text_styles
-                    .insert(egui::TextStyle::Heading, egui::FontId::proportional(20.0));
-                s.text_styles
-                    .insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
-                s.text_styles
-                    .insert(egui::TextStyle::Monospace, egui::FontId::monospace(12.0));
-                s.spacing.item_spacing = Vec2::new(8.0, 5.0);
-                s.spacing.button_padding = Vec2::new(11.0, 5.0);
-            });
+            // Всю палитру, шрифты и отступы задаёт тема (theme.rs).
+            theme::install(&cc.egui_ctx);
             Ok(Box::new(App::new()) as Box<dyn eframe::App>)
         }),
     )
@@ -1883,17 +1856,29 @@ impl eframe::App for App {
         egui::Panel::top("head").show(ui, |ui| {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.add_space(10.0);
-                ui.label(RichText::new("◈").size(22.0).color(ACCENT));
-                ui.add_space(2.0);
-                ui.vertical(|ui| {
-                    ui.label(RichText::new("PWtool").size(17.0).strong().color(HEADING));
-                    ui.label(
-                        RichText::new("перехват и разбор Perfect World")
-                            .small()
-                            .color(MUTED),
-                    );
-                });
+                ui.add_space(12.0);
+                // Быстрый переход по главным разделам.
+                for (icon, title, tab) in [
+                    ("◉", "Захват", Tab::Capture),
+                    ("✧", "Расшифровка", Tab::Analyze),
+                    ("▧", "Разборы", Tab::Analysis),
+                ] {
+                    let active = self.tab == tab;
+                    let b = egui::Button::new(
+                        RichText::new(format!("{}  {}", icon, title))
+                            .strong()
+                            .color(if active { ACCENT } else { TEXT }),
+                    )
+                    .fill(if active { tint(ACCENT, 34) } else { TILE })
+                    .stroke(Stroke::new(
+                        1.0,
+                        if active { tint(ACCENT, 120) } else { CARD_BORDER },
+                    ))
+                    .corner_radius(R_CTRL);
+                    if ui.add(b).clicked() {
+                        self.tab = tab;
+                    }
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button("+").on_hover_text("Крупнее").clicked() {
                         self.zoom = (self.zoom + 0.1).min(1.3);
@@ -1916,12 +1901,6 @@ impl eframe::App for App {
                         ctx.set_zoom_factor(self.zoom);
                     }
                     ui.add_space(6.0);
-                    if ui.button("⌂  Обзор").clicked() {
-                        self.tab = Tab::Overview;
-                    }
-                    if ui.button("▧  Разборы").clicked() {
-                        self.tab = Tab::Analysis;
-                    }
                     Self::pill(
                         ui,
                         if self.busy {
@@ -1931,7 +1910,12 @@ impl eframe::App for App {
                         },
                         if self.busy { WARN } else { GOOD },
                     );
-                    ui.label(RichText::new(workspace::root_text()).small().color(MUTED));
+                    ui.label(
+                        RichText::new(workspace::root_text())
+                            .small()
+                            .monospace()
+                            .color(FAINT),
+                    );
                 });
             });
             ui.add_space(6.0);
@@ -1941,71 +1925,86 @@ impl eframe::App for App {
         let rect = ctx.content_rect();
         let compact = rect.width() < 1180.0 || rect.height() < 780.0;
         let nav_w = if compact { 188.0 } else { 224.0 };
-        egui::Panel::left("nav").exact_size(nav_w).show(ui, |ui| {
-            let btn_h = if compact { 32.0 } else { 38.0 };
-            ui.add_space(10.0);
-            ui.label(RichText::new("РАБОЧЕЕ ПРОСТРАНСТВО").small().color(MUTED));
-            ui.add_space(4.0);
-            let overview = egui::Button::new(RichText::new("⌂   Обзор возможностей").strong())
-                .fill(if self.tab == Tab::Overview {
-                    Color32::from_rgb(36, 72, 124)
-                } else {
-                    Color32::from_rgb(28, 32, 42)
-                })
-                .min_size(Vec2::new(nav_w - 20.0, btn_h));
-            if ui.add(overview).clicked() {
+        egui::Panel::left("nav")
+            .frame(egui::Frame::new().fill(NAV).inner_margin(0.0))
+            .exact_size(nav_w)
+            .show(ui, |ui| {
+            let btn_h = if compact { 32.0 } else { 36.0 };
+            let item_w = nav_w - 24.0;
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("◈").size(15.0).color(ACCENT));
+                ui.add_space(6.0);
+                ui.label(RichText::new("PWtool").size(15.0).strong().color(HEADING));
+            });
+            ui.add_space(12.0);
+
+            Self::nav_group(ui, "РАБОТА");
+            if Self::nav_item(
+                ui,
+                "⌂",
+                "Обзор",
+                "Все возможности программы на одной странице",
+                self.tab == Tab::Overview,
+                item_w,
+                btn_h,
+                ACCENT,
+            ) {
                 self.tab = Tab::Overview;
             }
-            ui.add_space(10.0);
-            ui.label(RichText::new("ПУТЬ: ОТ ЗАХВАТА К РАЗБОРУ").small().color(MUTED));
-            ui.add_space(2.0);
-            for (n, tab, icon, title, hint) in [
-                (1, Tab::Capture, "◉", "Захват", "запись порта 29000 сразу с разбором"),
-                (2, Tab::Analyze, "✧", "Расшифровка", "ключи, RC4/MPPC, pcap/pcapng"),
-                (3, Tab::Analysis, "▧", "Разборы", "любой разбор выбранной записи"),
-                (4, Tab::ClientLogs, "▤", "Логи клиента", "журналы игры и бои FightStat"),
+            for (tab, icon, title, hint, color) in [
+                (Tab::Capture, "◉", "Захват", "запись порта 29000 сразу с разбором", ACCENT),
+                (
+                    Tab::Analyze,
+                    "✧",
+                    "Расшифровка",
+                    "ключи, RC4/MPPC, pcap/pcapng",
+                    ACCENT,
+                ),
+                (
+                    Tab::Analysis,
+                    "▧",
+                    "Разборы",
+                    "любой разбор выбранной записи",
+                    ACCENT_2,
+                ),
             ] {
-                let active = self.tab == tab;
-                let btn = egui::Button::new(RichText::new(format!("{}  {}", icon, title)).strong())
-                    .fill(if active {
-                        Color32::from_rgb(36, 72, 124)
-                    } else {
-                        Color32::from_rgb(28, 32, 42)
-                    })
-                    .min_size(Vec2::new(nav_w - 20.0, btn_h))
-                    .stroke(Stroke::new(
-                        1.0,
-                        if active { ACCENT } else { CARD_BORDER },
-                    ));
-                if ui.add(btn).clicked() {
+                if Self::nav_item(ui, icon, title, hint, self.tab == tab, item_w, btn_h, color) {
                     self.tab = tab;
                 }
-                if !compact {
-                    ui.label(RichText::new(format!("{}    {}", n, hint)).small().color(MUTED));
-                }
-                ui.add_space(2.0);
-            }
-            ui.add_space(6.0);
-            let settings = egui::Button::new(RichText::new("⚙   Настройки").strong())
-                .fill(if self.tab == Tab::Settings {
-                    Color32::from_rgb(36, 72, 124)
-                } else {
-                    Color32::from_rgb(28, 32, 42)
-                })
-                .min_size(Vec2::new(nav_w - 20.0, btn_h));
-            if ui.add(settings).clicked() {
-                self.tab = Tab::Settings;
-            }
-            if !compact {
-                ui.label(
-                    RichText::new(                    "5    трей, вид окна").small().color(MUTED),
-                );
             }
 
-            ui.add_space(8.0);
+            ui.add_space(10.0);
+            Self::nav_group(ui, "ДАННЫЕ");
+            if Self::nav_item(
+                ui,
+                "▤",
+                "Логи клиента",
+                "журналы elementclient и бои FightStat",
+                self.tab == Tab::ClientLogs,
+                item_w,
+                btn_h,
+                INFO,
+            ) {
+                self.tab = Tab::ClientLogs;
+            }
+            if Self::nav_item(
+                ui,
+                "⚙",
+                "Настройки",
+                "трей, вид окна, масштаб интерфейса",
+                self.tab == Tab::Settings,
+                item_w,
+                btn_h,
+                MUTED,
+            ) {
+                self.tab = Tab::Settings;
+            }
+
+            ui.add_space(14.0);
             ui.separator();
-            ui.add_space(6.0);
-            ui.label(RichText::new("СОСТОЯНИЕ").small().color(MUTED));
+            ui.add_space(8.0);
+            Self::nav_group(ui, "СОСТОЯНИЕ");
             let admin = self.pcap.admin;
             let adapters = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
             Self::status_row(
@@ -2047,24 +2046,35 @@ impl eframe::App for App {
             );
         });
 
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.add_space(5.0);
-            ui.horizontal(|ui| {
-                ui.add_space(12.0);
-                ui.label(RichText::new("●").color(if self.busy { WARN } else { GOOD }));
-                let last = self
-                    .log
-                    .last()
-                    .map(String::as_str)
-                    .unwrap_or("готов к работе");
-                ui.label(RichText::new(last).small().color(HEADING));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new("свой pwcap · без Npcap").small().color(MUTED));
-                    ui.add_space(12.0);
+        egui::Panel::bottom("status")
+            .frame(
+                egui::Frame::new()
+                    .fill(NAV)
+                    .inner_margin(egui::Margin::symmetric(14, 5)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (dot, _) = ui.allocate_exact_size(Vec2::new(9.0, 9.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 4.0, if self.busy { WARN } else { GOOD });
+                    let last = self
+                        .log
+                        .last()
+                        .map(String::as_str)
+                        .unwrap_or("готов к работе");
+                    ui.label(RichText::new(last).color(HEADING));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            RichText::new("свой pwcap · без Npcap").small().color(FAINT),
+                        );
+                        ui.add_space(8.0);
+                        Self::badge(
+                            ui,
+                            if self.busy { "работает" } else { "готов" },
+                            if self.busy { WARN } else { GOOD },
+                        );
+                    });
                 });
             });
-            ui.add_space(5.0);
-        });
 
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical()
@@ -2089,28 +2099,47 @@ impl App {
     /// Заголовок экрана: крупный смысл + одна строка пояснения.
     fn screen_header(ui: &mut egui::Ui, icon: &str, title: &str, subtitle: &str) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(icon).size(23.0).color(ACCENT));
-            ui.add_space(2.0);
+            egui::Frame::new()
+                .fill(tint(ACCENT, 26))
+                .corner_radius(R_CTRL + 1.0)
+                .inner_margin(egui::Margin::symmetric(9, 7))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(icon).size(19.0).color(ACCENT));
+                });
+            ui.add_space(3.0);
             ui.vertical(|ui| {
-                ui.label(RichText::new(title).size(20.0).strong().color(HEADING));
-                ui.label(RichText::new(subtitle).small().color(MUTED));
+                ui.label(RichText::new(title).size(21.0).strong().color(HEADING));
+                ui.label(RichText::new(subtitle).color(MUTED));
             });
         });
-        ui.add_space(10.0);
+        ui.add_space(9.0);
+        ui.separator();
+        ui.add_space(4.0);
     }
 
-    /// Компактная плашка статуса с точкой.
+    /// Плашка статуса: цветная точка и подпись на подложке цвета состояния.
     fn pill(ui: &mut egui::Ui, text: &str, color: Color32) {
         egui::Frame::new()
-            .fill(TILE)
-            .corner_radius(999.0)
-            .inner_margin(egui::Margin::symmetric(10, 3))
-            .stroke(Stroke::new(1.0, color))
+            .fill(tint(color, 26))
+            .corner_radius(R_PILL)
+            .inner_margin(egui::Margin::symmetric(10, 4))
+            .stroke(Stroke::new(1.0, tint(color, 110)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("●").size(9.0).color(color));
                     ui.label(RichText::new(text).small().strong().color(color));
                 });
+            });
+    }
+
+    /// Маленький чип-значок: короткая подпись на подложке.
+    fn badge(ui: &mut egui::Ui, text: &str, color: Color32) {
+        egui::Frame::new()
+            .fill(tint(color, 30))
+            .corner_radius(R_PILL)
+            .inner_margin(egui::Margin::symmetric(8, 2))
+            .show(ui, |ui| {
+                ui.label(RichText::new(text).size(11.0).strong().color(color));
             });
     }
 
@@ -2122,7 +2151,113 @@ impl App {
                 ui.label(RichText::new(value).small().strong().color(color));
             });
         });
-        ui.add_space(1.0);
+        ui.add_space(2.0);
+    }
+
+    /// Полоса прогресса с цветом по доле: зелёный — почти всё, красный — почти ничего.
+    fn progress(ui: &mut egui::Ui, fraction: f32, color: Color32) {
+        let f = fraction.clamp(0.0, 1.0);
+        ui.add(
+            egui::ProgressBar::new(f)
+                .desired_width(ui.available_width())
+                .desired_height(7.0)
+                .fill(color)
+                .show_percentage(false)
+                .animate(false),
+        );
+    }
+
+    /// Пустое состояние: иконка, заголовок и подсказка, что делать дальше.
+    fn empty_state(ui: &mut egui::Ui, icon: &str, title: &str, hint: &str) {
+        egui::Frame::new()
+            .fill(TILE)
+            .corner_radius(R_CARD)
+            .inner_margin(egui::Margin::symmetric(18, 24))
+            .stroke(Stroke::new(1.0, CARD_BORDER))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new(icon).size(30.0).color(tint(ACCENT, 150)));
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(title).size(15.0).strong().color(HEADING));
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(hint).color(MUTED));
+                });
+            });
+    }
+
+    /// Пункт боковой навигации: свой прямоугольник, чтобы видеть наведение
+    /// и выбранный раздел. Рисуем вручную — стандартная кнопка не умеет
+    /// «плоский» фон с подсветкой выбора.
+    fn nav_item(
+        ui: &mut egui::Ui,
+        icon: &str,
+        title: &str,
+        hint: &str,
+        active: bool,
+        width: f32,
+        height: f32,
+        color: Color32,
+    ) -> bool {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click());
+        let fill = if active {
+            tint(color, 40)
+        } else if resp.hovered() {
+            TILE_HOVER
+        } else {
+            Color32::TRANSPARENT
+        };
+        ui.painter().rect_filled(rect, R_CTRL, fill);
+        if active {
+            let bar = egui::Rect::from_min_size(
+                rect.min + Vec2::new(0.0, 7.0),
+                Vec2::new(3.0, (height - 14.0).max(4.0)),
+            );
+            ui.painter().rect_filled(bar, 2.0, color);
+        }
+        let mid = rect.center().y;
+        let icon_color = if active { color } else { MUTED };
+        let title_color = if active { HEADING } else { TEXT };
+        ui.painter().text(
+            rect.min + Vec2::new(10.0, mid),
+            Align2::LEFT_CENTER,
+            icon,
+            FontId::proportional(14.0),
+            icon_color,
+        );
+        ui.painter().text(
+            rect.min + Vec2::new(33.0, mid),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(13.5),
+            title_color,
+        );
+        if !hint.is_empty() {
+            resp.on_hover_text(hint.to_owned());
+        }
+        resp.clicked()
+    }
+
+    /// Кнопка-вкладка: выбранная подсвечена подложкой и цветом акцента.
+    fn tab_button(ui: &mut egui::Ui, icon: &str, title: &str, active: bool) -> bool {
+        let btn = egui::Button::new(
+            RichText::new(format!("{}  {}", icon, title))
+                .strong()
+                .color(if active { ACCENT } else { TEXT }),
+        )
+        .fill(if active { tint(ACCENT, 38) } else { TILE })
+        .stroke(Stroke::new(
+            1.0,
+            if active { tint(ACCENT, 130) } else { CARD_BORDER },
+        ))
+        .corner_radius(R_CTRL);
+        ui.add(btn).clicked()
+    }
+
+    /// Подпись группы в боковой панели.
+    fn nav_group(ui: &mut egui::Ui, title: &str) {
+        ui.label(RichText::new(title).size(10.5).color(FAINT));
+        ui.add_space(3.0);
     }
 
     /// Плитка возможности: название-кнопка + видимая подпись, для чего она.
@@ -2139,14 +2274,15 @@ impl App {
     ) -> bool {
         egui::Frame::new()
             .fill(TILE)
-            .corner_radius(8.0)
-            .inner_margin(egui::Margin::symmetric(10, 8))
+            .corner_radius(R_CTRL + 1.0)
+            .inner_margin(egui::Margin::symmetric(12, 10))
             .stroke(Stroke::new(1.0, CARD_BORDER))
             .show(ui, |ui| {
                 let b = egui::Button::new(RichText::new(format!("{}  {}", icon, title)).strong())
-                    .min_size(Vec2::new(ui.available_width(), 24.0))
-                    .fill(TILE)
-                    .stroke(Stroke::new(0.0, CARD_BORDER));
+                    .min_size(Vec2::new(ui.available_width(), 26.0))
+                    .fill(mix(TILE, ACCENT, 0.12))
+                    .stroke(Stroke::new(1.0, CARD_BORDER))
+                    .corner_radius(R_CTRL);
                 let clicked = ui.add(b).on_hover_text(desc).clicked();
                 if clicked {
                     *current = target;
@@ -2154,7 +2290,7 @@ impl App {
                         *current_view = v;
                     }
                 }
-                ui.label(RichText::new(desc).small().color(MUTED));
+                ui.label(RichText::new(desc).color(MUTED));
                 clicked
             })
             .inner
@@ -2169,16 +2305,23 @@ impl App {
     fn card<R>(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
         let out = egui::Frame::new()
             .fill(CARD)
-            .corner_radius(12.0)
-            .inner_margin(14.0)
+            .corner_radius(R_CARD)
+            .inner_margin(PAD)
             .stroke(Stroke::new(1.0, CARD_BORDER))
             .show(ui, |ui| {
-                ui.label(RichText::new(title).size(16.0).strong().color(HEADING));
-                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let (bar, _) = ui.allocate_exact_size(Vec2::new(3.0, 17.0), egui::Sense::hover());
+                    ui.painter().rect_filled(bar, 2.0, ACCENT);
+                    ui.add_space(9.0);
+                    ui.label(RichText::new(title).size(15.0).strong().color(HEADING));
+                });
+                ui.add_space(7.0);
+                ui.separator();
+                ui.add_space(9.0);
                 body(ui)
             })
             .inner;
-        ui.add_space(12.0);
+        ui.add_space(GAP);
         out
     }
 
@@ -2187,12 +2330,12 @@ impl App {
     fn tile(ui: &mut egui::Ui, value: &str, caption: &str, color: Color32) {
         egui::Frame::new()
             .fill(TILE)
-            .corner_radius(8.0)
-            .inner_margin(egui::Margin::symmetric(10, 6))
+            .corner_radius(R_CTRL + 1.0)
+            .inner_margin(egui::Margin::symmetric(12, 9))
             .stroke(Stroke::new(1.0, CARD_BORDER))
             .show(ui, |ui| {
-                ui.label(RichText::new(value).size(16.0).strong().color(color));
-                ui.label(RichText::new(caption).small().color(MUTED));
+                ui.label(RichText::new(value).size(19.0).strong().color(color));
+                ui.label(RichText::new(caption).size(11.0).color(MUTED));
             });
     }
 
@@ -2383,31 +2526,64 @@ impl App {
             "От захвата трафика до таблиц, истории гильдии, разбора боя и чата. Выберите задачу или пройдите шаги по порядку.",
         );
 
-        Self::card(ui, "Главное", |ui| {
-            ui.columns(3, |cols| {
-                for (col, (value, caption, color)) in cols.iter_mut().zip([
-                    ("PWtool\\", "все файлы в одном месте", ACCENT),
-                    ("Ключи\\", "ключи сеансов и серверов", GOOD),
-                    ("pwcap", "свой захват, без Npcap", WARN),
-                ]) {
-                    col.vertical(|ui| Self::tile(ui, value, caption, color));
-                }
-            });
-            ui.add_space(8.0);
+        // ── Готовность: сразу видно, можно ли начинать захват ─────────
+        Self::card(ui, "Готовность к работе", |ui| {
+            let admin = self.pcap.admin;
+            let adapters = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
+            let keys = crate::keys::path().exists();
             ui.horizontal_wrapped(|ui| {
-                for (n, title, tab) in [
-                    (1, "Захват", Tab::Capture),
-                    (2, "Расшифровка", Tab::Analyze),
-                    (3, "Разборы", Tab::Analysis),
-                    (4, "Логи клиента", Tab::ClientLogs),
+                Self::badge(
+                    ui,
+                    if admin {
+                        "администратор: есть"
+                    } else {
+                        "нужны права администратора"
+                    },
+                    if admin { GOOD } else { WARN },
+                );
+                Self::badge(
+                    ui,
+                    &format!("адаптеров: {}", adapters),
+                    if adapters > 0 { GOOD } else { WARN },
+                );
+                Self::badge(
+                    ui,
+                    if keys {
+                        "ключи сеансов сохранены"
+                    } else {
+                        "ключей пока нет — нужен первый захват"
+                    },
+                    if keys { GOOD } else { INFO },
+                );
+            });
+            ui.add_space(12.0);
+            ui.label(RichText::new("Порядок работы").strong().color(HEADING));
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(
+                    "Первый раз начните запись ДО входа в игру — тогда поймается рукопожатие \
+                     и сохранится ключ. Дальше ключ берётся из кэша, перезаходить не нужно.",
+                )
+                .color(MUTED),
+            );
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                for (n, title, hint, tab) in [
+                    (1, "◉  Захват", "писать трафик 29000", Tab::Capture),
+                    (2, "✧  Расшифровка", "разобрать готовый файл", Tab::Analyze),
+                    (3, "▧  Разборы", "таблицы, бой, чат, отчёты", Tab::Analysis),
+                    (4, "▤  Логи клиента", "журналы игры и FightStat", Tab::ClientLogs),
                 ] {
-                    let b = egui::Button::new(format!("{}. {}", n, title))
-                        .min_size(Vec2::new(110.0, 24.0));
-                    if ui.add(b).clicked() {
+                    let b = egui::Button::new(RichText::new(title).strong())
+                        .min_size(Vec2::new(132.0, 30.0))
+                        .fill(mix(CARD, ACCENT, 0.16))
+                        .stroke(Stroke::new(1.0, CARD_BORDER))
+                        .corner_radius(R_CTRL);
+                    if ui.add(b).on_hover_text(hint).clicked() {
                         self.tab = tab;
                     }
                     if n < 4 {
-                        ui.label(RichText::new("→").small().color(MUTED));
+                        ui.label(RichText::new("→").color(FAINT));
                     }
                 }
             });
@@ -2724,8 +2900,14 @@ impl App {
             let running = self.stop.is_some();
             ui.horizontal(|ui| {
                 if !running {
-                    let b = egui::Button::new(RichText::new("●  Начать запись").strong())
-                        .fill(Color32::from_rgb(46, 120, 90));
+                    let b = egui::Button::new(
+                        RichText::new("●  Начать запись")
+                            .strong()
+                            .color(Color32::from_rgb(8, 20, 14)),
+                    )
+                    .fill(GOOD)
+                    .stroke(Stroke::new(0.0, GOOD))
+                    .corner_radius(R_CTRL);
                     let r = ui.add_enabled(!self.busy, b).on_hover_text(
                         "Начните запись до входа в игру — так поймается рукопожатие и ключ сохранится в keys.txt",
                     );
@@ -2733,8 +2915,14 @@ impl App {
                         self.start_capture();
                     }
                 } else {
-                    let b = egui::Button::new(RichText::new("■  Остановить").strong())
-                        .fill(Color32::from_rgb(160, 65, 65));
+                    let b = egui::Button::new(
+                        RichText::new("■  Остановить")
+                            .strong()
+                            .color(Color32::from_rgb(24, 8, 8)),
+                    )
+                    .fill(BAD)
+                    .stroke(Stroke::new(0.0, BAD))
+                    .corner_radius(R_CTRL);
                     if ui.add(b).clicked() {
                         if let Some(f) = &self.stop {
                             f.store(false, Ordering::SeqCst);
@@ -2761,12 +2949,16 @@ impl App {
                 .color(MUTED),
             );
             if !self.capture_file.is_empty() {
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new(format!("файл записи: {}", self.capture_file))
-                        .small()
-                        .color(ACCENT),
-                );
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("файл записи").color(MUTED));
+                    ui.label(
+                        RichText::new(self.capture_file.clone())
+                            .small()
+                            .monospace()
+                            .color(ACCENT),
+                    );
+                });
             }
         });
 
@@ -2937,8 +3129,13 @@ impl App {
                     egui::TextEdit::singleline(&mut self.probe_process)
                         .hint_text("elementclient.exe"),
                 );
-                let b = egui::Button::new(RichText::new("сделать снимок").strong())
-                    .fill(Color32::from_rgb(46, 120, 90));
+                let b = egui::Button::new(
+                    RichText::new("сделать снимок")
+                        .strong()
+                        .color(Color32::from_rgb(8, 20, 14)),
+                )
+                .fill(GOOD)
+                .corner_radius(R_CTRL);
                 if ui.add(b).clicked() {
                     self.start_probe();
                 }
@@ -3083,13 +3280,13 @@ impl App {
         // ── Список записей ──────────────────────────────────────────────
         Self::card(ui, "Записи", |ui| {
             if self.sessions.is_empty() {
-                ui.label(
-                    RichText::new(
-                        "Записей пока нет. Сделайте запись на вкладке «Захват» — папка \
-                         создастся сама и всё разложится по ней.",
-                    )
-                    .small()
-                    .color(MUTED),
+                Self::empty_state(
+                    ui,
+                    "◉",
+                    "Записей пока нет",
+                    "Сделайте запись на вкладке «Захват» — папка создастся сама, \
+                     и всё разложится по ней. Можно и сразу разобрать готовый .pcap \
+                     на вкладке «Расшифровка».",
                 );
             } else {
                 // Список рисуем по снимку: иначе нельзя менять выбранную
@@ -3125,11 +3322,7 @@ impl App {
                             let btn = egui::Button::new(
                                 RichText::new(format!("{}   {}   {}", title, state, size)).strong(),
                             )
-                            .fill(if active {
-                                Color32::from_rgb(36, 72, 124)
-                            } else {
-                                Color32::from_rgb(28, 32, 42)
-                            })
+                            .fill(if active { tint(ACCENT, 42) } else { TILE })
                             .min_size(Vec2::new(ui.available_width(), 26.0));
                             if ui.add(btn).clicked() {
                                 self.select_session(i);
@@ -3209,20 +3402,8 @@ impl App {
                     AnalysisView::Coverage,
                     AnalysisView::History,
                 ] {
-                    let active = self.analysis_view == view;
-                    let btn = egui::Button::new(
-                        RichText::new(format!("{}  {}", view.icon(), view.title())).strong(),
-                    )
-                    .fill(if active {
-                        Color32::from_rgb(36, 72, 124)
-                    } else {
-                        Color32::from_rgb(28, 32, 42)
-                    })
-                    .stroke(Stroke::new(
-                        1.0,
-                        if active { ACCENT } else { CARD_BORDER },
-                    ));
-                    if ui.add(btn).clicked() {
+                    if Self::tab_button(ui, view.icon(), view.title(), self.analysis_view == view)
+                    {
                         self.analysis_view = view;
                     }
                 }
@@ -3711,7 +3892,29 @@ impl App {
                 .small()
                 .color(MUTED),
             );
-            ui.add_space(10.0);
+            ui.add_space(12.0);
+            // Главный показатель: сколько байт разобрано.
+            let parsed = c.parsed_percent() as f32 / 100.0;
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(format!("{:.1}%", parsed * 100.0))
+                            .size(26.0)
+                            .strong()
+                            .color(theme::level_color(parsed)),
+                    );
+                    ui.label(RichText::new("байт потока разобрано").color(MUTED));
+                });
+                ui.add_space(14.0);
+                ui.vertical(|ui| {
+                    Self::progress(ui, parsed, theme::level_color(parsed));
+                    ui.add_space(4.0);
+                    ui.label(
+                        RichText::new(c.headline()).color(MUTED),
+                    );
+                });
+            });
+            ui.add_space(14.0);
             // Полосы по категориям.
             let total = c.total.max(1) as f32;
             let bars: [(&str, usize, Color32); 3] = [
@@ -3733,11 +3936,7 @@ impl App {
                         egui::Vec2::new(ui.available_width() * 0.44, 16.0),
                         egui::Sense::hover(),
                     );
-                    ui.painter().rect_filled(
-                        rect,
-                        3.0,
-                        Color32::from_rgb(38, 42, 52),
-                    );
+                    ui.painter().rect_filled(rect, 3.0, TILE);
                     let filled = egui::Rect::from_min_max(
                         rect.min,
                         egui::pos2(rect.min.x + rect.width() * frac, rect.max.y),
@@ -3881,8 +4080,13 @@ impl App {
                 }
             });
             ui.add_space(12.0);
-            let b = egui::Button::new(RichText::new("✧  Расшифровать и собрать таблицы").strong())
-                .fill(Color32::from_rgb(46, 100, 160));
+            let b = egui::Button::new(
+                RichText::new("✧  Расшифровать и собрать таблицы")
+                    .strong()
+                    .color(Color32::from_rgb(8, 14, 24)),
+            )
+            .fill(ACCENT)
+            .corner_radius(R_CTRL);
             let r = ui
                 .add_enabled(!self.busy && !self.pcap_file.is_empty(), b)
                 .on_hover_text("Ключи берутся из рукопожатия или из keys.txt; результат — s2c.bin, c2s.bin, CSV и dump");
@@ -4028,8 +4232,13 @@ impl App {
             );
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                let b = egui::Button::new(RichText::new("Найти в s2c.bin").strong())
-                    .fill(Color32::from_rgb(46, 100, 160));
+                let b = egui::Button::new(
+                    RichText::new("Найти в s2c.bin")
+                        .strong()
+                        .color(Color32::from_rgb(8, 14, 24)),
+                )
+                .fill(ACCENT)
+                .corner_radius(R_CTRL);
                 if ui.add_enabled(!self.busy, b).clicked() {
                     self.start_scan();
                 }
@@ -4322,8 +4531,11 @@ impl App {
                 if ui.button("из результата").clicked() {
                     self.dmg_dir = self.out_dir.clone();
                 }
-                let b = egui::Button::new(RichText::new("Разобрать").strong())
-                    .fill(Color32::from_rgb(46, 100, 160));
+                let b = egui::Button::new(
+                    RichText::new("Разобрать").strong().color(Color32::from_rgb(8, 14, 24)),
+                )
+                .fill(ACCENT)
+                .corner_radius(R_CTRL);
                 if ui
                     .add_enabled(!self.busy && !self.dmg_dir.is_empty(), b)
                     .clicked()
@@ -4629,8 +4841,11 @@ impl App {
                 if ui.button("из Разбора боя").clicked() {
                     self.chat_path = chat::default_path().to_string_lossy().into_owned();
                 }
-                let b = egui::Button::new(RichText::new("Загрузить").strong())
-                    .fill(Color32::from_rgb(46, 100, 160));
+                let b = egui::Button::new(
+                    RichText::new("Загрузить").strong().color(Color32::from_rgb(8, 14, 24)),
+                )
+                .fill(ACCENT)
+                .corner_radius(R_CTRL);
                 if ui.add_enabled(!self.chat_path.is_empty(), b).clicked() {
                     let p = PathBuf::from(&self.chat_path);
                     self.load_chat(&p);
@@ -5369,30 +5584,70 @@ impl App {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     if indices.is_empty() {
-                        ui.label(
-                            RichText::new(
-                                "Разборов нет или фильтр ничего не нашёл. Сохраните разбор на шагах «История», «Бой» или «Чат».",
-                            )
-                            .color(MUTED),
+                        Self::empty_state(
+                            ui,
+                            "▧",
+                            "Разборов нет",
+                            "Сохраните разбор на шагах «История», «Бой» или «Чат» — \
+                             файл появится здесь сразу.",
                         );
                     }
                     for i in &indices {
                         let r = &self.reports[*i];
-                        let line = format!(
-                            "{}  {} · {} — {}  [{} · {} КБ]",
+                        let selected = self.report_sel == Some(*i);
+                        // Строка-списком: слева значок типа, потом имя,
+                        // справа — папка, размер и время.
+                        let (rect, resp) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width(), 30.0),
+                            egui::Sense::click(),
+                        );
+                        let fill = if selected {
+                            tint(ACCENT, 38)
+                        } else if resp.hovered() {
+                            TILE_HOVER
+                        } else {
+                            Color32::TRANSPARENT
+                        };
+                        ui.painter().rect_filled(rect, R_CTRL, fill);
+                        let kind_color = match r.kind {
+                            reports::Kind::Markdown => ACCENT,
+                            reports::Kind::Csv => GOOD,
+                            reports::Kind::Pdf => BAD,
+                        };
+                        let mid = rect.center().y;
+                        let font = FontId::proportional(13.0);
+                        let small = FontId::proportional(11.5);
+                        ui.painter().text(
+                            rect.min + Vec2::new(8.0, mid),
+                            Align2::LEFT_CENTER,
                             r.kind.icon(),
-                            time::format_datetime(r.modified),
-                            r.name,
+                            FontId::proportional(13.0),
+                            kind_color,
+                        );
+                        ui.painter().text(
+                            rect.min + Vec2::new(28.0, mid),
+                            Align2::LEFT_CENTER,
+                            r.name.clone(),
+                            font.clone(),
+                            if selected { HEADING } else { TEXT },
+                        );
+                        let right = format!(
+                            "{} · {} · {} КБ",
                             r.source,
-                            r.brief,
+                            time::format_datetime(r.modified),
                             r.size / 1024
                         );
-                        let resp = ui
-                            .selectable_label(self.report_sel == Some(*i), line)
-                            .on_hover_text(r.path.to_string_lossy());
+                        ui.painter().text(
+                            egui::Pos2::new(rect.max.x - 10.0, mid),
+                            Align2::RIGHT_CENTER,
+                            right,
+                            small,
+                            FAINT,
+                        );
                         if resp.clicked() {
                             clicked = Some(*i);
                         }
+                        resp.on_hover_text(r.path.to_string_lossy());
                     }
                 });
             if let Some(i) = clicked {
