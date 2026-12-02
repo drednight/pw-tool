@@ -95,6 +95,13 @@ button.flat:hover{background:var(--tile);color:var(--text)}
 .tabs a{padding:5px 12px;border-radius:var(--r-ctrl);background:transparent;color:var(--muted);text-decoration:none;font-size:12.5px;border:1px solid transparent}
 .tabs a:hover{background:var(--tile);color:var(--text)}
 .tabs a.on{background:var(--tile-hover);border-color:var(--border-strong);color:var(--text);font-weight:600}
+.steps{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+.stp{display:flex;align-items:flex-start;gap:10px}
+.stp .ok{color:var(--good);font-size:15px;line-height:1.2;flex:none}
+.stp .no{color:var(--faint);font-size:15px;line-height:1.2;flex:none}
+.stp .tx{display:flex;flex-direction:column;gap:1px}
+.stp .tx b{font-size:13px;font-weight:600}
+.stp .tx em{font-style:normal;color:var(--muted);font-size:12px}
 
 /* Таблицы */
 table{width:100%;border-collapse:collapse;font-size:12.5px}
@@ -160,6 +167,33 @@ td .bar{width:3px;height:16px;border-radius:2px;display:inline-block;margin-righ
     </div>
 
     <div class="main">
+
+      <div class="tabs">
+        <a class="on">Сводка</a><a>События</a><a>Стоит посмотреть</a>
+        <a>Сравнение</a><a>Поиск</a>
+      </div>
+
+      <div class="card">
+        <h2>Мастер первой настройки</h2>
+        <div class="sub">Шаги с состоянием — Npcap не нужен, захват делает собственный pwcap</div>
+        <div class="steps">
+          <div class="stp"><span class="ok">✓</span><span class="tx"><b>Права администратора</b><em>есть</em></span></div>
+          <div class="stp"><span class="ok">✓</span><span class="tx"><b>Сетевые адаптеры</b><em>найдено адаптеров: 9</em></span></div>
+          <div class="stp"><span class="no">○</span><span class="tx"><b>Правило брандмауэра</b><em>не создано → Выбрать адаптер в разделе «Захват»</em></span></div>
+          <div class="stp"><span class="no">○</span><span class="tx"><b>Первая запись</b><em>записей: 0</em></span></div>
+          <div class="stp"><span class="no">○</span><span class="tx"><b>Ключ сеанса</b><em>ключей в кэше: 0</em></span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Что нового</h2>
+        <div class="tiles">
+          <div class="tile"><div class="v" style="color:var(--accent)">24</div><div class="c">записей</div></div>
+          <div class="tile"><div class="v" style="color:var(--good)">19</div><div class="c">расшифровано</div></div>
+          <div class="tile"><div class="v" style="color:var(--accent2)">19</div><div class="c">разборов</div></div>
+          <div class="tile"><div class="v" style="color:var(--muted)">1.8 ГБ</div><div class="c">занято</div></div>
+        </div>
+      </div>
 
       <div class="card">
         <h2>Покрытие расшифровки</h2>

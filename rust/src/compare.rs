@@ -271,13 +271,13 @@ pub fn markdown(a: &Snapshot, b: &Snapshot, d: &Difference) -> String {
 
 /// Статистика типов пакетов по нескольким записям.
 ///
-/// Показывает, как менялся протокол: если после обновления клиента появился
-/// новый тип — это видно сразу.
+/// Возвращает по каждому типу число пакетов в каждой записи (в том же
+/// порядке). Так видно, как менялся протокол: если после обновления клиента
+/// появился новый тип — это видно сразу.
 pub fn type_stats(dirs: &[std::path::PathBuf]) -> Vec<(u32, Vec<usize>)> {
     let mut per: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for (i, dir) in dirs.iter().enumerate() {
         let Some(s) = snapshot(dir) else {
-            per.entry(0).or_default().resize(i + 1, 0);
             continue;
         };
         for (t, c) in &s.type_counts {
@@ -287,6 +287,69 @@ pub fn type_stats(dirs: &[std::path::PathBuf]) -> Vec<(u32, Vec<usize>)> {
         }
     }
     per.into_iter().collect()
+}
+
+/// Сравнение типов пакетов между записями: что появилось, что исчезло.
+#[derive(Clone, Debug, Default)]
+pub struct TypeDelta {
+    /// Типы, которых не было в первой записи, но есть во второй.
+    pub appeared: Vec<u32>,
+    /// Типы, которые были в первой, но исчезли во второй.
+    pub vanished: Vec<u32>,
+    /// Типы, которых стало намного больше (тип и во сколько раз).
+    pub grew: Vec<(u32, f64)>,
+}
+
+/// Посчитать разницу типов между двумя записями.
+pub fn type_delta(a: &Snapshot, b: &Snapshot) -> TypeDelta {
+    let mut d = TypeDelta::default();
+    for (t, cb) in &b.type_counts {
+        match a.type_counts.get(t) {
+            None => d.appeared.push(*t),
+            Some(ca) if *ca > 0 && *cb * 2 >= *ca * 3 => {
+                d.grew.push((*t, *cb as f64 / *ca as f64));
+            }
+            _ => {}
+        }
+    }
+    for t in a.type_counts.keys() {
+        if !b.type_counts.contains_key(t) {
+            d.vanished.push(*t);
+        }
+    }
+    d.appeared.sort_unstable();
+    d.vanished.sort_unstable();
+    d.grew.sort_by(|x, y| y.1.partial_cmp(&x.1).unwrap_or(std::cmp::Ordering::Equal));
+    d.grew.truncate(20);
+    d
+}
+
+/// Таблица статистики типов по нескольким записям — для Markdown.
+pub fn type_stats_markdown(dirs: &[std::path::PathBuf], names: &[String]) -> String {
+    let stats = type_stats(dirs);
+    let mut s = String::from("# Типы пакетов по записям\n\n");
+    if stats.is_empty() {
+        s.push_str("Нет данных.\n");
+        return s;
+    }
+    s.push_str("| тип |");
+    for n in names {
+        s.push_str(&format!(" {} |", n));
+    }
+    s.push('\n');
+    s.push_str("|---|");
+    for _ in names {
+        s.push_str("---:|");
+    }
+    s.push('\n');
+    for (t, counts) in &stats {
+        s.push_str(&format!("| {} |", t));
+        for c in counts {
+            s.push_str(&format!(" {} |", c));
+        }
+        s.push('\n');
+    }
+    s
 }
 
 #[cfg(test)]
@@ -349,5 +412,30 @@ mod tests {
     #[test]
     fn snapshot_of_missing_dir_is_none() {
         assert!(snapshot(Path::new("/нет/такой/папки")).is_none());
+    }
+
+    #[test]
+    fn type_delta_finds_appeared_and_vanished() {
+        let a = snap("a", &[(1, 10), (2, 5)], None);
+        let b = snap("b", &[(1, 10), (3, 7)], None);
+        let d = type_delta(&a, &b);
+        assert_eq!(d.appeared, vec![3]);
+        assert_eq!(d.vanished, vec![2]);
+        assert!(d.grew.is_empty());
+    }
+
+    #[test]
+    fn type_delta_reports_growth() {
+        let a = snap("a", &[(1, 10)], None);
+        let b = snap("b", &[(1, 40)], None);
+        let d = type_delta(&a, &b);
+        assert_eq!(d.grew.len(), 1);
+        assert_eq!(d.grew[0].0, 1);
+        assert!((d.grew[0].1 - 4.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn type_stats_of_empty_list_is_empty() {
+        assert!(type_stats(&[]).is_empty());
     }
 }

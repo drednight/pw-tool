@@ -44,10 +44,27 @@ pub struct CachedKey {
     pub key_s: [u8; 16],
     pub cli_seq: u32,
     pub srv_seq: u32,
+    /// Отпечаток сервера: строка `адрес:порт`, к которому шло подключение.
+    ///
+    /// Нужен, чтобы при смене сервера старый ключ не применялся молча: у
+    /// другого сервера другой ключ, и подстановка чужого ключа даёт мусор
+    /// вместо данных. Пустая строка — отпечаток неизвестен (старый формат).
+    pub server: String,
+}
+
+impl CachedKey {
+    /// Отпечаток сервера, если известен; иначе — адрес из соединения.
+    pub fn server_id(&self) -> String {
+        if self.server.is_empty() {
+            format!("{}:{}", Ipv4Addr::from(self.conn.dst), self.conn.dport)
+        } else {
+            self.server.clone()
+        }
+    }
 }
 
 /// Заголовок файла ключей: версия формата и пояснение полей.
-const HEADER: &str = "# PWtool keys v1 | conn=IP:порт-IP:порт | kc,ks=ключ по 16 байт (hex) | cs,ss=счётчики пакетов";
+const HEADER: &str = "# PWtool keys v1 | conn=IP:порт-IP:порт | kc,ks=ключ по 16 байт (hex) | cs,ss=счётчики пакетов | srv=отпечаток сервера (необязательно)";
 
 /// Канонический файл ключей.
 pub fn path() -> PathBuf {
@@ -130,6 +147,7 @@ fn parse(text: &str) -> Vec<CachedKey> {
             let mut conn = None;
             let (mut kc, mut ks) = ([0u8; 16], [0u8; 16]);
             let (mut cs, mut ss) = (0u32, 0u32);
+            let mut server = String::new();
             let mut complete = false;
             for part in line.split('|') {
                 let (k, v) = part.split_once('=')?;
@@ -161,6 +179,9 @@ fn parse(text: &str) -> Vec<CachedKey> {
                         ss = v.parse().ok()?;
                         complete = true;
                     }
+                    "srv" => {
+                        server = v.trim().to_string();
+                    }
                     _ => {}
                 }
             }
@@ -172,6 +193,7 @@ fn parse(text: &str) -> Vec<CachedKey> {
                     key_s: ks,
                     cli_seq: cs,
                     srv_seq: ss,
+                    server,
                 })
             } else {
                 None
@@ -182,7 +204,7 @@ fn parse(text: &str) -> Vec<CachedKey> {
 
 fn render(key: &CachedKey) -> String {
     let c = key.conn;
-    format!(
+    let mut out = format!(
         "conn={}:{}-{}:{}|kc={}|ks={}|cs={}|ss={}",
         Ipv4Addr::from(c.src),
         c.sport,
@@ -192,7 +214,11 @@ fn render(key: &CachedKey) -> String {
         hex(&key.key_s),
         key.cli_seq,
         key.srv_seq,
-    )
+    );
+    if !key.server.is_empty() {
+        out.push_str(&format!("|srv={}", key.server));
+    }
+    out
 }
 
 /// Сохранить ключ. Обновляет запись того же соединения, ничего не вытесняет,
@@ -326,7 +352,35 @@ mod tests {
             key_s: [0xcd; 16],
             cli_seq: 7,
             srv_seq: 9,
+            server: "10.0.0.2:29000".to_string(),
         }
+    }
+
+    #[test]
+    fn server_fingerprint_is_parsed_and_kept() {
+        let text = "conn=10.0.0.1:5000-10.0.0.2:29000|kc=abababababababababababababababab|\
+                    ks=cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd|cs=1|ss=2|srv=10.0.0.2:29000\n";
+        let keys = parse(text);
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].server, "10.0.0.2:29000");
+        assert_eq!(keys[0].server_id(), "10.0.0.2:29000");
+    }
+
+    #[test]
+    fn old_key_without_fingerprint_still_reads() {
+        let text = "conn=10.0.0.1:5000-10.0.0.2:29000|kc=abababababababababababababababab|\
+                    ks=cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd|cs=1|ss=2\n";
+        let keys = parse(text);
+        assert_eq!(keys.len(), 1);
+        assert!(keys[0].server.is_empty());
+        // Отпечаток неизвестен — берём адрес из соединения.
+        assert_eq!(keys[0].server_id(), "10.0.0.2:29000");
+    }
+
+    #[test]
+    fn render_includes_fingerprint() {
+        let line = render(&key());
+        assert!(line.contains("srv=10.0.0.2:29000"));
     }
 
     #[test]

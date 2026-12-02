@@ -137,6 +137,8 @@ fn help() {
   pwtool events [папка]            единая лента событий: удары, чат, по времени
   pwtool anomalies [папка]         что стоит посмотреть: повторы, всплески, потери
   pwtool quality [папка]           оценка расшифровки: 0..100 (честная, не «хорошо»)
+  pwtool recover <запись>          восстановить ключ для записи без рукопожатия
+                                   (перебор ключей из кэша и сдвига потока)
   pwtool probe [процесс] [N]       снимок памяти клиента ТОЛЬКО ЧТЕНИЕ: ID, имена,
                                    тип, уровень, HP; N — сколько снимков подряд
   pwtool check                     проверка окружения (pwcap, права, адаптеры, брандмауэр)
@@ -430,6 +432,28 @@ fn console(a: &[String]) -> Result<(), String> {
             let out = workspace::reports_dir().join("что_стоит_посмотреть.md");
             let _ = fs::write(&out, md);
             println!("отчёт: {}", out.display());
+        }
+        Some("recover") => {
+            // Восстановление ключа для записи без рукопожатия.
+            let raw = a.get(1).ok_or("нужна запись: папка или файл .pcap")?;
+            let path = PathBuf::from(raw);
+            let (pcap, dir) = if path.is_dir() {
+                let p = path.join(sessions::RAW_PCAP);
+                if !p.is_file() {
+                    return Err(format!("в папке {} нет исходной записи", path.display()));
+                }
+                (p, path)
+            } else {
+                let d = path.parent().map(|x| x.to_path_buf()).unwrap_or_default();
+                (path, d)
+            };
+            let out = actions::recover_key(&pcap, &dir)?;
+            for line in &out.lines {
+                println!("{}", line);
+            }
+            if !out.found {
+                println!("ключ восстановить не удалось");
+            }
         }
         Some("quality") => {
             // Оценка качества расшифровки записи.

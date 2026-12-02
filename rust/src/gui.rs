@@ -146,6 +146,10 @@ enum Job {
     Batch {
         report: batch::BatchReport,
     },
+    /// Восстановление ключа для записи без рукопожатия.
+    Recover {
+        outcome: actions::RecoverOutcome,
+    },
     Error(String),
 }
 
@@ -319,6 +323,10 @@ struct App {
     // Индексы записей для сравнения.
     compare_a: usize,
     compare_b: usize,
+    // Путь для восстановления ключа.
+    recover_path: String,
+    // Результат последнего восстановления.
+    recover_result: Vec<String>,
     hist_grid: datagrid::DataGrid,
     hist_action: String,
     // история, найденная прямо в трафике
@@ -484,6 +492,8 @@ impl App {
             search_done: false,
             compare_a: 0,
             compare_b: 1,
+            recover_path: String::new(),
+            recover_result: Vec::new(),
             hist_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
             hist_action: "все".into(),
             traffic_blocks: Vec::new(),
@@ -1113,6 +1123,21 @@ impl App {
                 self.say(format!("подробности: {}", dump.display()));
                 self.saved_report(&report, "каталог типов пакетов");
             }
+            Job::Recover { outcome } => {
+                self.busy = false;
+                self.recover_result = outcome.lines.clone();
+                for line in &outcome.lines {
+                    self.say(line.clone());
+                }
+                if outcome.found {
+                    self.say(format!(
+                        "ключ восстановлен, оценка {} из 100",
+                        outcome.score
+                    ));
+                } else {
+                    self.say("ключ восстановить не удалось");
+                }
+            }
             Job::Batch { report } => {
                 self.busy = false;
                 for line in report.summary() {
@@ -1178,6 +1203,43 @@ impl App {
                     break;
                 }
             }
+        });
+    }
+
+    /// Запустить восстановление ключа в фоне.
+    fn start_recover(&mut self) {
+        let raw = self.recover_path.trim().to_string();
+        if raw.is_empty() {
+            self.say("укажите запись: папку или файл .pcap");
+            return;
+        }
+        let path = PathBuf::from(&raw);
+        // Папка записи: ищем внутри исходный pcap.
+        let (pcap, dir) = if path.is_dir() {
+            let pcap = path.join(crate::sessions::RAW_PCAP);
+            if !pcap.is_file() {
+                self.say(format!("в папке {} нет исходной записи", path.display()));
+                return;
+            }
+            (pcap, path)
+        } else {
+            let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+            (path, dir)
+        };
+
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.busy = true;
+        self.recover_result.clear();
+        self.say("восстановление ключа ...");
+        std::thread::spawn(move || {
+            let outcome = actions::recover_key(&pcap, &dir).unwrap_or_else(|e| {
+                actions::RecoverOutcome {
+                    lines: vec![format!("ошибка: {}", e)],
+                    ..Default::default()
+                }
+            });
+            let _ = tx.send(Job::Recover { outcome });
         });
     }
 
@@ -4324,6 +4386,65 @@ impl App {
             "Расшифровка записи",
             "Шаг 3: ключи из рукопожатия или из keys.txt, RC4/MPPC и готовые файлы результата.",
         );
+        // Восстановление ключа, когда рукопожатия в записи нет.
+        Self::card(ui, "Восстановление ключа", |ui| {
+            ui.label(
+                RichText::new(
+                    "Запись началась с середины соединения — рукопожатия в ней нет, и обычная \
+                     расшифровка не сработает. Но ключ может лежать в кэше: программа переберёт \
+                     сдвиг ключевого потока и проверит, читается ли поток после него.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                let mut path = self.recover_path.clone();
+                let field_w = (ui.available_width() - 112.0).max(180.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut path)
+                        .desired_width(field_w)
+                        .hint_text("папка записи или файл .pcap"),
+                );
+                if ui.button("выбрать ...").clicked() {
+                    if let Some(p) = rfd::FileDialog::new()
+                        .set_directory(workspace::ensure_dir(&workspace::recordings()))
+                        .pick_file()
+                    {
+                        path = p.to_string_lossy().into_owned();
+                    }
+                }
+                self.recover_path = path;
+            });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let b = egui::Button::new(RichText::new("✧  Восстановить ключ").strong())
+                    .fill(mix(TILE, ACCENT_2, 0.16))
+                    .stroke(Stroke::new(1.0, CARD_BORDER))
+                    .corner_radius(R_CTRL);
+                if ui
+                    .add(b)
+                    .on_hover_text("Перебрать ключи из кэша и сдвиги; результат — оценка и расшифрованный поток")
+                    .clicked()
+                {
+                    self.start_recover();
+                }
+                ui.label(
+                    RichText::new(
+                        "Перебор идёт по ключам из keys.txt — ничего не подбирается вслепую.",
+                    )
+                    .small()
+                    .color(FAINT),
+                );
+            });
+            if !self.recover_result.is_empty() {
+                ui.add_space(8.0);
+                for line in &self.recover_result {
+                    ui.label(RichText::new(line).small().color(TEXT));
+                }
+            }
+        });
+
         Self::card(ui, "2. Расшифровка", |ui| {
             ui.label("Укажите сохранённый .pcap/.pcapng и папку для результата.");
             ui.add_space(10.0);
@@ -4710,6 +4831,51 @@ impl App {
                 }
             }
         });
+
+        // Статистика типов пакетов по нескольким записям: видно, как менялся
+        // протокол — например, после обновления клиента.
+        let dirs: Vec<PathBuf> = list.iter().map(|s| s.dir.clone()).collect();
+        let stats = compare::type_stats(&dirs);
+        if !stats.is_empty() {
+            Self::card(ui, "Типы пакетов по записям", |ui| {
+                ui.label(
+                    RichText::new(
+                        "Сколько пакетов каждого типа в каждой записи. Новый тип после \
+                         обновления клиента видно сразу.",
+                    )
+                    .small()
+                    .color(MUTED),
+                );
+                ui.add_space(8.0);
+                // Показываем самые частые типы — они и есть суть протокола.
+                let mut rows: Vec<(u32, Vec<usize>)> = stats.clone();
+                rows.sort_by(|a, b| b.1.iter().sum::<usize>().cmp(&a.1.iter().sum::<usize>()));
+                for (t, counts) in rows.iter().take(30) {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("тип {}", t))
+                                .small()
+                                .monospace()
+                                .color(ACCENT_2),
+                        );
+                        ui.add_space(10.0);
+                        for c in counts {
+                            ui.label(
+                                RichText::new(format!("{}", c)).small().monospace().color(TEXT),
+                            );
+                            ui.add_space(12.0);
+                        }
+                    });
+                }
+                if rows.len() > 30 {
+                    ui.label(
+                        RichText::new(format!("... и ещё {} типов", rows.len() - 30))
+                            .small()
+                            .color(FAINT),
+                    );
+                }
+            });
+        }
     }
 
     /// Поиск по всем записям сразу.

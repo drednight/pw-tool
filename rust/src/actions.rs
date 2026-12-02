@@ -383,6 +383,154 @@ fn write_time_map(path: &Path, map: &[(usize, f64)], t0: f64) {
     let _ = fs::write(path, out);
 }
 
+/// Итог восстановления ключа.
+#[derive(Clone, Debug, Default)]
+pub struct RecoverOutcome {
+    /// Человеческие строки для журнала.
+    pub lines: Vec<String>,
+    /// Найден ли ключ.
+    pub found: bool,
+    /// Оценка качества расшифровки: 0..=100.
+    pub score: u32,
+    /// Куда сохранён расшифрованный поток (если нашлось).
+    pub saved: Option<PathBuf>,
+}
+
+/// Восстановить ключ для записи, в которой нет рукопожатия.
+///
+/// Порядок работы:
+///   1. читаем запись и собираем соединения;
+///   2. для каждого соединения берём зашифрованные байты сервера;
+///   3. перебираем ключи из кэша и сдвиги ключевого потока;
+///   4. если после сдвига поток читается как GNET — ключ найден;
+///   5. расшифровываем весь поток и сохраняем рядом с записью.
+///
+/// Ничего не угадывается: сдвиг подтверждается только тем, что после него
+/// поток действительно разбирается.
+pub fn recover_key(pcap: &Path, dir: &Path) -> Result<RecoverOutcome, String> {
+    let mut out = RecoverOutcome::default();
+    let path = ascii_path(pcap).to_string_lossy().into_owned();
+    let magic = std::fs::read(&path)
+        .map(|b| b.iter().take(4).copied().collect::<Vec<u8>>())
+        .unwrap_or_default();
+
+    // Собираем соединения из записи.
+    let mut sessions: HashMap<net::ConnKey, Session> = HashMap::new();
+    let feed = |seg: net::TcpSeg, ts: f64, sessions: &mut HashMap<net::ConnKey, Session>| {
+        sessions
+            .entry(seg.conn)
+            .or_insert_with(|| Session::new(seg.conn))
+            .feed_at(seg, ts);
+    };
+
+    if magic == [0x0a, 0x0d, 0x0d, 0x0a] {
+        let mut rd = pwcap::pcapio::PcapNgReader::open(&path)
+            .map_err(|e| format!("{}: {}", pcap.display(), e))?;
+        loop {
+            match rd.next_packet() {
+                Ok(Some((ts, p))) => {
+                    let link = rd.linktype as i32;
+                    if let Some(seg) = net::parse_frame(&p, link) {
+                        feed(seg, ts, &mut sessions);
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => break,
+            }
+        }
+    } else {
+        let mut rd = pwcap::pcapio::PcapReader::open(&path)
+            .map_err(|e| format!("{}: {}", pcap.display(), e))?;
+        let link = rd.linktype as i32;
+        while let Ok(Some((ts, p))) = rd.next_packet() {
+            if let Some(seg) = net::parse_frame(&p, link) {
+                feed(seg, ts, &mut sessions);
+            }
+        }
+    }
+
+    if sessions.is_empty() {
+        return Err(format!(
+            "в {} нет соединений порта 29000",
+            pcap.display()
+        ));
+    }
+
+    // Ключи из кэша.
+    let cached = crate::keys::load();
+    if cached.is_empty() {
+        return Err("кэш ключей пуст — восстанавливать нечего".to_string());
+    }
+    out.lines.push(format!(
+        "соединений в записи: {}, ключей в кэше: {}",
+        sessions.len(),
+        cached.len()
+    ));
+
+    // Перебираем соединения: ищем то, где ключ подходит.
+    let mut ordered: Vec<&Session> = sessions.values().collect();
+    ordered.sort_by_key(|s| (s.conn.src, s.conn.sport, s.conn.dst, s.conn.dport));
+
+    for sess in &ordered {
+        let cipher = sess.encrypted_server();
+        if cipher.len() < 512 {
+            continue;
+        }
+        // Ключи этого же сервера — сначала, потом остальные.
+        let server = format!(
+            "{}:{}",
+            std::net::Ipv4Addr::from(sess.conn.dst),
+            sess.conn.dport
+        );
+        let mut mine: Vec<&crate::keys::CachedKey> = Vec::new();
+        let mut others: Vec<&crate::keys::CachedKey> = Vec::new();
+        for k in &cached {
+            if k.server_id() == server {
+                mine.push(k);
+            } else {
+                others.push(k);
+            }
+        }
+        for key in mine.iter().chain(others.iter()) {
+            // Максимальный сдвиг — разумный предел: больше 4 МБ ключевого
+            // потока до начала записи не бывает.
+            let max_skip = 4 * 1024 * 1024;
+            let Some((skip, score)) = crate::recover::find_server_skip(&key.key_s, &cipher, max_skip)
+            else {
+                continue;
+            };
+            out.lines.push(format!(
+                "ключ {} применён со сдвигом {} байт, оценка {} из 100",
+                key.server_id(),
+                skip,
+                score
+            ));
+            // Расшифровываем весь поток найденным ключом.
+            let mut rc = crate::crypto::Rc4::new(&key.key_s);
+            rc.skip(skip);
+            let plain = rc.crypt(&cipher);
+            let verdict = crate::integrity::check(&plain);
+            out.lines.push(verdict.report());
+            out.found = true;
+            out.score = verdict.score();
+
+            // Сохраняем поток рядом с записью.
+            let _ = fs::create_dir_all(dir);
+            let saved = dir.join("s2c_восстановленный.bin");
+            if let Err(e) = fs::write(&saved, &plain) {
+                out.lines.push(format!("поток не сохранён: {}", e));
+            } else {
+                out.lines.push(format!("поток сохранён: {}", saved.display()));
+                out.saved = Some(saved);
+            }
+            return Ok(out);
+        }
+    }
+
+    out.lines.push("подходящий ключ не найден".to_string());
+    Ok(out)
+}
+
 pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), String> {
     // pwcap: classic pcap + pcapNG, без Npcap.
     let path = ascii_path(pcap).to_string_lossy().into_owned();

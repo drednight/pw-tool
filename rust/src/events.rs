@@ -10,6 +10,7 @@
 // не «исправляется»: подозрительное место помечается и попадает в список.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::Path;
 
 use crate::damage::{self, Side};
@@ -105,6 +106,23 @@ pub fn build(dir: &Path) -> Vec<Event> {
                     detail: m.channel.clone(),
                 });
             }
+        }
+    }
+
+    // Потерянные участки: их видно в потоке, и в ленте они тоже нужны —
+    // дыра в потоке объясняет пропуск событий.
+    let s2c = dir.join("s2c.bin");
+    if let Ok(buf) = fs::read(&s2c) {
+        let map = crate::timeline::load(dir);
+        let scan = crate::gnet::scan(&buf);
+        for g in &scan.gaps {
+            out.push(Event {
+                time: map.as_ref().and_then(|m| time_at(m, g.offset)),
+                kind: Kind::Zone,
+                offset: g.offset,
+                text: format!("потеряно {} байт потока", g.len),
+                detail: "разбор пропустил этот участок".to_string(),
+            });
         }
     }
 

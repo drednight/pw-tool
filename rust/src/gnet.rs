@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::crypto::{hmac_md5, Rc4};
 use crate::keys::{self, CachedKey};
-use crate::mppc::decode_chunk;
+use crate::mppc::{decode_chunk, decode_chunk_resync_stats};
 use crate::net::{ConnKey, TcpSeg};
 
 const HANDSHAKE: &str =
@@ -99,6 +99,27 @@ impl Session {
                 buf[prev..].to_vec(),
                 last_ts,
             ));
+        }
+        out
+    }
+
+    /// Зашифрованные данные от сервера — как есть, без расшифровки.
+    ///
+    /// Нужны для восстановления ключа: перебор сдвига идёт по сырым
+    /// зашифрованным байтам.
+    pub fn encrypted_server(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (_, data, _) in self.server_chunks() {
+            out.extend_from_slice(&data);
+        }
+        out
+    }
+
+    /// Зашифрованные данные от клиента — как есть, без расшифровки.
+    pub fn encrypted_client(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (_, data) in self.client_chunks() {
+            out.extend_from_slice(&data);
         }
         out
     }
@@ -233,6 +254,12 @@ impl Session {
                 key_s,
                 cli_seq: cli[1].0,
                 srv_seq: sv[2].0,
+                // Отпечаток сервера: к какому серверу шло подключение.
+                server: format!(
+                    "{}:{}",
+                    std::net::Ipv4Addr::from(self.conn.dst),
+                    self.conn.dport
+                ),
             };
             match keys::save(&key) {
                 Ok(_) => extra.push_str("ключи сохранены в keys.txt\n"),
@@ -291,20 +318,29 @@ impl Session {
         let mut blocks = 0usize;
         let mut bad = 0usize;
         let mut time_map: Vec<(usize, f64)> = Vec::new();
+        // Ключ из кэша: запись могла начаться с середины соединения, и словарь
+        // MPPC тогда пуст — первые ссылки не находят адресата. Поэтому разбор
+        // идёт с восстановлением: сбойный блок пропускается, поток
+        // продолжается. Сбой ПОСЛЕ первых удачных блоков — уже признак
+        // неверного ключа, и такой ключ отбраковывается.
+        let mut bad_after_good = 0usize;
         for (_, c, ts) in srv_enc {
             let d = rc.crypt(c);
-            let (b, bd) = decode_chunk(&d, &mut s2c);
-            blocks += b;
-            bad += bd;
+            let st = decode_chunk_resync_stats(&d, &mut s2c);
+            blocks += st.blocks;
+            bad += st.bad;
+            bad_after_good += st.bad_after_good;
             time_map.push((s2c.len(), *ts));
         }
         if s2c.len() < MIN_CACHED_S2C {
             return Err("ключ из кэша не подошёл".into());
         }
-        // Поток должен быть разборчивым GNET; bad>0 почти всегда = неверный ключ/выравнивание.
-        if bad > blocks / 100 + 1 {
+        // Испорченные блоки в начале — норма для потока с середины соединения;
+        // сбой после удачных блоков означает неверный ключ или выравнивание.
+        if blocks == 0 || bad_after_good > blocks / 100 + 1 {
             return Err("ключ из кэша не подошёл (MPPC bad)".into());
         }
+        let bad = bad.max(bad_after_good);
         let mut rc = Rc4::new(&key.key_c);
         rc.skip(skip_c);
         let mut c2s = Vec::new();
