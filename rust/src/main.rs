@@ -533,15 +533,17 @@ fn console(a: &[String]) -> Result<(), String> {
                     let exe = std::env::current_exe()
                         .map(|p| p.to_string_lossy().into_owned())
                         .unwrap_or_else(|_| "C:\\path\\to\\pwtool.exe".to_string());
+                    // Имя правила — то же, что и у программы.
+                    let name = pwcap::capture::FIREWALL_RULE_NAME;
                     println!("    создать вручную (PowerShell от имени администратора):");
                     println!(
-                        "      New-NetFirewallRule -DisplayName \"PWtool live capture\" -Direction Inbound -Action Allow -Program \"{}\" -Enabled True -Profile Any",
-                        exe
+                        "      New-NetFirewallRule -DisplayName \"{}\" -Direction Inbound -Action Allow -Program \"{}\" -Enabled True -Profile Any",
+                        name, exe
                     );
                     println!("    или в командной строке от администратора:");
                     println!(
-                        "      netsh advfirewall firewall add rule name=\"PWtool live capture\" dir=in action=allow program=\"{}\" enable=yes",
-                        exe
+                        "      netsh advfirewall firewall add rule name=\"{}\" dir=in action=allow program=\"{}\" enable=yes",
+                        name, exe
                     );
                 }
             }
