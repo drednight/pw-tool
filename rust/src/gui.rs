@@ -1929,7 +1929,8 @@ impl eframe::App for App {
             .frame(egui::Frame::new().fill(NAV).inner_margin(0.0))
             .exact_size(nav_w)
             .show(ui, |ui| {
-            let btn_h = if compact { 32.0 } else { 36.0 };
+            // В просторном окне пункт показывает подсказку, в узком — нет.
+            let btn_h = if compact { 32.0 } else { 44.0 };
             let item_w = nav_w - 24.0;
             ui.add_space(12.0);
             ui.horizontal(|ui| {
@@ -2189,6 +2190,10 @@ impl App {
     /// Пункт боковой навигации: свой прямоугольник, чтобы видеть наведение
     /// и выбранный раздел. Рисуем вручную — стандартная кнопка не умеет
     /// «плоский» фон с подсветкой выбора.
+    /// Пункт боковой навигации: иконка, название и короткая подсказка.
+    ///
+    /// Подсказка видна сразу, а не только при наведении: по одному названию
+    /// «Разборы» непонятно, что там происходит.
     fn nav_item(
         ui: &mut egui::Ui,
         icon: &str,
@@ -2215,23 +2220,50 @@ impl App {
             );
             ui.painter().rect_filled(bar, 2.0, color);
         }
-        let mid = rect.center().y;
         let icon_color = if active { color } else { MUTED };
         let title_color = if active { HEADING } else { TEXT };
-        ui.painter().text(
-            rect.min + Vec2::new(10.0, mid),
-            Align2::LEFT_CENTER,
-            icon,
-            FontId::proportional(14.0),
-            icon_color,
-        );
-        ui.painter().text(
-            rect.min + Vec2::new(33.0, mid),
-            Align2::LEFT_CENTER,
-            title,
-            FontId::proportional(13.5),
-            title_color,
-        );
+        let hint_color = if active { MUTED } else { FAINT };
+        let text_x = rect.min.x + 33.0;
+        let two_lines = !hint.is_empty() && height >= 40.0;
+        if two_lines {
+            ui.painter().text(
+                rect.min + Vec2::new(10.0, rect.min.y + 14.0),
+                Align2::LEFT_CENTER,
+                icon,
+                FontId::proportional(14.0),
+                icon_color,
+            );
+            ui.painter().text(
+                egui::pos2(text_x, rect.min.y + 14.0),
+                Align2::LEFT_CENTER,
+                title,
+                FontId::proportional(13.5),
+                title_color,
+            );
+            ui.painter().text(
+                egui::pos2(text_x, rect.min.y + 30.0),
+                Align2::LEFT_CENTER,
+                hint,
+                FontId::proportional(11.5),
+                hint_color,
+            );
+        } else {
+            let mid = rect.center().y;
+            ui.painter().text(
+                rect.min + Vec2::new(10.0, mid),
+                Align2::LEFT_CENTER,
+                icon,
+                FontId::proportional(14.0),
+                icon_color,
+            );
+            ui.painter().text(
+                egui::pos2(text_x, mid),
+                Align2::LEFT_CENTER,
+                title,
+                FontId::proportional(13.5),
+                title_color,
+            );
+        }
         if !hint.is_empty() {
             resp.on_hover_text(hint.to_owned());
         }
