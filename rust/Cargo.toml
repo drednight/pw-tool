@@ -23,5 +23,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 winres = "0.1"
 
 [profile.release]
+# Профиль действует на всю рабочую область, включая pwcap: отдельный
+# [profile.release] внутри пакета Cargo игнорирует.
 opt-level = 2
 strip = true

@@ -42,7 +42,10 @@ pub const GRID_HEAD: Color32 = Color32::from_rgb(30, 35, 46);
 /// Чередующаяся строка — чуть темнее фона.
 pub const GRID_ZEBRA: Color32 = Color32::from_rgb(23, 27, 36);
 /// Выделенная строка.
-pub const GRID_SELECTED: Color32 = Color32::from_rgba_unmultiplied(96, 165, 250, 90);
+///
+/// В egui 0.37 `from_rgba_unmultiplied` — обычная функция, а не const,
+/// поэтому для констант есть отдельный вариант `_const`.
+pub const GRID_SELECTED: Color32 = Color32::from_rgba_unmultiplied_const(96, 165, 250, 90);
 
 // ── Текст ──────────────────────────────────────────────────────
 /// Заголовки и важные значения.

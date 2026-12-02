@@ -2383,7 +2383,9 @@ impl App {
                 .desired_width(ui.available_width())
                 .desired_height(7.0)
                 .fill(color)
-                .show_percentage(false)
+                // Процент по умолчанию не показывается: в egui 0.37
+                // show_percentage() без аргументов, а чтобы его убрать,
+                // достаточно не вызывать её вовсе.
                 .animate(false),
         );
     }
@@ -2484,10 +2486,13 @@ impl App {
                 title_color,
             );
         }
+        // on_hover_text забирает Response целиком, поэтому клик считаем
+        // заранее: после подсказки response уже не использовать.
+        let clicked = resp.clicked();
         if !hint.is_empty() {
             resp.on_hover_text(hint.to_owned());
         }
-        resp.clicked()
+        clicked
     }
 
     /// Кнопка-вкладка: выбранная подсвечена подложкой и цветом акцента.

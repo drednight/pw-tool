@@ -103,27 +103,6 @@ impl Session {
         out
     }
 
-    /// Зашифрованные данные от сервера — как есть, без расшифровки.
-    ///
-    /// Нужны для восстановления ключа: перебор сдвига идёт по сырым
-    /// зашифрованным байтам.
-    pub fn encrypted_server(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        for (_, data, _) in self.server_chunks() {
-            out.extend_from_slice(&data);
-        }
-        out
-    }
-
-    /// Зашифрованные данные от клиента — как есть, без расшифровки.
-    pub fn encrypted_client(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        for (_, data) in self.client_chunks() {
-            out.extend_from_slice(&data);
-        }
-        out
-    }
-
     /// Зашифрованная часть серверного потока — без открытого `hello`.
     ///
     /// Первая посылка сервера (62 байта `01 3c...`) и служебная
@@ -162,23 +141,6 @@ impl Session {
         let sv = self.server_chunks();
         let start = enc_server_start(&sv);
         sv[start..].iter().map(|(_, d, _)| d.clone()).collect()
-    }
-
-    /// Смещение TCP-последовательности, на котором начинается
-    /// зашифрованная часть серверного потока.
-    ///
-    /// Нужно для выравнивания по `srv_seq` из кэша ключей: сдвиг
-    /// ключевого потока равен разности этих seq.
-    pub fn server_stream_seq(&self) -> Option<u32> {
-        let sv = self.server_chunks();
-        sv.get(enc_server_start(&sv)).map(|(seq, _, _)| *seq)
-    }
-
-    /// Смещение TCP-последовательности, на котором начинается
-    /// зашифрованная часть клиентского потока.
-    pub fn client_stream_seq(&self) -> Option<u32> {
-        let cli = self.client_chunks();
-        cli.get(enc_client_start(&cli)).map(|(seq, _)| *seq)
     }
 
     /// Клиентские посылки по порядку seq. Первая посылка (рукопожатие GNET
@@ -287,8 +249,6 @@ impl Session {
         let key_s = hmac_md5(ident, &msg);
         let mut rc = Rc4::new(&key_s);
 
-        let mut blocks = 0usize;
-        let mut bad = 0usize;
         let mut time_map: Vec<(usize, f64)> = Vec::new();
         // Серверный поток — MPPC, и блок MPPC может не поместиться в один
         // TCP-чанк. Поэтому чанки разбираются ПОДРЯД, одним потоком: хвост
@@ -302,8 +262,8 @@ impl Session {
             time_map.push((dec.out.len(), *ts));
         }
         let s2c = dec.out;
-        blocks = dec.st.blocks;
-        bad = dec.st.bad;
+        let blocks = dec.st.blocks;
+        let bad = dec.st.bad;
 
         let mut extra = format!(
             "источник ключей рукопожатие\nident       {}\n",
@@ -680,23 +640,6 @@ pub fn chain_len(buf: &[u8]) -> usize {
         n += 1;
     }
     n
-}
-
-/// Найти начало цепочки корректных пакетов.
-///
-/// Возвращает смещение первой позиции, от которой подряд идут `min_chain`
-/// корректных пакетов. Это главный признак «это настоящий GNET-поток»:
-/// у мусора такие цепочки не встречаются, а настоящий поток ими забит.
-pub fn chain_start(buf: &[u8], min_chain: usize) -> Option<usize> {
-    for p in 0..buf.len() {
-        if parse_at(buf, p).is_none() {
-            continue;
-        }
-        if chain_ok(buf, p, min_chain) {
-            return Some(p);
-        }
-    }
-    None
 }
 
 /// Разобрать поток с восстановлением синхронизации.
