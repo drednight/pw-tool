@@ -90,6 +90,24 @@ fn tokens(data: &[u8], pos: usize, hist: &mut Vec<u8>, nbits: usize) -> (usize, 
 }
 
 pub fn decode_chunk(data: &[u8], out: &mut Vec<u8>) -> (usize, usize) {
+    decode_chunk_inner(data, out, false)
+}
+
+/// То же, но с восстановлением после сбоя.
+///
+/// Обычный `decode_chunk` при первой же испорченной ссылке прекращает
+/// разбор — это правильно для потока, начатого с рукопожатия. Но если запись
+/// началась с середины соединения, словарь MPPC пустой, первые же ссылки
+/// не находят адресата, и весь поток теряется.
+///
+/// В режиме восстановления такой блок пропускается, разбор продолжается со
+/// следующего байта, а число пропущенных блоков возвращается вторым числом.
+/// Пропущенное видно в отчёте, а не прячется.
+pub fn decode_chunk_resync(data: &[u8], out: &mut Vec<u8>) -> (usize, usize) {
+    decode_chunk_inner(data, out, true)
+}
+
+fn decode_chunk_inner(data: &[u8], out: &mut Vec<u8>, resync: bool) -> (usize, usize) {
     let nbits = data.len() * 8;
     let mut pos = 0usize;
     let mut blocks = 0usize;
@@ -107,7 +125,16 @@ pub fn decode_chunk(data: &[u8], out: &mut Vec<u8>) -> (usize, usize) {
             TokErr::End => break,
             TokErr::BadOff => {
                 bad += 1;
-                break;
+                if !resync {
+                    break;
+                }
+                // Пропускаем испорченный блок и ищем следующий: граница
+                // целого байта после начала сбойного блока.
+                let next = (p / 8 + 1) * 8;
+                if next <= pos {
+                    break;
+                }
+                pos = next;
             }
         }
     }

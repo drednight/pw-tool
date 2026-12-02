@@ -10,8 +10,9 @@ use std::time::Duration;
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Stroke, Vec2};
 
 use crate::{
-    actions, chat, clientlogs, csv, damage, datagrid, db, faction, fmt, history, monitor, monsters,
-    reports, sessions, skill_names, theme, time, workspace,
+    actions, batch, chat, clientlogs, compare, csv, damage, datagrid, db, events, faction, fmt,
+    export, history, monitor, monsters, reports, sessions, setup, skill_names, theme, time,
+    workspace,
 };
 
 // Все краски, отступы и радиусы — из общей темы (theme.rs). Здесь только
@@ -53,6 +54,14 @@ enum AnalysisView {
     Coverage,
     /// История гильдии из файлов игры.
     History,
+    /// Единая лента событий: удары и чат по времени.
+    Events,
+    /// Что стоит посмотреть: повторы, всплески, потери.
+    Anomalies,
+    /// Сравнение двух записей.
+    Compare,
+    /// Поиск по всем записям сразу.
+    Search,
 }
 
 impl AnalysisView {
@@ -65,6 +74,10 @@ impl AnalysisView {
             AnalysisView::Reports => "Отчёты",
             AnalysisView::Coverage => "Покрытие",
             AnalysisView::History => "История гильдии",
+            AnalysisView::Events => "События",
+            AnalysisView::Anomalies => "Стоит посмотреть",
+            AnalysisView::Compare => "Сравнение",
+            AnalysisView::Search => "Поиск",
         }
     }
 
@@ -77,6 +90,10 @@ impl AnalysisView {
             AnalysisView::Reports => "▧",
             AnalysisView::Coverage => "◐",
             AnalysisView::History => "♜",
+            AnalysisView::Events => "≡",
+            AnalysisView::Anomalies => "!",
+            AnalysisView::Compare => "⇄",
+            AnalysisView::Search => "⌕",
         }
     }
 }
@@ -124,6 +141,10 @@ enum Job {
         summary: Vec<String>,
         report: PathBuf,
         dump: PathBuf,
+    },
+    /// Пакетный разбор всех записей.
+    Batch {
+        report: batch::BatchReport,
     },
     Error(String),
 }
@@ -287,6 +308,17 @@ struct App {
     hist_events: Vec<faction::Event>,
     // Сколько записей отброшено из-за сброса счётчика id.
     hist_dropped: usize,
+    // Фильтр вида события в ленте (None — показывать все).
+    events_filter: Option<events::Kind>,
+    // Поисковый запрос внутри ленты событий.
+    events_query: String,
+    // Поисковый запрос по всем записям.
+    search_query: String,
+    // Поиск уже выполнялся (чтобы не искать на каждый кадр).
+    search_done: bool,
+    // Индексы записей для сравнения.
+    compare_a: usize,
+    compare_b: usize,
     hist_grid: datagrid::DataGrid,
     hist_action: String,
     // история, найденная прямо в трафике
@@ -446,6 +478,12 @@ impl App {
             hist_checked: Vec::new(),
             hist_events: Vec::new(),
             hist_dropped: 0,
+            events_filter: None,
+            events_query: String::new(),
+            search_query: String::new(),
+            search_done: false,
+            compare_a: 0,
+            compare_b: 1,
             hist_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
             hist_action: "все".into(),
             traffic_blocks: Vec::new(),
@@ -1075,6 +1113,22 @@ impl App {
                 self.say(format!("подробности: {}", dump.display()));
                 self.saved_report(&report, "каталог типов пакетов");
             }
+            Job::Batch { report } => {
+                self.busy = false;
+                for line in report.summary() {
+                    self.say(line);
+                }
+                // Сводка сохраняется отдельным отчётом.
+                let out = workspace::ensure_dir(&workspace::reports_dir())
+                    .join("пакетная_обработка.md");
+                if let Err(e) = std::fs::write(&out, report.markdown()) {
+                    self.say(format!("отчёт не сохранён: {}", e));
+                } else {
+                    self.say(format!("отчёт: {}", out.display()));
+                }
+                self.reload_sessions();
+                self.database = db::Database::load();
+            }
             Job::Error(e) => {
                 self.busy = false;
                 self.stop = None;
@@ -1124,6 +1178,19 @@ impl App {
                     break;
                 }
             }
+        });
+    }
+
+    /// Запустить пакетный разбор всех записей в фоне.
+    fn start_batch(&mut self) {
+        let base = workspace::recordings();
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.busy = true;
+        self.say("пакетный разбор записей ...");
+        std::thread::spawn(move || {
+            let report = batch::batch_in(&base);
+            let _ = tx.send(Job::Batch { report });
         });
     }
 
@@ -1793,6 +1860,90 @@ fn action_color(code: &str) -> Option<Color32> {
     Some(c)
 }
 
+impl App {
+    /// Разобрать то, что бросили в окно.
+    ///
+    /// Поддерживаются:
+    ///   * `.pcap` / `.pcapng` — сразу ставится в очередь на расшифровку;
+    ///   * папка записи — открывается в списке записей;
+    ///   * `.csv` / `.md` / `.txt` — показываются как отчёт.
+    fn handle_dropped(&mut self, ctx: &egui::Context) {
+        // В egui 0.37 брошенные файлы — трейт-объекты: путь берём у них.
+        let dropped: Vec<PathBuf> = ctx
+            .input(|i| {
+                i.raw
+                    .dropped_files
+                    .iter()
+                    .map(|f| f.path().to_path_buf())
+                    .collect()
+            });
+        if dropped.is_empty() {
+            return;
+        }
+        for path in dropped {
+            let name = path
+                .file_name()
+                .map(|x| x.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let ext = path
+                .extension()
+                .map(|x| x.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+
+            // Запись (.pcap) — сразу на разбор.
+            if matches!(ext.as_str(), "pcap" | "pcapng") {
+                self.pcap_file = path.to_string_lossy().into_owned();
+                self.tab = Tab::Analyze;
+                self.say(format!("файл принят: {}", path.display()));
+                continue;
+            }
+
+            // Папка: если это запись — открываем её в списке.
+            if path.is_dir() {
+                self.look_session_dir(&path);
+                continue;
+            }
+
+            // Таблица или отчёт — открываем в просмотре.
+            if matches!(ext.as_str(), "csv" | "md" | "txt") {
+                self.say(format!("файл принят: {}", path.display()));
+                self.open_report_preview(&path);
+                continue;
+            }
+
+            self.say(format!("не понимаю файл: {}", name));
+        }
+        ctx.request_repaint();
+    }
+
+    /// Открыть папку записи в списке записей.
+    fn look_session_dir(&mut self, dir: &Path) {
+        let list = sessions::list();
+        if let Some(i) = list.iter().position(|s| s.dir == dir) {
+            self.session_sel = Some(i);
+            self.tab = Tab::Analysis;
+            self.say(format!("открыта запись: {}", dir.display()));
+        } else {
+            // Не запись из списка — покажем содержимое папки.
+            self.say(format!("папка не найдена в списке записей: {}", dir.display()));
+        }
+    }
+
+    /// Показать содержимое файла-отчёта.
+    fn open_report_preview(&mut self, path: &Path) {
+        let preview = reports::preview(path);
+        let ok = preview.is_ok();
+        self.report_preview = Some((path.to_path_buf(), preview));
+        self.tab = Tab::Analysis;
+        self.analysis_view = AnalysisView::Reports;
+        if ok {
+            self.say(format!("открыт файл: {}", path.display()));
+        } else {
+            self.say(format!("не удалось открыть: {}", path.display()));
+        }
+    }
+}
+
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.tray.set_context(ctx.clone());
@@ -1811,6 +1962,11 @@ impl eframe::App for App {
                 }
             }
         }
+
+        // Перетаскивание файлов в окно: бросил .pcap — сразу разбор,
+        // бросил папку записи — открылась она. Раньше это работало только
+        // для папки истории гильдии.
+        self.handle_dropped(ctx);
 
         if self.tray.quit_requested() {
             self.quitting = true;
@@ -2621,6 +2777,82 @@ impl App {
             });
         });
 
+        // ── Мастер первой настройки ────────────────────────────────────
+        let wizard = setup::build();
+        Self::card(ui, "Мастер первой настройки", |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(wizard.headline())
+                        .strong()
+                        .color(if wizard.is_complete() { GOOD } else { WARN }),
+                );
+                ui.add_space(10.0);
+                if !wizard.is_complete() {
+                    ui.label(
+                        RichText::new("Пройдите шаги по порядку — и запись будет расшифровываться.")
+                            .small()
+                            .color(MUTED),
+                    );
+                }
+            });
+            ui.add_space(10.0);
+            for step in &wizard.steps {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(if step.done { "✓" } else { "○" })
+                            .size(15.0)
+                            .color(if step.done { GOOD } else { FAINT }),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(&step.title)
+                            .strong()
+                            .color(if step.done { TEXT } else { HEADING }),
+                    );
+                    ui.add_space(10.0);
+                    ui.label(RichText::new(&step.note).small().color(MUTED));
+                });
+                if !step.done {
+                    ui.label(
+                        RichText::new(format!("   → {}", step.action))
+                            .small()
+                            .color(ACCENT),
+                    );
+                }
+            }
+        });
+
+        // ── Что нового ─────────────────────────────────────────────────
+        let digest = setup::digest();
+        Self::card(ui, "Что нового", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                Self::badge(ui, &format!("записей: {}", digest.sessions), ACCENT);
+                Self::badge(
+                    ui,
+                    &format!("расшифровано: {}", digest.decoded),
+                    if digest.decoded > 0 { GOOD } else { MUTED },
+                );
+                Self::badge(ui, &format!("разборов: {}", digest.reports), ACCENT_2);
+                Self::badge(
+                    ui,
+                    &format!("занято: {}", setup::human_bytes(digest.bytes)),
+                    MUTED,
+                );
+            });
+            ui.add_space(10.0);
+            for note in &digest.notes {
+                ui.label(RichText::new(note).small().color(MUTED));
+            }
+            if !digest.latest.is_empty() {
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("последняя запись: {}", digest.latest))
+                        .small()
+                        .color(FAINT),
+                );
+            }
+        });
+
         Self::card(ui, "Возможности", |ui| {
             ui.label(
                 RichText::new("Нажмите на название раздела — подпись ниже говорит, для чего он.")
@@ -3402,6 +3634,37 @@ impl App {
                     }
                 }
             });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                // Пакетный разбор: прогнать все записи сразу.
+                let b = egui::Button::new(RichText::new("▶  Разобрать все записи").strong())
+                    .fill(mix(TILE, ACCENT, 0.16))
+                    .stroke(Stroke::new(1.0, CARD_BORDER))
+                    .corner_radius(R_CTRL);
+                if ui
+                    .add(b)
+                    .on_hover_text("Прогнать расшифровку, таблицы и отчёты по всем записям папки")
+                    .clicked()
+                {
+                    self.start_batch();
+                }
+                // Экспорт всех таблиц записи в один файл.
+                if ui
+                    .button("выгрузить все таблицы в один файл")
+                    .on_hover_text("Собрать все таблицы записи в один CSV (Excel откроет)")
+                    .clicked()
+                {
+                    if let Some(i) = self.session_sel {
+                        let dir = self.sessions[i].dir.clone();
+                        match export::export_all_tables(&dir) {
+                            Ok(path) => self.say(format!("выгружено в один файл: {}", path.display())),
+                            Err(e) => self.say(format!("не удалось выгрузить: {}", e)),
+                        }
+                    } else {
+                        self.say("сначала выберите запись");
+                    }
+                }
+            });
         });
 
         // ── Выбор вида разбора ──────────────────────────────────────────
@@ -3430,8 +3693,12 @@ impl App {
                     AnalysisView::Tables,
                     AnalysisView::Damage,
                     AnalysisView::Chat,
-                    AnalysisView::Reports,
+                    AnalysisView::Events,
                     AnalysisView::Coverage,
+                    AnalysisView::Anomalies,
+                    AnalysisView::Compare,
+                    AnalysisView::Search,
+                    AnalysisView::Reports,
                     AnalysisView::History,
                 ] {
                     if Self::tab_button(ui, view.icon(), view.title(), self.analysis_view == view)
@@ -3461,6 +3728,10 @@ impl App {
             AnalysisView::Reports => self.analysis_reports(ui, &session),
             AnalysisView::Coverage => self.analysis_coverage(ui, &session),
             AnalysisView::History => self.history_ui(ui),
+            AnalysisView::Events => self.analysis_events(ui, &session),
+            AnalysisView::Anomalies => self.analysis_anomalies(ui, &session),
+            AnalysisView::Compare => self.analysis_compare(ui),
+            AnalysisView::Search => self.analysis_search(ui),
         }
         self.log_ui(ui);
     }
@@ -4127,6 +4398,424 @@ impl App {
             }
         });
         self.log_ui(ui);
+    }
+
+    /// Единая лента событий: удары и чат по времени.
+    ///
+    /// Раньше бой и чат смотрелись по отдельности, а в записи это один поток:
+    /// сначала убили, потом написали, потом сменилась зона. Здесь всё вместе
+    /// и по времени, с переходом к месту в потоке.
+    fn analysis_events(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
+        Self::screen_header(
+            ui,
+            "≡",
+            "Лента событий",
+            "Удары, чат и потерянные участки — одним списком по времени.",
+        );
+        let list = events::build(&session.dir);
+        if list.is_empty() {
+            Self::card(ui, "Лента событий", |ui| {
+                Self::empty_state(
+                    ui,
+                    "≡",
+                    "Событий пока нет",
+                    "В этой записи нет ни ударов, ни сообщений чата. \
+                     Разберите запись — и лента заполнится.",
+                );
+            });
+            return;
+        }
+
+        // Фильтр по виду события.
+        let mut kinds: Vec<events::Kind> = vec![events::Kind::Hit, events::Kind::Chat];
+        kinds.dedup();
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Показать:").color(MUTED));
+            let mut filter_kind = self.events_filter;
+            if Self::tab_button(ui, "⚔", "все", filter_kind.is_none())
+                && filter_kind.is_some()
+            {
+                filter_kind = None;
+            }
+            for k in kinds {
+                let active = filter_kind == Some(k);
+                if Self::tab_button(ui, k.badge(), k.title(), active) {
+                    filter_kind = if active { None } else { Some(k) };
+                }
+            }
+            self.events_filter = filter_kind;
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new(format!("событий: {}", list.len()))
+                    .small()
+                    .color(MUTED),
+            );
+        });
+        ui.add_space(6.0);
+
+        let shown = events::filter(&list, self.events_filter, &self.events_query);
+        Self::card(ui, "Лента событий", |ui| {
+            if shown.is_empty() {
+                Self::empty_state(
+                    ui,
+                    "≡",
+                    "Ничего не подошло",
+                    "Снимите фильтр вида события или очистите поиск.",
+                );
+                return;
+            }
+            // Показываем последние события: они интереснее первых.
+            let start = shown.len().saturating_sub(400);
+            for e in &shown[start..] {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(
+                            e.time
+                                .map(|t| format!("{:.1} с", t))
+                                .unwrap_or_else(|| "—".to_string()),
+                        )
+                        .small()
+                        .monospace()
+                        .color(FAINT),
+                    );
+                    ui.add_space(6.0);
+                    let (color, badge) = match e.kind {
+                        events::Kind::Hit => (BAD, "⚔"),
+                        events::Kind::Chat => (INFO, "☷"),
+                        events::Kind::Zone => (ACCENT_2, "◈"),
+                        events::Kind::Other => (MUTED, "•"),
+                    };
+                    ui.label(RichText::new(badge).color(color));
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(&e.text).color(TEXT));
+                    if !e.detail.is_empty() {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(&e.detail).small().color(FAINT));
+                    }
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(format!("@{}", e.offset))
+                            .small()
+                            .monospace()
+                            .color(FAINT),
+                    );
+                });
+            }
+            if start > 0 {
+                ui.label(
+                    RichText::new(format!("... и ещё {} событий выше", start))
+                        .small()
+                        .color(FAINT),
+                );
+            }
+        });
+    }
+
+    /// Что стоит посмотреть: повторы, всплески, потери, неизвестные типы.
+    fn analysis_anomalies(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
+        Self::screen_header(
+            ui,
+            "!",
+            "Что стоит посмотреть",
+            "Подозрительные места в потоке: повторы, всплески, потери.",
+        );
+        let s2c = session.dir.join("s2c.bin");
+        let Ok(buf) = std::fs::read(&s2c) else {
+            Self::card(ui, "Что стоит посмотреть", |ui| {
+                Self::empty_state(
+                    ui,
+                    "!",
+                    "Запись не расшифрована",
+                    "Пока нет расшифрованного потока — искать нечего. \
+                     Расшифруйте запись, и список подозрительных мест появится.",
+                );
+            });
+            return;
+        };
+        let list = events::anomalies(&buf);
+        Self::card(ui, "Что стоит посмотреть", |ui| {
+            if list.is_empty() {
+                Self::empty_state(
+                    ui,
+                    "✓",
+                    "Ничего подозрительного",
+                    "Поток ровный: нет повторов, всплесков и потерь.",
+                );
+                return;
+            }
+            ui.label(
+                RichText::new(format!(
+                    "Найдено мест: {}. Начать с самых заметных — они сверху.",
+                    list.len()
+                ))
+                .small()
+                .color(MUTED),
+            );
+            ui.add_space(8.0);
+            for a in list.iter().take(200) {
+                let color = match a.kind {
+                    events::AnomalyKind::Repetition => WARN,
+                    events::AnomalyKind::Burst => ACCENT_2,
+                    events::AnomalyKind::UnknownType => INFO,
+                    events::AnomalyKind::Lost => BAD,
+                };
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("@{}", a.offset))
+                            .small()
+                            .monospace()
+                            .color(FAINT),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(a.kind.title()).strong().color(color));
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(&a.detail).small().color(TEXT));
+                });
+            }
+            if list.len() > 200 {
+                ui.label(
+                    RichText::new(format!("... и ещё {}", list.len() - 200))
+                        .small()
+                        .color(FAINT),
+                );
+            }
+        });
+    }
+
+    /// Сравнение двух записей: что изменилось.
+    fn analysis_compare(&mut self, ui: &mut egui::Ui) {
+        Self::screen_header(
+            ui,
+            "⇄",
+            "Сравнение записей",
+            "Что изменилось между двумя записями: покрытие, типы пакетов, таблицы.",
+        );
+
+        // Выбор двух записей.
+        let list = sessions::list();
+        if list.len() < 2 {
+            Self::card(ui, "Сравнение записей", |ui| {
+                Self::empty_state(
+                    ui,
+                    "⇄",
+                    "Нужны две записи",
+                    "Сравнивать нечего: в папке записей меньше двух. \
+                     Сделайте ещё одну запись — и сможете сравнить.",
+                );
+            });
+            return;
+        }
+
+        let mut a_idx = self.compare_a;
+        let mut b_idx = self.compare_b;
+        Self::card(ui, "Что сравниваем", |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Первая:").color(MUTED));
+                egui::ComboBox::from_id_salt("cmp_a")
+                    .selected_text(list[a_idx.min(list.len() - 1)].name.clone())
+                    .show_ui(ui, |ui| {
+                        for (i, s) in list.iter().enumerate() {
+                            ui.selectable_value(&mut a_idx, i, &s.name);
+                        }
+                    });
+                ui.add_space(12.0);
+                ui.label(RichText::new("Вторая:").color(MUTED));
+                egui::ComboBox::from_id_salt("cmp_b")
+                    .selected_text(list[b_idx.min(list.len() - 1)].name.clone())
+                    .show_ui(ui, |ui| {
+                        for (i, s) in list.iter().enumerate() {
+                            ui.selectable_value(&mut b_idx, i, &s.name);
+                        }
+                    });
+            });
+        });
+        self.compare_a = a_idx;
+        self.compare_b = b_idx;
+
+        let sa = compare::snapshot(&list[a_idx.min(list.len() - 1)].dir);
+        let sb = compare::snapshot(&list[b_idx.min(list.len() - 1)].dir);
+        let (Some(sa), Some(sb)) = (sa, sb) else {
+            return;
+        };
+        let d = compare::diff(&sa, &sb);
+
+        Self::card(ui, "Итоги", |ui| {
+            let a_packets = sa.packets.to_string();
+            let b_packets = sb.packets.to_string();
+            let delta = format!("{:+}", d.packet_delta);
+            let types = format!("{} / {}", sa.types, sb.types);
+            let score = format!("{} / {}", sa.score, sb.score);
+            let items: Vec<(&str, &str, Color32)> = vec![
+                (a_packets.as_str(), "пакетов в первой", ACCENT),
+                (b_packets.as_str(), "пакетов во второй", ACCENT),
+                (
+                    delta.as_str(),
+                    "разница",
+                    if d.packet_delta >= 0 { GOOD } else { BAD },
+                ),
+                (types.as_str(), "типов пакетов", ACCENT_2),
+                (
+                    score.as_str(),
+                    "оценка расшифровки",
+                    theme::level_color(sb.score as f32 / 100.0),
+                ),
+            ];
+            Self::tiles_row(ui, &items);
+            ui.add_space(12.0);
+            if let Some(delta) = d.coverage_delta {
+                ui.label(
+                    RichText::new(format!(
+                        "Покрытие: {:+.2} процентных пункта",
+                        delta
+                    ))
+                    .color(if delta >= 0.0 { GOOD } else { BAD }),
+                );
+            }
+            if !d.new_types.is_empty() {
+                ui.label(
+                    RichText::new(format!(
+                        "Новые типы пакетов: {}",
+                        d.new_types
+                            .iter()
+                            .map(|t| t.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ))
+                    .small()
+                    .color(INFO),
+                );
+            }
+            if !d.gone_types.is_empty() {
+                ui.label(
+                    RichText::new(format!(
+                        "Исчезнувшие типы: {}",
+                        d.gone_types
+                            .iter()
+                            .map(|t| t.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ))
+                    .small()
+                    .color(WARN),
+                );
+            }
+            if !d.table_changes.is_empty() {
+                ui.add_space(6.0);
+                for (name, delta) in &d.table_changes {
+                    ui.label(
+                        RichText::new(format!("{}: {:+} строк", name, delta))
+                            .small()
+                            .color(TEXT),
+                    );
+                }
+            }
+        });
+    }
+
+    /// Поиск по всем записям сразу.
+    fn analysis_search(&mut self, ui: &mut egui::Ui) {
+        Self::screen_header(
+            ui,
+            "⌕",
+            "Поиск по всем записям",
+            "Один запрос — и результат из всех сохранённых записей.",
+        );
+
+        Self::card(ui, "Поиск", |ui| {
+            ui.horizontal(|ui| {
+                let mut text = self.search_query.clone();
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut text)
+                        .hint_text("ник, название предмета, число ...")
+                        .desired_width(360.0),
+                );
+                if resp.changed() {
+                    self.search_query = text.clone();
+                }
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    self.search_query = text.clone();
+                    self.search_done = true;
+                }
+                ui.add_space(8.0);
+                if ui.button("Найти").clicked() {
+                    self.search_done = true;
+                }
+                if !self.search_query.is_empty() && ui.button("Очистить").clicked() {
+                    self.search_query.clear();
+                    self.search_done = false;
+                }
+            });
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(
+                    "Ищется в таблицах, отчётах и текстовых файлах записей. \
+                     Регистр не учитывается.",
+                )
+                .small()
+                .color(MUTED),
+            );
+        });
+
+        if !self.search_done {
+            return;
+        }
+        let found = batch::search_all(&workspace::recordings(), &self.search_query);
+        if found.is_empty() {
+            Self::card(ui, "Результат", |ui| {
+                Self::empty_state(
+                    ui,
+                    "⌕",
+                    "Ничего не найдено",
+                    &format!(
+                        "По запросу «{}» совпадений нет. Попробуйте другое слово \
+                         или проверьте, что записи разобраны.",
+                        self.search_query
+                    ),
+                );
+            });
+            return;
+        }
+
+        let by = batch::group_by_session(&found);
+        Self::card(ui, "Результат", |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "Найдено {} совпадений в {} записях",
+                    found.len(),
+                    by.len()
+                ))
+                .small()
+                .color(MUTED),
+            );
+            ui.add_space(8.0);
+            for m in found.iter().take(300) {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("•").color(ACCENT));
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(format!("[{}]", m.session))
+                            .small()
+                            .color(ACCENT_2),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(format!("{}:{}", m.file, m.line))
+                            .small()
+                            .monospace()
+                            .color(FAINT),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(m.text.trim()).small().color(TEXT));
+                });
+            }
+            if found.len() > 300 {
+                ui.label(
+                    RichText::new(format!("... и ещё {}", found.len() - 300))
+                        .small()
+                        .color(FAINT),
+                );
+            }
+        });
     }
 
     fn history_ui(&mut self, ui: &mut egui::Ui) {

@@ -1,19 +1,24 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod actions;
+mod batch;
 mod characters;
 mod chat;
 mod clientlogs;
 mod crypto;
+mod compare;
 mod csv;
 mod damage;
 mod db;
 mod datagrid;
 mod dump;
+mod events;
+mod export;
 mod faction;
 mod fmt;
 mod gnet;
 mod gui;
+mod integrity;
 mod history;
 mod keys;
 mod monitor;
@@ -22,8 +27,10 @@ mod mppc;
 mod net;
 mod opcodes;
 mod probe;
+mod recover;
 mod reports;
 mod sessions;
+mod setup;
 mod skill_names;
 mod tables;
 mod theme;
@@ -123,6 +130,13 @@ fn help() {
   pwtool opcodes <папка>            типы GNET-пакетов и привязка маркеров урона
                                     к конкретным пакетам -> dump\opcodes.*, events.csv
   pwtool reports                   все разборы в PWtool\ одним списком
+  pwtool batch [папка]             разобрать все записи папки сразу (по умолчанию
+                                   PWtool\Записи) и собрать сводку
+  pwtool search <строка> [папка]   найти во всех записях сразу (таблицы, отчёты, текст)
+  pwtool compare <записьA> <записьB> что изменилось между двумя записями
+  pwtool events [папка]            единая лента событий: удары, чат, по времени
+  pwtool anomalies [папка]         что стоит посмотреть: повторы, всплески, потери
+  pwtool quality [папка]           оценка расшифровки: 0..100 (честная, не «хорошо»)
   pwtool probe [процесс] [N]       снимок памяти клиента ТОЛЬКО ЧТЕНИЕ: ID, имена,
                                    тип, уровень, HP; N — сколько снимков подряд
   pwtool check                     проверка окружения (pwcap, права, адаптеры, брандмауэр)
@@ -282,6 +296,153 @@ fn console(a: &[String]) -> Result<(), String> {
             let process = a.get(1).map(|s| s.as_str()).unwrap_or("elementclient.exe");
             let count = a.get(2).and_then(|s| s.parse::<usize>().ok()).unwrap_or(1);
             probe::run(process, count)?;
+        }
+        Some("batch") => {
+            // Пакетный разбор: прогнать все записи папки.
+            let base = a
+                .get(1)
+                .map(PathBuf::from)
+                .unwrap_or_else(workspace::recordings);
+            let rep = batch::batch_in(&base);
+            for line in rep.summary() {
+                println!("{}", line);
+            }
+            let md = rep.markdown();
+            let out = workspace::reports_dir().join("пакетная_обработка.md");
+            if let Err(e) = fs::write(&out, md) {
+                println!("отчёт не сохранён: {}", e);
+            } else {
+                println!("отчёт: {}", out.display());
+            }
+        }
+        Some("search") => {
+            // Поиск по всем записям сразу.
+            let q = a.get(1).map(|s| s.as_str()).unwrap_or("");
+            if q.trim().is_empty() {
+                return Err("нужен поисковый запрос".into());
+            }
+            let base = a
+                .get(2)
+                .map(PathBuf::from)
+                .unwrap_or_else(workspace::recordings);
+            let found = batch::search_all(&base, q);
+            if found.is_empty() {
+                println!("ничего не найдено: {}", q);
+            } else {
+                let by = batch::group_by_session(&found);
+                println!("найдено: {} совпадений в {} записях", found.len(), by.len());
+                for (name, n) in &by {
+                    println!("  {}: {}", name, n);
+                }
+                for m in found.iter().take(50) {
+                    println!(
+                        "  [{}] {}:{} — {}",
+                        m.session, m.file, m.line, m.text.trim()
+                    );
+                }
+                if found.len() > 50 {
+                    println!("  ... и ещё {}", found.len() - 50);
+                }
+            }
+        }
+        Some("compare") => {
+            // Сравнение двух записей.
+            let a_dir = a.get(1).ok_or("нужна первая папка записи")?;
+            let b_dir = a.get(2).ok_or("нужна вторая папка записи")?;
+            let da = PathBuf::from(a_dir);
+            let db = PathBuf::from(b_dir);
+            let sa = compare::snapshot(&da).ok_or("первая папка не найдена")?;
+            let sb = compare::snapshot(&db).ok_or("вторая папка не найдена")?;
+            let d = compare::diff(&sa, &sb);
+            for line in &d.summary {
+                println!("{}", line);
+            }
+            if !d.new_types.is_empty() {
+                println!(
+                    "новые типы: {}",
+                    d.new_types
+                        .iter()
+                        .map(|t| t.to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+            if !d.gone_types.is_empty() {
+                println!(
+                    "исчезнувшие типы: {}",
+                    d.gone_types
+                        .iter()
+                        .map(|t| t.to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
+            for (name, delta) in &d.table_changes {
+                println!("таблица {}: {:+} строк", name, delta);
+            }
+            let md = compare::markdown(&sa, &sb, &d);
+            let out = workspace::reports_dir().join("сравнение_записей.md");
+            let _ = fs::write(&out, md);
+            println!("отчёт: {}", out.display());
+        }
+        Some("events") => {
+            // Лента событий записи.
+            let dir = a.get(1).map(PathBuf::from).unwrap_or_else(|| {
+                sessions::list()
+                    .first()
+                    .map(|s| s.dir.clone())
+                    .unwrap_or_default()
+            });
+            if dir.as_os_str().is_empty() {
+                return Err("нет ни одной записи".into());
+            }
+            let list = events::build(&dir);
+            println!("событий: {}", list.len());
+            for e in list.iter().take(200) {
+                let t = e
+                    .time
+                    .map(|x| format!("{:8.2}с", x))
+                    .unwrap_or_else(|| "       —".to_string());
+                println!("{}  {:8}  {}", t, e.kind.title(), e.text);
+            }
+            if list.len() > 200 {
+                println!("... и ещё {}", list.len() - 200);
+            }
+        }
+        Some("anomalies") => {
+            // Что стоит посмотреть в записи.
+            let dir = a.get(1).map(PathBuf::from).unwrap_or_else(|| {
+                sessions::list()
+                    .first()
+                    .map(|s| s.dir.clone())
+                    .unwrap_or_default()
+            });
+            let s2c = dir.join("s2c.bin");
+            let buf = fs::read(&s2c).map_err(|e| format!("{}: {}", s2c.display(), e))?;
+            let list = events::anomalies(&buf);
+            for x in &list {
+                println!("{} @{} — {}", x.kind.title(), x.offset, x.detail);
+            }
+            if list.is_empty() {
+                println!("подозрительных мест не найдено");
+            }
+            let md = events::markdown(&list);
+            let out = workspace::reports_dir().join("что_стоит_посмотреть.md");
+            let _ = fs::write(&out, md);
+            println!("отчёт: {}", out.display());
+        }
+        Some("quality") => {
+            // Оценка качества расшифровки записи.
+            let dir = a.get(1).map(PathBuf::from).unwrap_or_else(|| {
+                sessions::list()
+                    .first()
+                    .map(|s| s.dir.clone())
+                    .unwrap_or_default()
+            });
+            let s2c = dir.join("s2c.bin");
+            let buf = fs::read(&s2c).map_err(|e| format!("{}: {}", s2c.display(), e))?;
+            let v = integrity::check(&buf);
+            println!("{}", v.report());
         }
         Some("check") => {
             println!("Проверка окружения PWtool");

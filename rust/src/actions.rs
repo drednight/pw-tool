@@ -65,6 +65,22 @@ impl PcapStatus {
 }
 
 /// Собрать состояние окружения захвата.
+/// Есть ли правило брандмауэра для входящих кадров.
+///
+/// Правило создаётся автоматически при первом захвате, но если его удалили
+/// вручную, входящие пакеты перестанут доходить — об этом нужно сказать.
+pub fn firewall_rule_ready() -> bool {
+    #[cfg(windows)]
+    {
+        pwcap::capture::ensure_firewall_rule()
+    }
+    #[cfg(not(windows))]
+    {
+        // На других системах брандмауэр Windows не используется.
+        true
+    }
+}
+
 pub fn pcap_status() -> PcapStatus {
     PcapStatus {
         devices: device_list(),

@@ -106,6 +106,7 @@ mod tests {
     }
 }
 
+#[derive(Clone)]
 pub struct Rc4 {
     s: [u8; 256],
     i: u8,
