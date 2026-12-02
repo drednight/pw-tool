@@ -2510,7 +2510,11 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new(name).small().color(MUTED));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new(value).small().strong().color(color));
+                // Значение может быть длинным (например, путь) — в
+                // горизонтальном ряду текст не переносится сам.
+                ui.add(
+                    egui::Label::new(RichText::new(value).small().strong().color(color)).wrap(),
+                );
             });
         });
         ui.add_space(2.0);
@@ -7004,7 +7008,12 @@ impl App {
                         };
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("›").color(MUTED));
-                            ui.label(RichText::new(l).small().monospace().color(color));
+                            // В горизонтальном ряду текст сам не переносится,
+                            // поэтому перенос задаём явно.
+                            ui.add(
+                                egui::Label::new(RichText::new(l).small().monospace().color(color))
+                                    .wrap(),
+                            );
                         });
                     }
                 });

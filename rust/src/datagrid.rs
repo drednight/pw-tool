@@ -12,9 +12,10 @@ use crate::csv;
 use crate::fmt;
 use crate::theme::HEADING;
 
-pub const PAD: f32 = 12.0;
-pub const HEADER_H: f32 = 32.0;
-pub const ROW_H: f32 = 26.0;
+// Геометрия таблицы — из общей темы (theme.rs).
+pub const PAD: f32 = crate::theme::CELL_PAD;
+pub const HEADER_H: f32 = crate::theme::GRID_HEADER_H;
+pub const ROW_H: f32 = crate::theme::GRID_ROW_H;
 
 // Цвета таблицы — из общей темы (theme.rs). Названия оставлены прежними:
 // на них ссылается gui.rs.
@@ -56,7 +57,7 @@ impl Default for GridPrefs {
             height: 420.0,
             row_h: ROW_H,
             header_h: HEADER_H,
-            font_size: 14.0,
+            font_size: crate::theme::FS_BODY,
             zebra: true,
             lines: false,
         }
@@ -192,7 +193,7 @@ impl DataGrid {
                 "height" => p.height = v.parse().unwrap_or(420.0),
                 "row_h" => p.row_h = v.parse().unwrap_or(ROW_H),
                 "header_h" => p.header_h = v.parse().unwrap_or(HEADER_H),
-                "font" => p.font_size = v.parse().unwrap_or(14.0),
+                "font" => p.font_size = v.parse().unwrap_or(crate::theme::FS_BODY),
                 "zebra" => p.zebra = v != "0",
                 "lines" => p.lines = v != "0",
                 _ => {}

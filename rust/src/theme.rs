@@ -131,6 +131,12 @@ pub const R_PILL: f32 = 999.0;
 pub const GAP: f32 = 12.0;
 /// Внутренний отступ карточки.
 pub const PAD: f32 = 14.0;
+/// Внутренний отпуск ячейки таблицы.
+pub const CELL_PAD: f32 = 12.0;
+/// Высота строки заголовка таблицы.
+pub const GRID_HEADER_H: f32 = 32.0;
+/// Высота строки таблицы.
+pub const GRID_ROW_H: f32 = 26.0;
 
 /// Цвет с прозрачностью — для подложек и мягких подсветок.
 pub fn tint(c: Color32, alpha: u8) -> Color32 {
@@ -206,6 +212,10 @@ pub fn install(ctx: &egui::Context) {
             .insert(egui::TextStyle::Small, FontId::proportional(FS_SMALL));
         s.text_styles
             .insert(egui::TextStyle::Monospace, FontId::monospace(12.0));
+        // Текст переносится всегда — и в вертикальных, и в горизонтальных
+        // рядах. По умолчанию egui переносит только в вертикальных, и
+        // длинная строка в ряду вылезала за карточку.
+        s.wrap_mode = Some(egui::TextWrapMode::Wrap);
         s.spacing.item_spacing = Vec2::new(8.0, 6.0);
         s.spacing.button_padding = Vec2::new(12.0, 6.0);
         s.spacing.window_margin = egui::Margin::same(12);
