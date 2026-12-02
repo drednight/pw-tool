@@ -367,4 +367,5 @@ impl Tray {
 }
 
 #[cfg(not(windows))]
+#[allow(dead_code)]
 pub fn request_restore_external() {}

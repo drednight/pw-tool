@@ -199,11 +199,18 @@ fn best_hit(
 }
 
 /// Сдвиг клиентского потока: строгий признак — цепочка GNET-пакетов.
+///
+/// Проверочные функции: ими пользуются тесты, сам поиск ключа идёт
+/// другим путём (перебором RC4 по всем сдвигам разом).
+#[allow(dead_code)]
 pub fn find_client_skip(key: &[u8; 16], cipher: &[u8], max_skip: usize) -> Option<SkipHit> {
     find_skip(key, cipher, max_skip, Direction::Client)
 }
 
 /// Сдвиг серверного потока: строгий признак — блоки MPPC без сбоев.
+///
+/// Проверочная функция — см. `find_client_skip`.
+#[allow(dead_code)]
 pub fn find_server_skip(key: &[u8; 16], cipher: &[u8], max_skip: usize) -> Option<SkipHit> {
     find_skip(key, cipher, max_skip, Direction::Server)
 }
@@ -484,6 +491,9 @@ pub fn recover_from_cache(
 }
 
 /// Проверить, что сдвиг действительно даёт читаемый поток.
+///
+/// Проверочная функция — см. `find_client_skip`.
+#[allow(dead_code)]
 pub fn verify_skip(key: &[u8; 16], cipher: &[u8], skip: usize) -> Option<u32> {
     let mut rc = Rc4::new(key);
     rc.skip(skip);

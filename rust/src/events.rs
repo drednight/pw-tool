@@ -25,8 +25,6 @@ pub enum Kind {
     Chat,
     /// Смена зоны или состояния.
     Zone,
-    /// Прочее.
-    Other,
 }
 
 impl Kind {
@@ -35,7 +33,6 @@ impl Kind {
             Kind::Hit => "удар",
             Kind::Chat => "чат",
             Kind::Zone => "зона",
-            Kind::Other => "прочее",
         }
     }
 
@@ -45,7 +42,6 @@ impl Kind {
             Kind::Hit => "урон",
             Kind::Chat => "чат",
             Kind::Zone => "зона",
-            Kind::Other => "прочее",
         }
     }
 }

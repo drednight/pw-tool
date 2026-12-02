@@ -34,8 +34,6 @@ pub const DIR: &str = "База";
 pub const CHARACTERS: &str = "персонажи.csv";
 /// Файл гильдий.
 pub const GUILDS: &str = "гильдии.csv";
-/// Файл монстров.
-pub const MONSTERS: &str = "монстры.csv";
 /// Файл фактов.
 pub const FACTS: &str = "факты.csv";
 /// Сводка по базе.
@@ -55,11 +53,6 @@ pub fn dir() -> PathBuf {
 /// Создать папку базы, если её нет.
 pub fn ensure_dir() -> PathBuf {
     workspace::ensure_dir(&dir())
-}
-
-/// Путь к файлу базы.
-pub fn path(name: &str) -> PathBuf {
-    ensure_dir().join(name)
 }
 
 // ─────────────────────────────── персонажи ───────────────────────────────
@@ -330,11 +323,6 @@ impl Guilds {
     pub fn len(&self) -> usize {
         self.by_id.len()
     }
-
-    /// Пустая ли база.
-    pub fn is_empty(&self) -> bool {
-        self.by_id.is_empty()
-    }
 }
 
 // ───────────────────────────────── факты ─────────────────────────────────
@@ -461,11 +449,6 @@ impl Facts {
     /// Сколько всего фактов.
     pub fn len(&self) -> usize {
         self.by_id.len()
-    }
-
-    /// Пустая ли база.
-    pub fn is_empty(&self) -> bool {
-        self.by_id.is_empty()
     }
 }
 

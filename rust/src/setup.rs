@@ -14,7 +14,6 @@
 // лежит в папках: достаточно одного окна.
 
 use std::fs;
-use std::path::Path;
 
 /// Один шаг мастера.
 #[derive(Clone, Debug)]
@@ -47,6 +46,10 @@ impl Wizard {
     }
 
     /// Следующий незавершённый шаг — его и надо сделать следующим.
+    ///
+    /// В релизе шаг показывается по списку, а этот помощник нужен
+    /// только проверкам в тестах.
+    #[allow(dead_code)]
     pub fn next_step(&self) -> Option<&Step> {
         self.steps.iter().find(|s| !s.done)
     }
@@ -230,11 +233,6 @@ pub fn human_bytes(n: u64) -> String {
     } else {
         format!("{} Б", n)
     }
-}
-
-/// Сколько записей в папке (для проверок).
-pub fn session_count(dir: &Path) -> usize {
-    crate::sessions::list_in(dir).len()
 }
 
 #[cfg(test)]

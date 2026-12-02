@@ -207,11 +207,6 @@ pub fn batch_in(base: &Path) -> BatchReport {
     rep
 }
 
-/// Обработать все записи рабочего пространства.
-pub fn batch_all() -> BatchReport {
-    batch_in(&crate::workspace::recordings())
-}
-
 /// Одно найденное совпадение.
 #[derive(Clone, Debug)]
 pub struct Match {

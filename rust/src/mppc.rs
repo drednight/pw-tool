@@ -109,20 +109,6 @@ pub struct ChunkStats {
     pub bad_after_good: usize,
 }
 
-/// То же, но с восстановлением после сбоя.
-///
-/// Обычный `decode_chunk` при первой же испорченной ссылке прекращает
-/// разбор — это правильно для потока, начатого с рукопожатия. Но если запись
-/// началась с середины соединения, словарь MPPC пустой, первые же ссылки
-/// не находят адресата, и весь поток теряется.
-///
-/// В режиме восстановления такой блок пропускается, разбор продолжается со
-/// следующего байта, а число пропущенных блоков возвращается вторым числом.
-/// Пропущенное видно в отчёте, а не прячется.
-pub fn decode_chunk_resync(data: &[u8], out: &mut Vec<u8>) -> (usize, usize) {
-    decode_chunk_inner(data, out, true)
-}
-
 /// Разбор с восстановлением и подробной статистикой.
 pub fn decode_chunk_resync_stats(data: &[u8], out: &mut Vec<u8>) -> ChunkStats {
     let mut st = ChunkStats::default();
@@ -208,20 +194,6 @@ fn decode_chunk_detail_bounds(
         }
     }
     pos / 8
-}
-
-/// Разбор блоков MPPC с восстановлением и списком границ блоков.
-///
-/// Граница блока — это смещение в потоке, где заканчивается блок MPPC.
-/// TCP-чанк, начинающийся не с границы, нельзя разбирать отдельно.
-pub fn decode_chunk_resync_bounds(
-    data: &[u8],
-    out: &mut Vec<u8>,
-    bounds: &mut Vec<usize>,
-) -> (ChunkStats, usize) {
-    let mut st = ChunkStats::default();
-    let used = decode_chunk_detail_bounds(data, out, true, &mut st, Some(&mut *bounds));
-    (st, used)
 }
 
 /// Разбиратель потока MPPC, который переживает разрывы между TCP-чанками.
@@ -316,6 +288,9 @@ impl Stream {
     }
 
     /// Сколько байт ещё ждут продолжения блока.
+    ///
+    /// В релизе это поле никто не читает — его используют проверки.
+    #[allow(dead_code)]
     pub fn pending(&self) -> usize {
         self.tail.len()
     }

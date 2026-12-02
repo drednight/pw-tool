@@ -4611,7 +4611,6 @@ impl App {
                         events::Kind::Hit => (BAD, "⚔"),
                         events::Kind::Chat => (INFO, "☷"),
                         events::Kind::Zone => (ACCENT_2, "◈"),
-                        events::Kind::Other => (MUTED, "•"),
                     };
                     ui.label(RichText::new(badge).color(color));
                     ui.add_space(6.0);

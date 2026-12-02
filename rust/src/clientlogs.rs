@@ -55,8 +55,6 @@ pub struct Source {
     pub kind: Kind,
     pub size: u64,
     pub modified: i64,
-    /// Короткая приписка для списка.
-    pub note: String,
 }
 
 /// Найденная папка клиента (`...\element`).
@@ -279,7 +277,6 @@ pub fn sources(dir: &ClientDir) -> Vec<Source> {
                 kind,
                 size: meta.len(),
                 modified: modified_unix(&meta),
-                note: String::new(),
             });
         }
     }
@@ -327,7 +324,6 @@ pub fn sources(dir: &ClientDir) -> Vec<Source> {
                 kind: Kind::FightStat,
                 size: meta.len(),
                 modified: modified_unix(&meta),
-                note: String::new(),
             });
         }
     }
@@ -360,6 +356,9 @@ pub struct Tail {
     pub data: Vec<u8>,
     pub total: u64,
     pub shown: u64,
+    /// Файл прочитан не с начала. В релизе это поле никто не читает,
+    /// но тесты проверяют, что хвост обрезается по границе строки.
+    #[allow(dead_code)]
     pub truncated: bool,
     pub modified: i64,
 }
@@ -439,6 +438,8 @@ pub fn hexdump(data: &[u8], base: u64) -> String {
 
 #[derive(Clone, Debug, Default)]
 pub struct FightSkill {
+    /// Номер навыка — нужен только проверкам в тестах.
+    #[allow(dead_code)]
     pub id: i64,
     pub total: u64,
     pub max: u64,
@@ -468,9 +469,6 @@ pub struct FightRecord {
 #[derive(Clone, Debug, Default)]
 pub struct FightLog {
     pub version: i64,
-    /// `recent saved` из заголовка файла.
-    pub recent: i64,
-    pub saved: i64,
     pub records: Vec<FightRecord>,
     pub rest_lines: usize,
 }
@@ -593,9 +591,6 @@ pub fn parse_fightstat(text: &str) -> Result<FightLog, String> {
     }
     let version = int(lines.get(magic_at + 1).map(|s| s.trim()).unwrap_or(""))
         .ok_or_else(|| "нет версии формата".to_string())?;
-    let (recent, saved) = pair(lines.get(magic_at + 2).map(|s| s.trim()).unwrap_or(""))
-        .unwrap_or((0, 0));
-
     // Начало записи — timestamp + уровень. Идём по файлу и разбираем всё,
     // что получается; остальное честно считаем неразобранным.
     let starts: Vec<usize> = (magic_at + 3..lines.len())
@@ -603,8 +598,6 @@ pub fn parse_fightstat(text: &str) -> Result<FightLog, String> {
         .collect();
     let mut log = FightLog {
         version,
-        recent,
-        saved,
         ..Default::default()
     };
     for (n, &start) in starts.iter().enumerate() {

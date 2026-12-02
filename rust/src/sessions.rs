@@ -86,8 +86,6 @@ pub const TABLES_DIR: &str = "таблицы";
 pub const REPORTS_DIR: &str = "разборы";
 /// Папка с полным дампом.
 pub const DUMP_DIR: &str = "dump";
-/// Папка с отдельными соединениями.
-pub const CONNECTIONS_DIR: &str = "connections";
 /// Имя файла со сводкой покрытия расшифровки.
 pub const COVERAGE_MD: &str = "покрытие.md";
 
@@ -98,20 +96,12 @@ pub struct Contents {
     pub pcap: bool,
     /// Есть расшифрованные потоки.
     pub streams: bool,
-    /// Есть файл с ключами и статистикой.
-    pub session_txt: bool,
     /// Есть журнал живого захвата.
     pub live_log: bool,
-    /// Есть полный дамп.
-    pub dump: bool,
-    /// Есть отдельные соединения.
-    pub connections: bool,
     /// Есть таблицы (в любом виде: в корне или в `таблицы\`).
     pub tables: bool,
     /// Есть отчёты (в `разборы\` или в корне).
     pub reports: bool,
-    /// Есть описание.
-    pub description: bool,
 }
 
 impl Contents {
@@ -122,11 +112,7 @@ impl Contents {
         let mut c = Contents {
             pcap: file(RAW_PCAP),
             streams: file(S2C),
-            session_txt: file(SESSION_TXT),
             live_log: file(LIVE_LOG),
-            dump: dir_ok(DUMP_DIR),
-            connections: dir_ok(CONNECTIONS_DIR),
-            description: file(DESCRIPTION),
             ..Default::default()
         };
         c.tables = dir_ok(TABLES_DIR) || has_csv(dir);
@@ -211,16 +197,6 @@ impl Session {
     pub fn dump_dir(&self) -> PathBuf {
         self.dir.join(DUMP_DIR)
     }
-
-    /// Исходная запись трафика, если она есть.
-    pub fn pcap(&self) -> Option<PathBuf> {
-        let p = self.dir.join(RAW_PCAP);
-        if p.is_file() {
-            Some(p)
-        } else {
-            None
-        }
-    }
 }
 
 /// Разобрать имя папки вида `2026-11-27_18-30-00` в время (секунды с эпохи).
@@ -240,21 +216,15 @@ fn parse_stamp(name: &str) -> Option<i64> {
     let h: i64 = time[0].parse().ok()?;
     let mi: i64 = time[1].parse().ok()?;
     let s: i64 = time[2].parse().ok()?;
+    // Месяц и день настоящие: иначе имя папки вроде «2026-99-01» дало бы
+    // чужое время, и записи в списке встали бы не по порядку.
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+        return None;
+    }
     // Считаем время как UTC: для сортировки и подписей это не важно, а
     // календарные вычисления без chrono делать нечем.
-    let days = days_from_civil(y, mo, d);
+    let days = crate::time::days_from_civil(y, mo as u32, d as u32);
     Some(days * 86_400 + h * 3600 + mi * 60 + s)
-}
-
-/// Дней с 1970-01-01 до указанной даты (алгоритм Howard Hinnant).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 /// Размер папки вместе с содержимым.
@@ -323,11 +293,6 @@ pub struct Migration {
 }
 
 impl Migration {
-    /// Есть ли что делать.
-    pub fn is_empty(&self) -> bool {
-        self.folders.is_empty() && self.moved.is_empty() && self.notes.is_empty()
-    }
-
     /// Короткое описание для журнала.
     pub fn summary(&self) -> String {
         format!(
@@ -715,17 +680,23 @@ mod tests {
     #[test]
     fn stamp_parsed_to_days() {
         // 1970-01-01 = 0 дней.
-        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        assert_eq!(crate::time::days_from_civil(1970, 1, 1), 0);
         // 2026-11-27 — проверяем, что разница положительная и ровная.
-        assert_eq!(days_from_civil(2026, 11, 27) - days_from_civil(2026, 11, 26), 1);
-        assert_eq!(days_from_civil(2026, 1, 1) - days_from_civil(2025, 12, 31), 1);
+        assert_eq!(
+            crate::time::days_from_civil(2026, 11, 27) - crate::time::days_from_civil(2026, 11, 26),
+            1
+        );
+        assert_eq!(
+            crate::time::days_from_civil(2026, 1, 1) - crate::time::days_from_civil(2025, 12, 31),
+            1
+        );
     }
 
     #[test]
     fn parse_stamp_reads_name() {
         let v = parse_stamp("2026-11-27_18-30-00").unwrap();
         let days = v / 86_400;
-        assert_eq!(days_from_civil(2026, 11, 27), days);
+        assert_eq!(crate::time::days_from_civil(2026, 11, 27), days);
         assert_eq!(v % 86_400, 18 * 3600 + 30 * 60);
         assert!(parse_stamp("не дата").is_none());
     }

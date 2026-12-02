@@ -1,3 +1,4 @@
+﻿rem PWtool: сборка под Windows. Файл сохранён в UTF-8 с BOM.
 @echo off
 rem ============================================================
 rem  PWtool — сборка (Windows).
@@ -16,7 +17,17 @@ rem  Запуск:  tools\build.cmd
 rem  Из VS Code: задача «PWtool: пересобрать exe в корень».
 rem ============================================================
 setlocal
-set "ROOT=%~dp0.."
+
+rem ── Кодировка ─────────────────────────────────────────────────────
+rem  Этот файл сохранён в UTF-8 с BOM — cmd.exe читает русские строки
+rem  как есть. Кодовая страница 65001 нужна, чтобы и сам вывод (в том
+rem  числе сообщения cargo) печатался без искажённых символов.
+chcp 65001 >nul
+
+rem ── Пути ─────────────────────────────────────────────────────────
+rem  %~dp0 — папка скрипта; .. — корень репозитория. Приводим путь к
+rem  полному виду, чтобы в сообщениях не было «tools\..».
+for %%i in ("%~dp0..") do set "ROOT=%%~fi"
 set "RUST=%ROOT%\rust"
 set "DIST=%ROOT%\dist"
 set "EXE=%RUST%\target\release\pwtool.exe"
@@ -64,9 +75,28 @@ if errorlevel 1 (
     echo  [x] не удалось скопировать pwtool.exe в dist
     goto :fail
 )
-xcopy /E /I /Y /Q "%ROOT%\tools\*" "%DIST%\tools\" /XD "__pycache__" >nul
-if exist "%ROOT%\examples" xcopy /E /I /Y /Q "%ROOT%\examples\*" "%DIST%\examples\" >nul
+
+rem  xcopy — команда из DOS, и она не понимает завершающий обратный
+rem  слэш ВНУТРИ кавычек и список исключений в кавычках: из-за этого
+rem  она ругалась «Недопустимое число параметров». Поэтому папки
+rem  созданы выше, в destination без слэша, а имя исключения пишем
+rem  без кавычек — в нём нет пробелов.
+xcopy /E /I /Y /Q "%ROOT%\tools\*" "%DIST%\tools" /XD __pycache__
+if exist "%DIST%\tools\__pycache__" rmdir /s /q "%DIST%\tools\__pycache__"
+
+if exist "%ROOT%\examples\*" xcopy /E /I /Y /Q "%ROOT%\examples\*" "%DIST%\examples"
+
 if exist "%ROOT%\tables.ini" copy /Y "%ROOT%\tables.ini" "%DIST%\tables.ini" >nul
+
+rem ── Проверка результата ─────────────────────────────────────────
+if not exist "%DIST%\pwtool.exe" (
+    echo  [x] в dist нет pwtool.exe
+    goto :fail
+)
+if not exist "%DIST%\tools\check_all.py" (
+    echo  [x] в dist\tools нет check_all.py — копирование не удалось
+    goto :fail
+)
 
 echo  [ok] комплект собран в %DIST%
 echo.

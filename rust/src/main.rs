@@ -49,8 +49,10 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 fn main() {
+    // На Windows печатаем русский текст в UTF-8: иначе консоль показывает
+    // его в своей OEM-кодовой странице и получаются кракозябры.
     #[cfg(windows)]
-    attach_console();
+    let console_cp = attach_console();
 
     let args: Vec<String> = env::args().skip(1).collect();
     let gui_mode = args.is_empty();
@@ -68,19 +70,47 @@ fn main() {
             let mut line = String::new();
             let _ = io::stdin().read_line(&mut line);
         }
+        #[cfg(windows)]
+        restore_console_cp(console_cp);
         std::process::exit(1);
     }
+    #[cfg(windows)]
+    restore_console_cp(console_cp);
 }
 
 // GUI-подсистема не наследует консоль, но при запуске из командной строки она нужна.
+//
+// Заодно переводим вывод консоли в UTF-8: программа печатает русский текст
+// в UTF-8, а консоль по умолчанию ждёт OEM-кодовую страницу (866 или 1251)
+// и показывает вместо букв иероглифы. Возвращаем прежнюю кодовую страницу,
+// чтобы не менять её у того, кто запустил программу.
 #[cfg(windows)]
-fn attach_console() {
+fn attach_console() -> u32 {
     use windows_sys::Win32::System::Console::{
-        AttachConsole, GetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE,
+        AttachConsole, GetConsoleOutputCP, GetStdHandle, SetConsoleOutputCP, ATTACH_PARENT_PROCESS,
+        STD_OUTPUT_HANDLE,
     };
+    const UTF8: u32 = 65001;
     unsafe {
         if GetStdHandle(STD_OUTPUT_HANDLE).is_null() {
             AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+        let old = GetConsoleOutputCP();
+        if old != 0 && old != UTF8 {
+            SetConsoleOutputCP(UTF8);
+        }
+        old
+    }
+}
+
+/// Вернуть кодовую страницу вывода, которую сменили в начале.
+#[cfg(windows)]
+fn restore_console_cp(old: u32) {
+    use windows_sys::Win32::System::Console::SetConsoleOutputCP;
+    const UTF8: u32 = 65001;
+    unsafe {
+        if old != 0 && old != UTF8 {
+            SetConsoleOutputCP(old);
         }
     }
 }

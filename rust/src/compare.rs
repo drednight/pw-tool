@@ -115,13 +115,6 @@ pub fn snapshot(dir: &Path) -> Option<Snapshot> {
     Some(s)
 }
 
-/// Сравнить две записи.
-pub fn compare(dir_a: &Path, dir_b: &Path) -> Option<Difference> {
-    let a = snapshot(dir_a)?;
-    let b = snapshot(dir_b)?;
-    Some(diff(&a, &b))
-}
-
 /// Сравнить два снимка.
 pub fn diff(a: &Snapshot, b: &Snapshot) -> Difference {
     let mut d = Difference::default();
@@ -290,6 +283,9 @@ pub fn type_stats(dirs: &[std::path::PathBuf]) -> Vec<(u32, Vec<usize>)> {
 }
 
 /// Сравнение типов пакетов между записями: что появилось, что исчезло.
+///
+/// Считается только в тестах: в интерфейсе этот разбор не показывается.
+#[allow(dead_code)]
 #[derive(Clone, Debug, Default)]
 pub struct TypeDelta {
     /// Типы, которых не было в первой записи, но есть во второй.
@@ -301,6 +297,7 @@ pub struct TypeDelta {
 }
 
 /// Посчитать разницу типов между двумя записями.
+#[allow(dead_code)]
 pub fn type_delta(a: &Snapshot, b: &Snapshot) -> TypeDelta {
     let mut d = TypeDelta::default();
     for (t, cb) in &b.type_counts {
@@ -322,34 +319,6 @@ pub fn type_delta(a: &Snapshot, b: &Snapshot) -> TypeDelta {
     d.grew.sort_by(|x, y| y.1.partial_cmp(&x.1).unwrap_or(std::cmp::Ordering::Equal));
     d.grew.truncate(20);
     d
-}
-
-/// Таблица статистики типов по нескольким записям — для Markdown.
-pub fn type_stats_markdown(dirs: &[std::path::PathBuf], names: &[String]) -> String {
-    let stats = type_stats(dirs);
-    let mut s = String::from("# Типы пакетов по записям\n\n");
-    if stats.is_empty() {
-        s.push_str("Нет данных.\n");
-        return s;
-    }
-    s.push_str("| тип |");
-    for n in names {
-        s.push_str(&format!(" {} |", n));
-    }
-    s.push('\n');
-    s.push_str("|---|");
-    for _ in names {
-        s.push_str("---:|");
-    }
-    s.push('\n');
-    for (t, counts) in &stats {
-        s.push_str(&format!("| {} |", t));
-        for c in counts {
-            s.push_str(&format!(" {} |", c));
-        }
-        s.push('\n');
-    }
-    s
 }
 
 #[cfg(test)]

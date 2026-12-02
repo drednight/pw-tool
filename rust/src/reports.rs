@@ -270,14 +270,6 @@ pub fn save_text_in(dir: &Path, label: &str, body: &str) -> Result<PathBuf, Stri
     Ok(path)
 }
 
-/// Сохранить табличный отчёт в указанную папку.
-pub fn save_table_in(dir: &Path, label: &str, header: &[String], rows: &[Vec<String>]) -> Result<PathBuf, String> {
-    let dir = workspace::ensure_dir(dir);
-    let path = stamp_path(&dir, label, "csv");
-    csv::write(&path, header, rows)?;
-    Ok(path)
-}
-
 /// Найти `tools\md_to_pdf.py` рядом с exe или в текущей папке.
 ///
 /// PDF делается снаружи: в программе нет тяжёлой библиотеки, а скрипт
