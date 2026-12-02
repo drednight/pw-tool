@@ -11,7 +11,7 @@ keys.txt
 rust/native/
 
 # Вывод программы (записи, расшифровка, dump, скилы) — генерируется
-PWtool/
+
 saved/
 rust/pwcap/target/
 
