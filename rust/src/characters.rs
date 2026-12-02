@@ -2,8 +2,8 @@
 //
 // Источник — clan.csv из расшифровок и снимков. Ключ только id: в никах
 // встречаются кириллические гомоглифы, поэтому по имени сливать нельзя.
-// Файл лежит в PWtool\characters.csv, формат — как у остальных таблиц
-// проекта (BOM, разделитель «;», LF).
+// Файл лежит в PWtool\Таблицы\characters.csv, формат — как у остальных
+// таблиц проекта (BOM, разделитель «;», LF).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -27,7 +27,11 @@ pub struct Book {
 
 impl Book {
     pub fn path() -> PathBuf {
-        workspace::root().join("characters.csv")
+        workspace::data_file(
+            &workspace::tables_dir(),
+            "characters.csv",
+            &[workspace::root().join("characters.csv")],
+        )
     }
 
     pub fn load() -> Self {
@@ -87,7 +91,9 @@ pub struct Merge {
     pub total: usize,
 }
 
-/// Все clan.csv, которые уже есть в проекте: записи, снимки и корневой файл.
+/// Все clan.csv, которые уже есть в проекте: записи, снимки и файлы
+/// пользователя.
+///
 /// Сортировка по имени даёт порядок от старых к новым — новый файл перекрывает старый.
 pub fn default_sources() -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -108,9 +114,14 @@ pub fn default_sources() -> Vec<PathBuf> {
             }
         }
     }
-    let root = workspace::project_root().join("clan.csv");
-    if root.exists() {
-        out.push(root);
+    // Пользовательский файл клана: сперва новое место, потом старый корень.
+    for csv in [
+        workspace::tables_dir().join("clan.csv"),
+        workspace::project_root().join("clan.csv"),
+    ] {
+        if csv.exists() {
+            out.push(csv);
+        }
     }
     out.sort();
     out

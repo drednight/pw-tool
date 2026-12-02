@@ -87,8 +87,8 @@ fn modified_unix(meta: &fs::Metadata) -> i64 {
 }
 
 /// Файл считается разбором, только если он лежит внутри одной из папок
-/// рабочего пространства. Корневые CSV — это справочники пользователя
-/// (`chat_channels.csv` и т.п.), а не отчёты, поэтому они не попадают в список.
+/// рабочего пространства. Прямо в `PWtool\` лежат настройки и справочники
+/// пользователя — это не отчёты, поэтому они не попадают в список.
 fn report_file(path: &Path, root: &Path) -> bool {
     if Kind::from_path(path).is_none() {
         return false;
@@ -100,8 +100,14 @@ fn report_file(path: &Path, root: &Path) -> bool {
     if rel.components().count() < 2 {
         return false;
     }
+    // Служебные папки: ключи, настройки и справочники навыков — не разборы.
     let lower = path.to_string_lossy().to_lowercase();
-    !lower.contains("\\skills\\") && !lower.contains("/skills/")
+    for skip in ["skills", "ключи", "настройки"] {
+        if lower.contains(&format!("\\{}\\", skip)) || lower.contains(&format!("/{}/", skip)) {
+            return false;
+        }
+    }
+    true
 }
 
 fn brief(path: &Path, kind: Kind, size: u64) -> String {
@@ -356,6 +362,15 @@ mod tests {
             &root.join("skills").join("skill_names.csv"),
             root
         ));
+        // Служебные папки (ключи, настройки) — не разборы.
+        assert!(!report_file(&root.join("Ключи").join("keys.csv"), root));
+        assert!(!report_file(
+            &root.join("Настройки").join("что.csv"),
+            root
+        ));
+        // А вот эти — обычные разборы.
+        assert!(report_file(&root.join("Отчёты").join("чат.csv"), root));
+        assert!(report_file(&root.join("Таблицы").join("персонажи.csv"), root));
     }
 
     #[test]

@@ -2022,7 +2022,7 @@ impl eframe::App for App {
             );
             Self::status_row(
                 ui,
-                "keys.txt",
+                "Ключи\\keys.txt",
                 if crate::keys::path().exists() {
                     "есть"
                 } else {
@@ -2387,7 +2387,7 @@ impl App {
             ui.columns(3, |cols| {
                 for (col, (value, caption, color)) in cols.iter_mut().zip([
                     ("PWtool\\", "все файлы в одном месте", ACCENT),
-                    ("keys.txt", "ключи сеансов и серверов", GOOD),
+                    ("Ключи\\", "ключи сеансов и серверов", GOOD),
                     ("pwcap", "свой захват, без Npcap", WARN),
                 ]) {
                     col.vertical(|ui| Self::tile(ui, value, caption, color));
@@ -2893,6 +2893,27 @@ impl App {
                     match actions::open_folder(&db::ensure_dir()) {
                         Ok(()) => self.say("открыта папка общей базы"),
                         Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                    }
+                }
+            });
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Папки данных — всё в PWtool\\, корень проекта не засоряется")
+                    .small()
+                    .color(MUTED),
+            );
+            ui.horizontal_wrapped(|ui| {
+                for (label, dir) in [
+                    ("Ключи", workspace::keys_dir()),
+                    ("Настройки", workspace::settings_dir()),
+                    ("Таблицы", workspace::tables_dir()),
+                    ("Отчёты", workspace::reports_dir()),
+                ] {
+                    if ui.button(label).clicked() {
+                        match actions::open_folder(&workspace::ensure_dir(&dir)) {
+                            Ok(()) => self.say(format!("открыта папка {}", label)),
+                            Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                        }
                     }
                 }
             });
@@ -4621,7 +4642,7 @@ impl App {
             Self::card(ui, "Отчёт не загружен", |ui| {
                 ui.label(
                     RichText::new(
-                        "Запустите разбор чата или укажите готовый чат_весь.csv. Каналы — PWtool\\chat_channels.csv, действия персонажа — PWtool\\character_actions.csv.",
+                        "Запустите разбор чата или укажите готовый чат_весь.csv. Каналы — PWtool\\Отчёты\\chat_channels.csv, действия персонажа — PWtool\\Отчёты\\character_actions.csv.",
                     )
                     .color(MUTED),
                 );

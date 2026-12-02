@@ -89,7 +89,11 @@ pub fn open_in_explorer(dir: &ClientDir) -> Result<(), String> {
 
 /// Файл с путём, который пользователь выбрал или который нашли автоматически.
 pub fn setting_path() -> PathBuf {
-    workspace::root().join("client_path.txt")
+    workspace::data_file(
+        &workspace::settings_dir(),
+        "client_path.txt",
+        &[workspace::root().join("client_path.txt")],
+    )
 }
 
 /// Запомнить папку клиента, чтобы не искать её каждый раз.

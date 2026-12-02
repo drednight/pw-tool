@@ -120,7 +120,7 @@ def _traffic():
         raise RuntimeError("на тестовом файле блок не найден")
     if good[0]["count"] < 2:
         raise RuntimeError("в тестовом файле слишком короткий блок")
-    for real in ("s2c.bin", "examples/out/s2c.bin"):
+    for real in ("examples/session/s2c.bin", "examples/out/s2c.bin"):
         p = ROOT / real
         if p.exists():
             found = th.find_blocks(p.read_bytes())
@@ -130,7 +130,7 @@ def _traffic():
 
 @step("регрессия таблиц")
 def _csv():
-    for name, expect in (("examples/clan.csv", 188), ("guilds.csv", 122)):
+    for name, expect in (("examples/clan.csv", 188), ("examples/session/guilds.csv", 122)):
         p = ROOT / name
         if not p.exists():
             continue

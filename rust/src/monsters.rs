@@ -45,7 +45,11 @@ fn parse_num(s: &str) -> u64 {
 
 impl Book {
     pub fn path() -> PathBuf {
-        workspace::root().join("monsters.csv")
+        workspace::data_file(
+            &workspace::tables_dir(),
+            "monsters.csv",
+            &[workspace::root().join("monsters.csv")],
+        )
     }
 
     pub fn load() -> Self {

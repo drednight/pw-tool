@@ -20,7 +20,7 @@
       "cwd": "${workspaceFolder}",
       "program": "${workspaceFolder}/rust/target/debug/pwtool.exe",
       "preLaunchTask": "PWtool: собрать (отладка)",
-      "args": ["run", "capture_1795785005.pcap", "result"],
+      "args": ["run", "examples/session/capture_1795785005.pcap", "result"],
       "windows": {
         "console": "integratedTerminal"
       }

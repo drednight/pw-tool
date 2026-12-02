@@ -249,7 +249,11 @@ pub fn default_aliases() -> Vec<Alias> {
 /// Пользовательская таблица соответствий. Если файла нет, используются
 /// честные значения по умолчанию.
 pub fn load_aliases() -> Vec<Alias> {
-    let path = workspace::root().join("chat_channels.csv");
+    let path = workspace::data_file(
+        &workspace::reports_dir(),
+        "chat_channels.csv",
+        &[workspace::root().join("chat_channels.csv")],
+    );
     let Ok(bytes) = fs::read(&path) else {
         return default_aliases();
     };
@@ -369,7 +373,11 @@ pub fn default_emotes() -> Vec<Emote> {
 
 /// Действия персонажа для подстановки по явным маркерам: файл правит пользователь.
 pub fn load_emotes() -> Vec<Emote> {
-    let path = workspace::root().join("character_actions.csv");
+    let path = workspace::data_file(
+        &workspace::reports_dir(),
+        "character_actions.csv",
+        &[workspace::root().join("character_actions.csv")],
+    );
     let Ok(bytes) = fs::read(&path) else {
         return default_emotes();
     };

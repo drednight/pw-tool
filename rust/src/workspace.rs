@@ -3,8 +3,22 @@
 // Структура:
 //
 //   <корень проекта>\
-//     keys.txt                          <- ключи сеансов GNET (один файл, копится)
-//     PWtool\
+//     PWtool\                           <- ВСЁ, что создаёт программа
+//       Ключи\
+//         keys.txt                      <- ключи сеансов GNET (один файл, копится)
+//       Настройки\
+//         settings.ini                  <- общие настройки приложения
+//         table_layout.ini              <- вид таблиц (ширины, порядок колонок)
+//         client_path.txt               <- путь к папке клиента
+//         client_offsets.ini            <- смещения в клиенте (probe)
+//       Таблицы\
+//         characters.csv                <- справочник персонажей
+//         monsters.csv                  <- справочник монстров
+//         clan.csv                      <- пользовательская выгрузка клана
+//       Отчёты\
+//         character_actions.csv         <- пользовательские правила действий
+//         chat_channels.csv             <- пользовательские соответствия каналов
+//       База\                           <- постоянная база (персонажи, гильдии, факты)
 //       Записи\                         <- записи трафика, по папкам на сессию
 //         2026-11-27_18-30-00\
 //           запись.pcap                 <- исходная запись
@@ -16,6 +30,7 @@
 //       История гильдии\                <- выгрузки CSV по истории
 //       Разбор боя\                     <- выгрузки CSV по бою
 //       Снимки\                         <- сохранённые снимки таблиц
+//       skills\                         <- названия навыков
 //
 // Важно: папка создаётся в КОРНЕ ПРОЕКТА, а не рядом с pwtool.exe и уж тем
 // более не внутри `rust\target\debug`. Если программу собрали через cargo,
@@ -38,6 +53,18 @@ pub const DIR_NAME: &str = "PWtool";
 
 /// Имя файла ключей.
 pub const KEYS_NAME: &str = "keys.txt";
+
+/// Подпапка с ключами сеансов.
+pub const KEYS_DIR: &str = "Ключи";
+
+/// Подпапка с настройками программы.
+pub const SETTINGS_DIR: &str = "Настройки";
+
+/// Подпапка со справочниками (персонажи, монстры, кланы).
+pub const TABLES_DIR: &str = "Таблицы";
+
+/// Подпапка с выгрузками разборов (чат, действия персонажа).
+pub const REPORTS_DIR: &str = "Отчёты";
 
 /// Переменная окружения для переопределения расположения файлов.
 pub const HOME_ENV: &str = "PWTOOL_HOME";
@@ -118,12 +145,63 @@ pub fn ensure_root() -> PathBuf {
     p
 }
 
-/// Канонический файл ключей: `<корень проекта>\keys.txt`.
+/// Канонический файл ключей: `PWtool\Ключи\keys.txt`.
 ///
-/// Один файл на всё; старые копии рядом с программой и в `PWtool\`
-/// читаются дополнительно при загрузке и сливаются в него при сохранении.
+/// Один файл на всё. Старые копии (`<корень>\keys.txt`, `PWtool\keys.txt`)
+/// при первом обращении переносятся на новое место, а копии рядом с
+/// программой и в текущей папке читаются дополнительно при загрузке.
 pub fn keys_file() -> PathBuf {
-    project_root().join(KEYS_NAME)
+    data_file(
+        &keys_dir(),
+        KEYS_NAME,
+        &[project_root().join(KEYS_NAME), root().join(KEYS_NAME)],
+    )
+}
+
+/// Папка с ключами сеансов.
+pub fn keys_dir() -> PathBuf {
+    root().join(KEYS_DIR)
+}
+
+/// Папка с настройками программы.
+pub fn settings_dir() -> PathBuf {
+    root().join(SETTINGS_DIR)
+}
+
+/// Папка со справочниками.
+pub fn tables_dir() -> PathBuf {
+    root().join(TABLES_DIR)
+}
+
+/// Папка с выгрузками разборов.
+pub fn reports_dir() -> PathBuf {
+    root().join(REPORTS_DIR)
+}
+
+/// Путь к файлу данных внутри подпапки рабочего пространства.
+///
+/// Файла может ещё не быть. Если по одному из старых путей файл есть, а по
+/// новому — нет, он переносится на новое место: после переезда данные не
+/// теряются, а в корне проекта не остаётся мусора.
+pub fn data_file(dir: &Path, name: &str, legacy: &[PathBuf]) -> PathBuf {
+    let new = dir.join(name);
+    if new.exists() {
+        return new;
+    }
+    for old in legacy {
+        if old == &new || !old.is_file() {
+            continue;
+        }
+        let _ = fs::create_dir_all(dir);
+        // Перенос: rename (быстро, атомарно), при неудаче — копия.
+        if fs::rename(old, &new).is_ok() {
+            return new;
+        }
+        if fs::copy(old, &new).is_ok() {
+            return new;
+        }
+    }
+    new
 }
 
 /// Папка с записями трафика.
@@ -147,14 +225,23 @@ pub fn snapshots() -> PathBuf {
 }
 
 /// Файл настроек вида таблиц (порядок/ширина колонок, высота строк, шрифт).
-/// Лежит рядом с другими пользовательскими файлами — в `PWtool\`.
+/// Лежит рядом с другими настройками — в `PWtool\Настройки\`.
 pub fn table_layout_file() -> PathBuf {
-    root().join("table_layout.ini")
+    data_file(
+        &settings_dir(),
+        "table_layout.ini",
+        &[root().join("table_layout.ini")],
+    )
 }
 
 /// Общие настройки приложения (поведение окна).
+/// Лежит в `PWtool\Настройки\`.
 pub fn settings_file() -> PathBuf {
-    root().join("settings.ini")
+    data_file(
+        &settings_dir(),
+        "settings.ini",
+        &[root().join("settings.ini")],
+    )
 }
 
 /// Прочитать флаг из `settings.ini`. Файл может отсутствовать или быть
@@ -295,4 +382,84 @@ pub fn describe(dir: &Path, source: &str, note: &str) {
 /// Показать путь корневой папки в виде строки.
 pub fn root_text() -> String {
     root().to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp_dir(tag: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "pwtool_ws_{}_{}_{}",
+            tag,
+            std::process::id(),
+            time::now_unix()
+        ));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn data_file_moves_legacy_file_to_new_place() {
+        let tmp = tmp_dir("move");
+        let dir = tmp.join(KEYS_DIR);
+        let old = tmp.join("keys.txt");
+        fs::write(&old, "conn=старый").unwrap();
+
+        let got = data_file(&dir, KEYS_NAME, &[old.clone()]);
+
+        assert_eq!(got, dir.join(KEYS_NAME));
+        assert!(got.is_file(), "файл должен оказаться на новом месте");
+        assert_eq!(fs::read_to_string(&got).unwrap(), "conn=старый");
+        assert!(!old.exists(), "старая копия не должна остаться в корне");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn data_file_keeps_new_file_and_leaves_legacy_alone() {
+        let tmp = tmp_dir("keep");
+        let dir = tmp.join(SETTINGS_DIR);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("settings.ini"), "новое").unwrap();
+        let old = tmp.join("settings.ini");
+        fs::write(&old, "старое").unwrap();
+
+        let got = data_file(&dir, "settings.ini", &[old.clone()]);
+
+        assert_eq!(fs::read_to_string(&got).unwrap(), "новое");
+        assert!(old.exists(), "пока новое место есть, старое не трогаем");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn data_file_without_legacy_points_to_new_place() {
+        let tmp = tmp_dir("none");
+        let dir = tmp.join(TABLES_DIR);
+
+        let got = data_file(&dir, "characters.csv", &[tmp.join("characters.csv")]);
+
+        assert_eq!(got, dir.join("characters.csv"));
+        assert!(!got.exists(), "файла ещё нет — это нормально");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn workspace_folders_live_inside_pwtool() {
+        let root = root();
+        for dir in [keys_dir(), settings_dir(), tables_dir(), reports_dir()] {
+            assert!(
+                dir.starts_with(&root),
+                "папка {} должна быть внутри {}",
+                dir.display(),
+                root.display()
+            );
+        }
+        // Имя файла ключей не должно совпадать с папкой, где он лежит.
+        assert_eq!(keys_file().file_name().unwrap(), KEYS_NAME);
+        assert_eq!(keys_file().parent().unwrap(), keys_dir());
+    }
 }

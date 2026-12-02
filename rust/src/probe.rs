@@ -117,7 +117,11 @@ impl Default for Offsets {
 
 impl Offsets {
     pub fn path() -> PathBuf {
-        workspace::root().join("client_offsets.ini")
+        workspace::data_file(
+            &workspace::settings_dir(),
+            "client_offsets.ini",
+            &[workspace::root().join("client_offsets.ini")],
+        )
     }
 
     /// Прочитать настройки. Если файла нет — создать с пресетом и пометками.

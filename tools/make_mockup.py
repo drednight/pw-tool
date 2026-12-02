@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Собирает макет интерфейса PWtool (docs/mockup.html) на реальных данных.
 
-Данные берутся из examples/history (история гильдии) и из s2c.bin в корне
+Данные берутся из examples/history (история гильдии) и из examples/session/s2c.bin
 репозитория (разбор боя). Макет — визуальный образец того, как выглядят
 новые шаги в egui-интерфейсе PWtool.
 """
@@ -186,7 +186,7 @@ def main():
     events, dup = fr.merge(files)
     st = fr.stats(events)
 
-    s2c = os.path.join(ROOT, "s2c.bin")
+    s2c = os.path.join(ROOT, "examples", "session", "s2c.bin")
     skills, total, hits = damage_stats(s2c) if os.path.exists(s2c) else ([], 0, 0)
     avg = total // hits if hits else 0
 
