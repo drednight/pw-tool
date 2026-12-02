@@ -2903,7 +2903,7 @@ impl App {
                     let b = egui::Button::new(
                         RichText::new("●  Начать запись")
                             .strong()
-                            .color(Color32::from_rgb(8, 20, 14)),
+                            .color(theme::ON_COLOR_GREEN),
                     )
                     .fill(GOOD)
                     .stroke(Stroke::new(0.0, GOOD))
@@ -2918,7 +2918,7 @@ impl App {
                     let b = egui::Button::new(
                         RichText::new("■  Остановить")
                             .strong()
-                            .color(Color32::from_rgb(24, 8, 8)),
+                            .color(theme::ON_COLOR_RED),
                     )
                     .fill(BAD)
                     .stroke(Stroke::new(0.0, BAD))
@@ -3132,7 +3132,7 @@ impl App {
                 let b = egui::Button::new(
                     RichText::new("сделать снимок")
                         .strong()
-                        .color(Color32::from_rgb(8, 20, 14)),
+                        .color(theme::ON_COLOR_GREEN),
                 )
                 .fill(GOOD)
                 .corner_radius(R_CTRL);
@@ -3185,7 +3185,7 @@ impl App {
                         } else if low.contains("внимание") || low.contains("ожид") {
                             WARN
                         } else {
-                            Color32::from_rgb(200, 210, 225)
+                            theme::LOG_TEXT
                         };
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("›").color(MUTED));
@@ -3236,10 +3236,10 @@ impl App {
 
         // ── Правило первого запуска ─────────────────────────────────────
         egui::Frame::new()
-            .fill(Color32::from_rgb(44, 36, 26))
-            .corner_radius(8.0)
-            .inner_margin(12.0)
-            .stroke(Stroke::new(1.0, WARN))
+            .fill(tint(WARN, 22))
+            .corner_radius(R_CTRL + 1.0)
+            .inner_margin(PAD)
+            .stroke(Stroke::new(1.0, tint(WARN, 120)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("⚠").size(16.0).color(WARN));
@@ -3252,7 +3252,7 @@ impl App {
                         ui.label(
                             RichText::new("Запустите запись на экране входа, ДО нажатия «Войти в игру». После удачной расшифровки ключ сохраняется в keys.txt: новые записи того же сеанса расшифровываются без рукопожатия. Если вы вышли и вошли заново — нужна новая запись с рукопожатием.")
                                 .small()
-                                .color(Color32::from_rgb(215, 205, 190)),
+                                .color(mix(TEXT, WARN, 0.35)),
                         );
                     });
                 });
@@ -4083,7 +4083,7 @@ impl App {
             let b = egui::Button::new(
                 RichText::new("✧  Расшифровать и собрать таблицы")
                     .strong()
-                    .color(Color32::from_rgb(8, 14, 24)),
+                    .color(theme::ON_COLOR),
             )
             .fill(ACCENT)
             .corner_radius(R_CTRL);
@@ -4235,7 +4235,7 @@ impl App {
                 let b = egui::Button::new(
                     RichText::new("Найти в s2c.bin")
                         .strong()
-                        .color(Color32::from_rgb(8, 14, 24)),
+                        .color(theme::ON_COLOR),
                 )
                 .fill(ACCENT)
                 .corner_radius(R_CTRL);
@@ -4532,7 +4532,7 @@ impl App {
                     self.dmg_dir = self.out_dir.clone();
                 }
                 let b = egui::Button::new(
-                    RichText::new("Разобрать").strong().color(Color32::from_rgb(8, 14, 24)),
+                    RichText::new("Разобрать").strong().color(theme::ON_COLOR),
                 )
                 .fill(ACCENT)
                 .corner_radius(R_CTRL);
@@ -4842,7 +4842,7 @@ impl App {
                     self.chat_path = chat::default_path().to_string_lossy().into_owned();
                 }
                 let b = egui::Button::new(
-                    RichText::new("Загрузить").strong().color(Color32::from_rgb(8, 14, 24)),
+                    RichText::new("Загрузить").strong().color(theme::ON_COLOR),
                 )
                 .fill(ACCENT)
                 .corner_radius(R_CTRL);
@@ -5892,7 +5892,7 @@ impl App {
                         } else if low.contains("внимание") || low.contains("нужен") {
                             WARN
                         } else {
-                            Color32::from_rgb(200, 210, 225)
+                            theme::LOG_TEXT
                         };
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("›").color(MUTED));

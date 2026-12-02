@@ -54,6 +54,15 @@ pub const MUTED: Color32 = Color32::from_rgb(142, 153, 172);
 /// Едва заметный текст: подписи колонок, счётчики.
 pub const FAINT: Color32 = Color32::from_rgb(104, 114, 132);
 
+// ── Текст на цветной подложке ──────────────────────────────────
+// Кнопка залита смысловым цветом — текст на ней должен быть тёмным.
+pub const ON_COLOR: Color32 = Color32::from_rgb(8, 14, 24);
+pub const ON_COLOR_GREEN: Color32 = Color32::from_rgb(8, 20, 14);
+pub const ON_COLOR_RED: Color32 = Color32::from_rgb(24, 8, 8);
+
+/// Текст обычной строки журнала.
+pub const LOG_TEXT: Color32 = Color32::from_rgb(200, 210, 225);
+
 // ── Геометрия ──────────────────────────────────────────────────
 /// Радиус карточек.
 pub const R_CARD: f32 = 12.0;
