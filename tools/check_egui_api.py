@@ -11,6 +11,13 @@ from pathlib import Path
 EGUI = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("/tmp/egui-src/crates")
 SRC = list(Path(sys.argv[2] if len(sys.argv) > 2 else "rust/src").glob("*.rs"))
 
+# Пустой путь (например, незаданная переменная EGUI_SRC) превратился бы в «.» —
+# тогда скан съел бы весь репозиторий и выдал бы ложные «нет такого метода».
+# В таком случае проверку просто пропускаем.
+if not EGUI.is_dir() or not (EGUI / "egui").is_dir():
+    print(f"  исходники egui не найдены ({EGUI}) — проверка пропущена")
+    sys.exit(0)
+
 # Собираем сигнатуры всех pub fn из egui, epaint, emath, eframe.
 sigs = {}
 # Варианты enum: `ViewportCommand::Visible(bool)` и подобные. Они вызываются

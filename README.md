@@ -165,6 +165,38 @@ python ..\tools\check_all.py
 `link.exe`). Npcap и его SDK не нужны. `cargo build --release --workspace` тоже
 работает: в workspace два пакета — `pwtool` и `pw-capture`.
 
+### Пересборка exe через VS Code
+
+Готовая программа лежит в корне проекта — `pwtool.exe`. После правки кода его
+нужно пересобрать, иначе в корне останется старая версия.
+
+1. Открыть папку проекта в VS Code (File → Open Folder → корень репозитория).
+2. `Ctrl+Shift+P` → **Tasks: Run Build Task** → **PWtool: пересобрать exe в
+   корень**.
+3. Задача сама выполнит `cargo build --release --package pwtool`, скопирует
+   `rust\target\release\pwtool.exe` в корень как `pwtool.exe` и соберёт комплект
+   в `dist\`.
+
+То же самое одной командой в терминале:
+
+```bat
+tools\build.cmd
+```
+
+Остальные задачи в меню Tasks:
+
+| Задача | Что делает |
+|---|---|
+| PWtool: собрать (release) | только `cargo build --release`, exe в `rust\target\release` |
+| PWtool: собрать (отладка) | сборка с отладкой, запуск по F5 |
+| PWtool: обновить exe в корне (только копия) | копирует уже собранный exe в корень |
+| PWtool: собрать всё | `--release --workspace` (для обоих пакетов) |
+| PWtool: проверить / тесты | `cargo check` / `cargo test` |
+| Проверки: все разом | `python tools\check_all.py` |
+
+Запуск от имени администратора нужен только самому `pwtool.exe` (для
+`SIO_RCVALL` при захвате), сборке он не требуется.
+
 ## Названия навыков в разборе боя
 
 Вкладка «Разбор боя» и команда `pwtool damage <папка> [файл.csv]` показывают не
