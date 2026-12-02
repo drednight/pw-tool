@@ -2183,13 +2183,16 @@ impl eframe::App for App {
                     );
                 }
 
+                // В right_to_left виджеты появляются справа налево в порядке
+                // добавления. Поэтому перечисляем их от правого края к
+                // левому: точка, масштаб, ссылки.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // Точка состояния — как в макете: сразу видно, работает
                     // ли программа.
                     let (dot, _) = ui.allocate_exact_size(Vec2::new(9.0, 9.0), egui::Sense::hover());
                     ui.painter()
                         .circle_filled(dot.center(), 4.0, if self.busy { WARN } else { GOOD });
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
 
                     // Масштаб: окно может не помещаться на экране.
                     if ui.small_button("+").on_hover_text("Крупнее").clicked() {
@@ -2212,17 +2215,16 @@ impl eframe::App for App {
                         self.zoom = (self.zoom - 0.1).max(0.7);
                         ctx.set_zoom_factor(self.zoom);
                     }
+                    ui.add_space(8.0);
 
                     // Быстрый переход — короткие ссылки, как в макете.
-                    if !compact {
-                        ui.label(RichText::new("быстрый переход:").small().color(FAINT));
-                        ui.add_space(2.0);
-                    }
+                    // В right_to_left их нужно перечислять в обратном
+                    // порядке, иначе они выйдут перевёрнутыми.
                     for (title, tab) in [
-                        ("Захват", Tab::Capture),
-                        ("Расшифровка", Tab::Analyze),
-                        ("Разборы", Tab::Analysis),
                         ("Логи", Tab::ClientLogs),
+                        ("Разборы", Tab::Analysis),
+                        ("Расшифровка", Tab::Analyze),
+                        ("Захват", Tab::Capture),
                     ] {
                         let active = self.tab == tab;
                         let b = egui::Button::new(
@@ -2239,6 +2241,9 @@ impl eframe::App for App {
                         if ui.add(b).clicked() {
                             self.tab = tab;
                         }
+                    }
+                    if !compact {
+                        ui.label(RichText::new("быстрый переход:").small().color(FAINT));
                     }
                 });
             });
@@ -2992,6 +2997,9 @@ impl App {
             let admin = self.pcap.admin;
             let adapters = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
             let keys = crate::keys::path().exists();
+            // Состояние правила брандмауэра берём один раз: оно общее для
+            // плашки и для пояснения под ней.
+            let fw = crate::actions::firewall_state();
             ui.horizontal_wrapped(|ui| {
                 Self::badge(
                     ui,
@@ -3017,7 +3025,6 @@ impl App {
                     if keys { GOOD } else { INFO },
                 );
                 // Правило брандмауэра: без него входящие кадры не доходят.
-                let fw = crate::actions::firewall_state();
                 Self::badge(
                     ui,
                     &format!("брандмауэр: {}", fw.short()),
@@ -3029,12 +3036,12 @@ impl App {
                 );
             });
             // Причина, если правило не создалось: одной подсказки мало.
-            let fw = crate::actions::firewall_state();
             if let pwcap::capture::Firewall::Failed(e) = &fw {
-                ui.label(
-                    RichText::new(format!("брандмауэр: {}", e))
-                        .small()
-                        .color(WARN),
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("брандмауэр: {}", e)).small().color(WARN),
+                    )
+                    .wrap(),
                 );
             }
             ui.add_space(12.0);
