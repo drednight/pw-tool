@@ -418,6 +418,67 @@ fn guild_tail_layout_is_stable() {
     );
 }
 
+/// Время в хвосте записи типа 92 — Unix-время в секундах.
+///
+/// Проверено на трёх записях из `examples/session/s2c.bin`: значения
+/// 1795783131, 1795781445 и 1795724760 дают 27.11.2026 12:38:51,
+/// 27.11.2026 12:10:45 и 26.11.2026 20:26:00 UTC. Первая запись попадает
+/// в окно той же записи (`capture_1.pcap` идёт до 12:38:44).
+///
+/// Единица важна: если бы это был счётчик тиков, а не Unix-время, привязка
+/// записей ко времени была бы неверной.
+#[test]
+fn type92_tail_timestamp_is_unix_time() {
+    let path = example("session/s2c.bin");
+    if !exists(&path) {
+        return;
+    }
+    let data = std::fs::read(&path).expect("s2c.bin");
+    let mut times: Vec<u32> = Vec::new();
+    let mut p = 0usize;
+    while p < data.len() {
+        let Some((kind, q)) = crate::gnet::cuint(&data, p) else {
+            break;
+        };
+        let Some((len, q2)) = crate::gnet::cuint(&data, q) else {
+            break;
+        };
+        let body_end = q2 + len as usize;
+        if body_end > data.len() {
+            break;
+        }
+        if kind == 92 {
+            let body = &data[q2..body_end];
+            if body.len() >= 18 {
+                let b = body.len();
+                times.push(u32::from_be_bytes([
+                    body[b - 18],
+                    body[b - 17],
+                    body[b - 16],
+                    body[b - 15],
+                ]));
+            }
+        }
+        p = body_end;
+    }
+    assert!(!times.is_empty(), "в записи должны быть пакеты типа 92");
+    for t in &times {
+        // Unix-время в разумном диапазоне: 2001-09-09 … 2033.
+        assert!(
+            (1_000_000_000..2_000_000_000).contains(t),
+            "время {} не похоже на Unix-время в секундах",
+            t
+        );
+    }
+    // Известные значения — чтобы правка разбора не сдвинула поле молча.
+    times.sort_unstable();
+    assert_eq!(
+        times,
+        vec![1795724760, 1795781445, 1795783131],
+        "изменились значения времени в записях типа 92"
+    );
+}
+
 #[test]
 fn search_across_sessions_groups_results() {
     let base = example(".");
