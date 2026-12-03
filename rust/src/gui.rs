@@ -6852,7 +6852,11 @@ impl App {
                     }
                 });
                 ui.add_space(6.0);
-                let log = self.chat.as_ref().unwrap();
+                // Разбор чата уже загружен выше; на всякий случай — без
+                // паники:unwrap здесь обрушил бы всё окно.
+                let Some(log) = self.chat.as_ref() else {
+                    return;
+                };
                 let mut clicked = None;
                 egui::ScrollArea::vertical()
                     .max_height(520.0)
@@ -7012,7 +7016,9 @@ impl App {
                 );
                 ui.add_space(6.0);
             } else {
-                let (chars, guilds, facts, obs, sessions) = counts.unwrap();
+                let Some((chars, guilds, facts, obs, sessions)) = counts else {
+                    return;
+                };
                 let n_char = chars.to_string();
                 let n_guild = guilds.to_string();
                 let n_facts = facts.to_string();
@@ -7486,7 +7492,9 @@ impl App {
             .unwrap_or_default();
 
         if fight_view {
-            let log = self.client.fight.clone().unwrap();
+            let Some(log) = self.client.fight.clone() else {
+                return;
+            };
             let player = self
                 .client
                 .selected()
