@@ -115,6 +115,153 @@ FONTS = _theme_fonts()
 COLORS = _theme_colors()
 
 
+def _nav_groups() -> list:
+    """Разделы меню — из самого rust/src/gui.rs.
+
+    Макет и программа рисуют одно и то же меню. Если список разделов
+    держать в двух местах, они разъедутся: в макете уже не было «Базы»,
+    а в программе она есть. Поэтому список читается оттуда, где он
+    по-настоящему используется, и служит проверкой расхождения.
+    """
+    gui = (Path(ROOT) / "rust" / "src" / "gui.rs").read_text(encoding="utf-8")
+    start = gui.find("const NAV_GROUPS")
+    if start < 0:
+        raise RuntimeError("в gui.rs нет NAV_GROUPS")
+    body = gui[start:]
+    # Обрезаем по концу самого массива: дальше в файле есть другие
+    # скобки с кавычками, и они не имеют отношения к меню.
+    end = body.find("\n];")
+    if end < 0:
+        raise RuntimeError("в gui.rs не найден конец NAV_GROUPS")
+    body = body[:end]
+    groups = []
+    # Группы: ("ЗАГОЛОВОК", &[ NavItem { ... } ... ])
+    for gm in re.finditer(r'\(\s*"([^"]+)",\s*&\[(.*?)\n\s*\]\s*,?\s*\)', body, re.S):
+        cap, items_src = gm.group(1), gm.group(2)
+        items = []
+        for im in re.finditer(
+            r"NavItem\s*\{(.*?)\n\s*\}", items_src, re.S
+        ):
+            fields = im.group(1)
+
+            def field(name):
+                m = re.search(rf"{name}:\s*\"([^\"]*)\"", fields)
+                return m.group(1) if m else ""
+
+            m = re.search(r"tab:\s*Tab::(\w+)", fields)
+            if not m:
+                raise RuntimeError("у пункта меню нет tab")
+            m = re.search(r"color:\s*(\w+)", fields)
+            if not m:
+                raise RuntimeError("у пункта меню нет color")
+            items.append(
+                {
+                    "icon": field("icon"),
+                    "title": field("title"),
+                    "hint": field("hint"),
+                    "tab": m.group(1),
+                    "color": m.group(1),
+                }
+            )
+        if not items:
+            raise RuntimeError(f"в группе меню {cap} нет пунктов")
+        groups.append((cap, items))
+    if not groups:
+        raise RuntimeError("NAV_GROUPS не разобрался")
+    return groups
+
+
+def _analysis_tabs() -> list:
+    """Вкладки разборов — из rust/src/gui.rs (AnalysisView::title/icon).
+
+    Порядок и подписи берутся из программы, чтобы макет не мог разойтись
+    с ней: раньше список был написан руками и однажды потерял пункт.
+    """
+    gui = (Path(ROOT) / "rust" / "src" / "gui.rs").read_text(encoding="utf-8")
+    # Только блок `impl AnalysisView`: такие же match-ы есть и в других
+    # местах файла (например, имя функции раздела).
+    m = re.search(r"impl AnalysisView \{(.*?)\n\}\n", gui, re.S)
+    if not m:
+        raise RuntimeError("в gui.rs нет impl AnalysisView")
+    impl = m.group(1)
+
+    def _match_arms(fn: str) -> dict:
+        mm = re.search(rf"fn {fn}\(self\) -> &'static str \{{(.*?)\n    \}}", impl, re.S)
+        if not mm:
+            raise RuntimeError(f"в gui.rs нет AnalysisView::{fn}")
+        return {
+            a.group(1): a.group(2)
+            for a in re.finditer(r'AnalysisView::(\w+)\s*=>\s*"([^"]+)"', mm.group(1))
+        }
+
+    titles = _match_arms("title")
+    icons = _match_arms("icon")
+    if not titles or set(titles) != set(icons):
+        raise RuntimeError("списки AnalysisView::title и ::icon разошлись")
+    # Порядок вкладок — из вызова Self::tab_bar: именно он решает, в каком
+    # порядке вкладки видны в программе (в enum они идут иначе).
+    m = re.search(r"Self::tab_bar\(\s*ui,\s*&\[(.*?)\]", gui, re.S)
+    if not m:
+        raise RuntimeError("в gui.rs не найден вызов Self::tab_bar")
+    order = re.findall(r"AnalysisView::(\w+)", m.group(1))
+    if not order:
+        raise RuntimeError("в вызове tab_bar нет вкладок")
+    out = []
+    for name in order:
+        if name not in titles:
+            raise RuntimeError(f"у AnalysisView::{name} нет заголовка")
+        out.append((icons[name], titles[name]))
+    # Все варианты enum должны быть на полосе: забытый — это вкладка,
+    # до которой нельзя дойти.
+    m = re.search(r"enum AnalysisView \{(.*?)\n\}", gui, re.S)
+    if not m:
+        raise RuntimeError("в gui.rs нет enum AnalysisView")
+    variants = re.findall(r"^\s{4}(\w+),", m.group(1), re.M)
+    missing = [v for v in variants if v not in order]
+    if missing:
+        raise RuntimeError("вкладки не на полосе: " + ", ".join(missing))
+    return out
+
+
+def _tabs_html() -> str:
+    """Полоска вкладок разборов в макете — по AnalysisView программы."""
+    out = []
+    for i, (icon, title) in enumerate(_analysis_tabs()):
+        cls = "on" if i == 0 else ""
+        out.append(f'<a class="{cls}">{esc(icon)} {esc(title)}</a>')
+    return "\n        ".join(out)
+
+
+def _nav_html() -> str:
+    """Левое меню макета — по NAV_GROUPS программы."""
+    # Цвет пункта в программе задан константой темы: в макете это
+    # соответствующая переменная CSS.
+    color_var = {
+        "ACCENT": "var(--accent)",
+        "ACCENT_2": "var(--accent2)",
+        "INFO": "var(--info)",
+        "MUTED": "var(--muted)",
+        "GOOD": "var(--good)",
+        "WARN": "var(--warn)",
+        "BAD": "var(--bad)",
+    }
+    out = []
+    for i, (cap, items) in enumerate(_nav_groups()):
+        if i:
+            out.append('<div class="sep"></div>')
+        out.append(f'<div class="cap">{esc(cap)}</div>')
+        for it in items:
+            active = "on" if it["tab"] == "Analysis" else ""
+            col = color_var.get(it["color"], "var(--accent)")
+            out.append(
+                f'<a class="{active}"><span class="ic" style="color:{col}">'
+                f'{esc(it["icon"])}</span><span class="tx">'
+                f'<span class="t">{esc(it["title"])}</span>'
+                f'<span class="h">{esc(it["hint"])}</span></span></a>'
+            )
+    return "\n      ".join(out)
+
+
 def _css() -> str:
     """Подставить палитру из theme.rs в стили макета."""
     out = CSS
@@ -391,22 +538,8 @@ def main():
 
     chart_body = chart(skills, total)
 
-    nav_work = "".join(
-        f'<a class="{cls}"><span class="ic" style="color:{col}">{ic}</span>'
-        f'<span class="tx"><span class="t">{t}</span><span class="h">{h}</span></span></a>'
-        for ic, t, h, cls, col in [
-            ("\u25c8", "Обзор", "все возможности на одной странице", "", "var(--accent)"),
-            ("\u25c9", "Захват", "запись порта 29000 с разбором", "", "var(--accent)"),
-            ("\u2727", "Расшифровка", "ключи, RC4/MPPC, pcap", "", "var(--accent)"),
-            ("\u25a7", "Разборы", "любой разбор выбранной записи", "on", "var(--accent2)"),
-        ])
-    nav_data = "".join(
-        f'<a class="{cls}"><span class="ic" style="color:{col}">{ic}</span>'
-        f'<span class="tx"><span class="t">{t}</span><span class="h">{h}</span></span></a>'
-        for ic, t, h, cls, col in [
-            ("\u25a4", "Логи клиента", "elementclient и бои FightStat", "", "var(--info)"),
-            ("\u2699", "Настройки", "трей, вид окна, масштаб", "", "var(--muted)"),
-        ])
+    nav = _nav_html()
+    tabs = _tabs_html()
 
     html = f"""<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
@@ -426,11 +559,7 @@ def main():
 
   <div class="body">
     <div class="nav">
-      <div class="cap">РАБОТА</div>
-      {nav_work}
-      <div class="sep"></div>
-      <div class="cap">ДАННЫЕ</div>
-      {nav_data}
+      {nav}
       <div class="st">
         <div class="cap" style="margin:0 0 6px">СОСТОЯНИЕ</div>
         <div class="r"><span class="dot" style="background:var(--good)"></span>права админа<span class="v">есть</span></div>
@@ -444,9 +573,7 @@ def main():
     <div class="main">
 
       <div class="tabs">
-        <a class="on">◈ Сводка</a><a>▦ Таблицы</a><a>⚔ Бой</a><a>☷ Чат</a>
-        <a>≡ События</a><a>◐ Покрытие</a><a>! Стоит посмотреть</a>
-        <a>⇄ Сравнение</a><a>⌕ Поиск</a><a>▧ Отчёты</a><a>♜ История гильдии</a>
+        {tabs}
       </div>
 
       <div class="card">

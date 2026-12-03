@@ -284,6 +284,46 @@ def _mockup():
         if opened != closed:
             raise RuntimeError(f"в макете не сбалансирован <{tag}>: {opened} / {closed}")
 
+    # Меню макета и программы должно совпадать: макет собирается из
+    # NAV_GROUPS программы, но если это сломается, разойдутся подписи.
+    gui = (ROOT / "rust" / "src" / "gui.rs").read_text(encoding="utf-8")
+    start = gui.find("const NAV_GROUPS")
+    if start < 0:
+        raise RuntimeError("в gui.rs нет NAV_GROUPS")
+    body = gui[start:]
+    end = body.find("\n];")
+    if end < 0:
+        raise RuntimeError("в gui.rs не найден конец NAV_GROUPS")
+    body = body[:end]
+    titles = re.findall(r'title:\s*"([^"]+)"', body)
+    if not titles:
+        raise RuntimeError("NAV_GROUPS не разобрался")
+    for title in titles:
+        if f'<span class="t">{title}</span>' not in html:
+            raise RuntimeError(f"в макете нет пункта меню «{title}»")
+
+    # Вкладки разборов в макете — те же, что на полосе в программе.
+    m = re.search(r"Self::tab_bar\(\s*ui,\s*&\[(.*?)\]", gui, re.S)
+    if not m:
+        raise RuntimeError("в gui.rs не найден вызов Self::tab_bar")
+    impl = re.search(r"impl AnalysisView \{(.*?)\n\}\n", gui, re.S)
+    if not impl:
+        raise RuntimeError("в gui.rs нет impl AnalysisView")
+    tm = re.search(
+        r"fn title\(self\) -> &'static str \{(.*?)\n    \}", impl.group(1), re.S
+    )
+    if not tm:
+        raise RuntimeError("в gui.rs нет AnalysisView::title")
+    titles = dict(
+        re.findall(r'AnalysisView::(\w+)\s*=>\s*"([^"]+)"', tm.group(1))
+    )
+    for name in re.findall(r"AnalysisView::(\w+)", m.group(1)):
+        title = titles.get(name)
+        if not title:
+            raise RuntimeError(f"у AnalysisView::{name} нет заголовка")
+        if f"{title}</a>" not in html:
+            raise RuntimeError(f"в макете нет вкладки «{title}»")
+
     theme = (ROOT / "rust" / "src" / "theme.rs").read_text(encoding="utf-8")
     # Каждая константа темы должна встречаться в палитре макета: макет
     # собирается из theme.rs, и если он разошёлся с программой — это
