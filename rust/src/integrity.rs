@@ -56,6 +56,14 @@ pub struct Verdict {
     pub strings_ascii: usize,
     /// Число найденных известных маркеров.
     pub markers: usize,
+    /// Число «сессионных» пакетов GNET — тело которых начинается с магии
+    /// `09 2c 79 81`.
+    ///
+    /// Это главный признак настоящей расшифровки: в мусоре, полученном с
+    /// неверным ключом, такой пакет не встречается ни разу, хотя длинные
+    /// «цепочки» и читаемые строки там есть — из-за них мусор и раньше
+    /// получал высокую оценку.
+    pub session: usize,
 }
 
 impl Verdict {
@@ -65,6 +73,14 @@ impl Verdict {
             return 0.0;
         }
         self.covered as f64 * 100.0 / self.total as f64
+    }
+
+    /// Настоящий ли это поток протокола GNET.
+    ///
+    /// Требуется сессионный пакет (магия `09 2c 79 81`) И длинная цепочка
+    /// корректных пакетов. Одного признака мало: цепочка бывает и у мусора.
+    pub fn is_real(&self) -> bool {
+        self.session > 0 && self.chain >= gnet::MIN_CHAIN
     }
 
     /// Итоговая оценка: 0..=100.
@@ -105,6 +121,14 @@ impl Verdict {
         // Известные маркеры: до 10 баллов.
         score += (self.markers as f64 * 5.0).min(10.0) as u32;
 
+        // Главный признак: сессионный пакет GNET. Без него поток — не данные
+        // протокола, сколько бы «пакетов» и строк в нём ни насчиталось.
+        // Раньше этой проверки не было, и мусор с неверным ключом получал
+        // 89 баллов из 100.
+        if self.session == 0 {
+            return score.min(25);
+        }
+
         score.min(100)
     }
 
@@ -129,6 +153,7 @@ impl Verdict {
              разобрано байт: {} из {} ({} packets, {} типов)\n\
              потерь: {} участков\n\
              строк: UTF-16 {} , ASCII {}\n\
+             сессионных пакетов GNET: {}\n\
              известных маркеров: {}",
             self.score(),
             self.verdict(),
@@ -139,6 +164,7 @@ impl Verdict {
             self.gaps,
             self.strings_utf16,
             self.strings_ascii,
+            self.session,
             self.markers
         )
     }
@@ -237,6 +263,13 @@ pub fn check(s2c: &[u8]) -> Verdict {
             markers += 1;
         }
     }
+    let session = scan
+        .packets
+        .iter()
+        .filter(|p| {
+            s2c.len() >= p.body + 4 && s2c[p.body..p.body + 4] == gnet::SESSION_MAGIC
+        })
+        .count();
     Verdict {
         total: s2c.len(),
         covered: scan.covered,
@@ -249,6 +282,7 @@ pub fn check(s2c: &[u8]) -> Verdict {
         strings_utf16: utf16,
         strings_ascii: ascii,
         markers,
+        session,
     }
 }
 
@@ -379,6 +413,7 @@ mod tests {
             strings_utf16: 10,
             strings_ascii: 5,
             markers: 2,
+            session: 4,
         }
     }
 

@@ -319,6 +319,29 @@ pub fn run() -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
+/// Фоновая задача интерфейса: свой канал событий и, если задача умеет
+/// отменяться, свой флаг остановки.
+///
+/// Раньше у всех задач был один общий канал `App::rx`, и вторая задача
+/// отнимала его у первой: события первой терялись, а «Остановить» гасило
+/// не ту задачу. Теперь у каждой задачи свой канал, поэтому запись трафика
+/// и снимок клиента не мешают друг другу.
+struct JobSlot {
+    /// Канал событий задачи.
+    rx: Receiver<Job>,
+    /// Флаг отмены (только у записи трафика).
+    stop: Option<Arc<AtomicBool>>,
+    /// Задача прислала итог.
+    done: bool,
+    /// Канал закрыт — задача завершилась, слот можно убрать.
+    closed: bool,
+}
+
+/// Событие, которым фоновая задача завершается.
+fn is_final(job: &Job) -> bool {
+    !matches!(job, Job::Live(_))
+}
+
 struct App {
     tab: Tab,
     devices: Vec<String>,
@@ -327,7 +350,7 @@ struct App {
     pcap_file: String,
     out_dir: String,
     stop: Option<Arc<AtomicBool>>,
-    rx: Option<Receiver<Job>>,
+    jobs: Vec<JobSlot>,
     monitor_rx: Option<Receiver<Vec<monitor::DevStats>>>,
     dev_stats: Vec<monitor::DevStats>,
     monitor_stop: Arc<AtomicBool>,
@@ -547,7 +570,7 @@ impl App {
             pcap_file: String::new(),
             out_dir: workspace::planned_session().to_string_lossy().into_owned(),
             stop: None,
-            rx: None,
+            jobs: Vec::new(),
             monitor_rx: None,
             dev_stats: Vec::new(),
             monitor_stop: Arc::new(AtomicBool::new(true)),
@@ -703,27 +726,48 @@ impl App {
                 Err(TryRecvError::Empty) => {}
             }
         }
-        // Разбираем накопившуюся очередь за кадр: Done не должен застревать
+        // Разбираем накопившиеся очереди за кадр: итог не должен застревать
         // за сотнями событий, иначе кнопка «Остановить» кажется неработающей.
-        for _ in 0..4096 {
-            let job = match self.rx.as_ref() {
-                Some(rx) => match rx.try_recv() {
-                    Ok(job) => job,
-                    Err(TryRecvError::Empty) => {
-                        ctx.request_repaint_after(Duration::from_millis(120));
-                        break;
+        // У каждой фоновой задачи свой канал, поэтому события одной задачи
+        // не пропадают из-за другой.
+        let mut events: Vec<Job> = Vec::new();
+        let mut slots = std::mem::take(&mut self.jobs);
+        let mut keep: Vec<JobSlot> = Vec::with_capacity(slots.len());
+        for mut slot in slots.drain(..) {
+            while events.len() < 4096 {
+                match slot.rx.try_recv() {
+                    Ok(job) => {
+                        if is_final(&job) {
+                            slot.done = true;
+                        }
+                        events.push(job);
                     }
+                    Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => {
-                        self.busy = false;
-                        self.stop = None;
-                        self.rx = None;
+                        slot.done = true;
+                        slot.closed = true;
                         break;
                     }
-                },
-                None => break,
-            };
+                }
+            }
+            if slot.done && slot.stop.is_some() {
+                // Запись трафика закончилась — снимаем её флаг остановки.
+                self.stop = None;
+            }
+            if !slot.closed {
+                keep.push(slot);
+            }
+        }
+        self.jobs = keep;
+        for job in events {
             self.handle_job(job);
         }
+        if events.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(120));
+        }
+        // «Занято» — значит жива хоть одна фоновая задача. Итог одной задачи
+        // не должен снимать занятость другой.
+        self.busy = self.jobs.iter().any(|s| !s.done);
     }
 
     fn handle_job(&mut self, job: Job) {
@@ -1280,7 +1324,12 @@ impl App {
         let stop = flag.clone();
         let (jobtx, jobrx) = mpsc::channel::<Job>();
         self.stop = Some(flag);
-        self.rx = Some(jobrx);
+        self.jobs.push(JobSlot {
+            rx: jobrx,
+            stop: Some(stop.clone()),
+            done: false,
+            closed: false,
+        });
         self.busy = true;
         // Показываем реальный путь файла записи сразу, а не «планируемый»:
         // папка уже создана и имя у неё окончательное.
@@ -1338,7 +1387,12 @@ impl App {
         };
 
         let (tx, rx) = mpsc::channel();
-        self.rx = Some(rx);
+        self.jobs.push(JobSlot {
+            rx,
+            stop: None,
+            done: false,
+            closed: false,
+        });
         self.busy = true;
         self.recover_result.clear();
         self.say("восстановление ключа ...");
@@ -1357,7 +1411,12 @@ impl App {
     fn start_batch(&mut self) {
         let base = workspace::recordings();
         let (tx, rx) = mpsc::channel();
-        self.rx = Some(rx);
+        self.jobs.push(JobSlot {
+            rx,
+            stop: None,
+            done: false,
+            closed: false,
+        });
         self.busy = true;
         self.say("пакетный разбор записей ...");
         std::thread::spawn(move || {
@@ -1375,7 +1434,12 @@ impl App {
     fn start_analyze_file(&mut self, pcap: PathBuf, dir: PathBuf) {
         let cfg = actions::config_path();
         let (tx, rx) = mpsc::channel();
-        self.rx = Some(rx);
+        self.jobs.push(JobSlot {
+            rx,
+            stop: None,
+            done: false,
+            closed: false,
+        });
         self.busy = true;
         self.say(format!("разбор {} ...", pcap.display()));
         std::thread::spawn(move || {
@@ -1445,7 +1509,12 @@ impl App {
     fn start_history(&mut self) {
         let dir = PathBuf::from(&self.hist_dir);
         let (tx, rx) = mpsc::channel();
-        self.rx = Some(rx);
+        self.jobs.push(JobSlot {
+            rx,
+            stop: None,
+            done: false,
+            closed: false,
+        });
         self.busy = true;
         self.say(format!("чтение истории из {} ...", dir.display()));
         std::thread::spawn(move || {
@@ -1464,7 +1533,12 @@ impl App {
     fn start_damage(&mut self) {
         let dir = PathBuf::from(&self.dmg_dir);
         let (tx, rx) = mpsc::channel();
-        self.rx = Some(rx);
+        self.jobs.push(JobSlot {
+            rx,
+            stop: None,
+            done: false,
+            closed: false,
+        });
         self.busy = true;
         self.say(format!("разбор боя из {} ...", dir.display()));
         std::thread::spawn(move || {
@@ -1481,7 +1555,12 @@ impl App {
     fn start_scan(&mut self) {
         let dir = PathBuf::from(&self.dmg_dir);
         let (tx, rx) = mpsc::channel();
-        self.rx = Some(rx);
+        self.jobs.push(JobSlot {
+            rx,
+            stop: None,
+            done: false,
+            closed: false,
+        });
         self.busy = true;
         self.say(format!("поиск истории в трафике {} ...", dir.display()));
         std::thread::spawn(move || {
@@ -1499,7 +1578,12 @@ impl App {
     fn start_opcodes(&mut self) {
         let dir = PathBuf::from(&self.dmg_dir);
         let (tx, rx) = mpsc::channel();
-        self.rx = Some(rx);
+        self.jobs.push(JobSlot {
+            rx,
+            stop: None,
+            done: false,
+            closed: false,
+        });
         self.busy = true;
         self.say(format!("каталог типов пакетов {} ...", dir.display()));
         std::thread::spawn(move || {
@@ -1523,7 +1607,12 @@ impl App {
             return;
         }
         let (tx, rx) = mpsc::channel();
-        self.rx = Some(rx);
+        self.jobs.push(JobSlot {
+            rx,
+            stop: None,
+            done: false,
+            closed: false,
+        });
         self.busy = true;
         self.say(format!(
             "снимок клиента {} (только чтение памяти) ...",

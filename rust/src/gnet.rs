@@ -30,6 +30,12 @@ pub struct Decoded {
     /// Позволяет привязать события внутри s2c к реальному времени, а не только
     /// к номеру байта. Пусто, если время недоступно (live-захват без pcap).
     pub time_map: Vec<(usize, f64)>,
+    /// Признаки настоящего протокола в расшифрованном потоке.
+    ///
+    /// Нужны, чтобы отличить настоящую расшифровку от мусора: с неверным
+    /// ключом поток кое-как читается, и без этой проверки он проходил как
+    /// расшифровка с оценкой 89 из 100.
+    pub proto: Protocol,
 }
 
 impl Session {
@@ -254,6 +260,16 @@ impl Session {
         let s2c = dec.out;
         let blocks = dec.st.blocks;
         let bad = dec.st.bad;
+        // Рукопожатие разобралось — значит, ключи выведены верно. Но если
+        // разобранный поток не похож на протокол, ключи всё равно неверные
+        // (например, соединение не то). Не сохраняем такой ключ в кэш.
+        let proto = verify(&s2c);
+        if !proto.is_real() {
+            return Err(format!(
+                "рукопожатие разобралось, но поток не похож на протокол ({})",
+                proto.why_not()
+            ));
+        }
 
         let mut extra = format!(
             "источник ключей рукопожатие\nident       {}\n",
@@ -354,6 +370,17 @@ impl Session {
         if blocks == 0 || bad_after_good > blocks / 100 + 1 {
             return Err("ключ из кэша не подошёл (MPPC bad)".into());
         }
+        // Строгая проверка протокола: с неверным ключом MPPC кое-как читается,
+        // и «пакеты GNET» получаются сотни — но ни один их не похож на
+        // настоящий сессионный пакет. Без этой проверки неверный ключ
+        // проходил как расшифровка (оценка 89 из 100 при полном мусоре).
+        let proto = verify(&s2c);
+        if !proto.is_real() {
+            return Err(format!(
+                "ключ из кэша не подошёл ({})",
+                proto.why_not()
+            ));
+        }
         let bad = bad.max(bad_after_good);
         let mut rc = Rc4::new(&key.key_c);
         rc.skip(skip_c);
@@ -385,6 +412,7 @@ impl Session {
         time_map: Vec<(usize, f64)>,
         extra: &str,
     ) -> Decoded {
+        let proto = verify(&s2c);
         let mut info = String::new();
         info.push_str(extra);
         info.push_str(&format!("key client  {}\n", hex(&key_c)));
@@ -393,6 +421,16 @@ impl Session {
         info.push_str(&format!("server blks {} bad {}\n", blocks, bad));
         info.push_str(&format!("c2s bytes   {}\n", c2s.len()));
         info.push_str(&format!("s2c bytes   {}\n", s2c.len()));
+        info.push_str(&format!(
+            "проверка протокола цепочка {} пакетов, сессионных {}{}\n",
+            proto.chain,
+            proto.magic,
+            if proto.is_real() {
+                ""
+            } else {
+                " — НЕ НАСТОЯЩИЙ ПРОТОКОЛ"
+            }
+        ));
         info.push_str("\nGNET packet types (s2c):\n");
         let mut counts: BTreeMap<u32, usize> = BTreeMap::new();
         for (t, _) in packets(&s2c) {
@@ -410,19 +448,24 @@ impl Session {
             blocks,
             bad,
             time_map,
+            proto,
         }
     }
 }
 
-/// Чем меньше кортеж, тем лучше расшифровка. `usize::MAX - len` ставит
-/// более длинный поток позади более чистого.
-fn quality(d: &Decoded) -> (usize, usize, usize) {
+/// Чем меньше кортеж, тем лучше расшифровка.
+///
+/// Первый критерий — настоящий ли это протокол: поток, расшифрованный
+/// неверным ключом, даёт длинные «цепочки» случайных байт, и без этого
+/// признака он выигрывал у настоящей расшифровки по длине.
+fn quality(d: &Decoded) -> (usize, usize, usize, usize) {
     let ratio = if d.blocks > 0 {
         d.bad.saturating_mul(1000) / d.blocks
     } else {
         1000
     };
-    (ratio, d.bad, usize::MAX - d.s2c.len())
+    let not_real = if d.proto.is_real() { 0 } else { 1 };
+    (not_real, ratio, d.bad, usize::MAX - d.s2c.len())
 }
 
 #[derive(Clone, Copy)]
@@ -498,6 +541,101 @@ pub fn cuint(buf: &[u8], p: usize) -> Option<(u32, usize)> {
             ]),
             p + 5,
         ))
+    }
+}
+
+/// Магия тела «сессионного» пакета GNET.
+///
+/// Настоящий клиент и сервер начинают тело таких пакетов с этих четырёх
+/// байт. В потоке, расшифрованном НЕВЕРНЫМ ключом, такая последовательность
+/// не встречается ни разу (вероятность случайного попадания — 2^-32 на
+/// позицию), поэтому это главный признак «а это вообще данные или мусор».
+pub const SESSION_MAGIC: [u8; 4] = [0x09, 0x2c, 0x79, 0x81];
+
+/// Сколько пакетов подряд должно идти, чтобы цепочку можно было считать настоящей.
+///
+/// Контрольная величина: у настоящего потока цепочка — сотни и тысячи
+/// пакетов, у мусора из неверного ключа — единицы.
+pub const MIN_CHAIN: usize = 16;
+
+/// Признаки того, что поток — настоящая расшифровка протокола GNET.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Protocol {
+    /// Всего разобрано пакетов (с ресинхронизацией).
+    pub packets: usize,
+    /// Самая длинная непрерывная цепочка корректных пакетов.
+    pub chain: usize,
+    /// Пакетов, тело которых начинается с магии сессии.
+    pub magic: usize,
+    /// Сколько байт покрыто пакетами.
+    pub covered: usize,
+    /// Всего байт в потоке.
+    pub total: usize,
+}
+
+impl Protocol {
+    /// Доля разобранных байт, проценты.
+    pub fn coverage(&self) -> f64 {
+        if self.total == 0 {
+            return 0.0;
+        }
+        self.covered as f64 * 100.0 / self.total as f64
+    }
+
+    /// Настоящий ли это расшифрованный поток.
+    ///
+    /// Проверка намеренно строгая. Одного «прочиталось как GNET» мало:
+    /// с неверным ключом случайные байты тоже выстраиваются в длинные цепочки
+    /// «пакетов». Нужны два признака сразу:
+    ///
+    ///   * «сессионный» пакет GNET (тело начинается с магии `09 2c 79 81`) —
+    ///     в мусоре он не встречается ни разу;
+    ///   * длинная непрерывная цепочка корректных пакетов.
+    ///
+    /// Только при выполнении обоих условий поток считается настоящим.
+    pub fn is_real(&self) -> bool {
+        self.magic > 0 && self.chain >= MIN_CHAIN
+    }
+
+    /// Короткое объяснение, почему поток не признан настоящим.
+    pub fn why_not(&self) -> String {
+        if self.magic == 0 {
+            return "нет ни одного сессионного пакета GNET (магия 09 2c 79 81)".into();
+        }
+        format!(
+            "цепочка пакетов слишком короткая: {} (нужно {})",
+            self.chain, MIN_CHAIN
+        )
+    }
+}
+
+/// Проверить поток на признаки настоящей расшифровки протокола.
+pub fn verify(buf: &[u8]) -> Protocol {
+    let scan = scan(buf);
+    let mut chain = 0usize;
+    let mut cur = 0usize;
+    let mut prev_end: Option<usize> = None;
+    for p in &scan.packets {
+        match prev_end {
+            Some(end) if end == p.offset => cur += 1,
+            _ => cur = 1,
+        }
+        if cur > chain {
+            chain = cur;
+        }
+        prev_end = Some(p.body + p.len);
+    }
+    let magic = scan
+        .packets
+        .iter()
+        .filter(|p| buf.len() >= p.body + 4 && buf[p.body..p.body + 4] == SESSION_MAGIC)
+        .count();
+    Protocol {
+        packets: scan.packets.len(),
+        chain,
+        magic,
+        covered: scan.covered,
+        total: buf.len(),
     }
 }
 
@@ -845,5 +983,68 @@ mod tests {
             assert_eq!(found.kind, 300);
             assert_eq!(found.offset, p.offset);
         }
+    }
+
+    /// Настоящий поток: сессионные пакеты с магией и длинная цепочка.
+    fn real_like_stream() -> Vec<u8> {
+        let mut buf = Vec::new();
+        for i in 0..40u32 {
+            let mut body = SESSION_MAGIC.to_vec();
+            body.extend_from_slice(&i.to_le_bytes());
+            body.extend_from_slice(&[0xAB; 24]);
+            buf.extend(packet(0x52, &body));
+        }
+        buf
+    }
+
+    #[test]
+    fn verify_accepts_real_protocol_stream() {
+        let buf = real_like_stream();
+        let p = verify(&buf);
+        assert_eq!(p.magic, 40, "все пакеты сессионные");
+        assert_eq!(p.chain, 40);
+        assert!(p.is_real(), "настоящий поток должен проходить проверку");
+    }
+
+    #[test]
+    fn verify_rejects_random_bytes() {
+        // Детерминированный шум: длинная цепочка «пакетов» может случайно
+        // получиться, но сессионного пакета не будет ни одного.
+        let mut buf = Vec::new();
+        let mut x: u32 = 987654321;
+        for _ in 0..20000 {
+            x = x.wrapping_mul(1103515245).wrapping_add(12345);
+            buf.push((x >> 16) as u8);
+        }
+        let p = verify(&buf);
+        assert_eq!(p.magic, 0, "в шуме не бывает сессионных пакетов");
+        assert!(!p.is_real(), "шум не должен проходить проверку");
+        assert!(p.why_not().contains("сессионн"), "объяснение: {}", p.why_not());
+    }
+
+    #[test]
+    fn verify_rejects_stream_without_session_packets() {
+        // Пакеты идут, цепочка длинная — но тела «чужие».
+        let mut buf = Vec::new();
+        for _ in 0..40 {
+            buf.extend(packet(0x52, &[0x11; 28]));
+        }
+        let p = verify(&buf);
+        assert_eq!(p.magic, 0);
+        assert!(!p.is_real());
+    }
+
+    #[test]
+    fn real_session_fixture_passes_the_check() {
+        // Настоящий расшифрованный поток из репозитория.
+        let path = "/home/user/pw-tool/examples/session/s2c.bin";
+        if !std::path::Path::new(path).exists() {
+            return;
+        }
+        let buf = std::fs::read(path).unwrap();
+        let p = verify(&buf);
+        assert!(p.magic > 0, "в настоящем потоке есть сессионные пакеты");
+        assert!(p.chain > MIN_CHAIN, "цепочка: {}", p.chain);
+        assert!(p.is_real());
     }
 }

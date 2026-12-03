@@ -157,8 +157,10 @@ mod loader {
     use super::c_void;
 
     // kernel32 объявляем сами: так не зависим от версии windows-sys.
+    // Блок объявлен как `unsafe extern`: функции из DLL вызываются только
+    // внутри `unsafe`, и компилятор проверяет это сам.
     #[link(name = "kernel32")]
-    extern "system" {
+    unsafe extern "system" {
         pub fn LoadLibraryW(lpLibFileName: *const u16) -> *mut c_void;
         pub fn GetProcAddress(hModule: *mut c_void, lpProcName: *const u8) -> *mut c_void;
     }
@@ -166,7 +168,7 @@ mod loader {
 
 #[cfg(windows)]
 fn load_api() -> Result<Api, String> {
-    use loader::{GetProcAddress, LoadLibraryW};
+    use loader::LoadLibraryW;
 
     // Сначала своя `sqlite3.dll` рядом с программой — так можно обновить
     // SQLite или запуститься на Windows 7/8.1, где системной DLL нет.
@@ -249,7 +251,7 @@ fn load_api() -> Result<Api, String> {
 fn resolve(handle: *mut c_void) -> Result<Api, String> {
     #[cfg(windows)]
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void {
-        loader::GetProcAddress(handle, name as *const u8)
+        unsafe { loader::GetProcAddress(handle, name as *const u8) }
     }
 
     #[cfg(not(windows))]

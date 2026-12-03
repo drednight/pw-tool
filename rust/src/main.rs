@@ -292,6 +292,7 @@ fn console(a: &[String]) -> Result<(), String> {
                 blocks: 0,
                 bad: 0,
                 time_map: Vec::new(),
+                proto: gnet::verify(&fs::read(dir.join("s2c.bin")).unwrap_or_default()),
             };
             for line in actions::make_tables(&dir, &cfg, &dec)? {
                 println!("{}", line);

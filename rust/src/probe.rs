@@ -19,11 +19,14 @@ use std::ffi::c_void;
 use std::fs;
 use std::path::PathBuf;
 
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, HMODULE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, Process32FirstW, Process32NextW,
     MODULEENTRY32W, PROCESSENTRY32W, TH32CS_SNAPMODULE, TH32CS_SNAPMODULE32, TH32CS_SNAPPROCESS,
+};
+use windows_sys::Win32::System::ProcessStatus::{
+    EnumProcessModulesEx, GetModuleFileNameExW, GetModuleInformation, LIST_MODULES_ALL, MODULEINFO,
 };
 use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
@@ -489,9 +492,112 @@ fn find_process(name: &str) -> Result<Process, String> {
 
 /// База и размер модуля. Имя сравнивается точно, затем по префиксу:
 /// `elementclient.exe` находит и `elementclient_64.exe`.
+/// Имя файла модуля без пути и без расширения: `C:\game\elementclient_64.exe`
+/// -> `elementclient_64`.
+fn file_stem(path: &str) -> String {
+    let name = path
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(path)
+        .trim()
+        .to_lowercase();
+    name.strip_suffix(".exe").unwrap_or(&name).to_string()
+}
+
+/// Модули процесса с ПОЛНЫМИ базами адресов: (база, размер, путь).
+///
+/// Перечисление через ToolHelp даёт `MODULEENTRY32W`, где `modBaseAddr` —
+/// 32-битный указатель: у 64-битного клиента база обрезается, и чтение по
+/// ней падает с «код 5» (доступ запрещён). Поэтому базы берём из
+/// `EnumProcessModulesEx` — там адрес 64-битный, а имя уточняем через
+/// `GetModuleFileNameExW`.
+fn process_modules(proc: &Process) -> Vec<(u64, u32, String)> {
+    let mut need: u32 = 0;
+    // Первый вызов спрашивает, сколько байт нужно на массив баз.
+    let _ = unsafe {
+        EnumProcessModulesEx(
+            proc.handle,
+            std::ptr::null_mut(),
+            0,
+            &mut need,
+            LIST_MODULES_ALL,
+        )
+    };
+    if need == 0 {
+        return Vec::new();
+    }
+    let slot = std::mem::size_of::<HMODULE>() as u32;
+    let mut bases: Vec<HMODULE> = vec![std::ptr::null_mut(); (need as usize) / slot as usize + 1];
+    let ok = unsafe {
+        EnumProcessModulesEx(
+            proc.handle,
+            bases.as_mut_ptr(),
+            (bases.len() as u32) * slot,
+            &mut need,
+            LIST_MODULES_ALL,
+        )
+    };
+    if ok == 0 {
+        return Vec::new();
+    }
+    bases.truncate((need as usize) / slot as usize);
+    let mut out = Vec::new();
+    for base in bases {
+        if base.is_null() {
+            continue;
+        }
+        let mut buf = [0u16; 260];
+        let len = unsafe {
+            GetModuleFileNameExW(proc.handle, base, buf.as_mut_ptr(), buf.len() as u32)
+        } as usize;
+        if len == 0 || len >= buf.len() {
+            continue;
+        }
+        let path = wide_to_string(&buf[..len]);
+        let mut mi = MODULEINFO {
+            lpBaseOfDll: std::ptr::null_mut(),
+            SizeOfImage: 0,
+            EntryPoint: std::ptr::null_mut(),
+        };
+        let ok = unsafe {
+            GetModuleInformation(
+                proc.handle,
+                base,
+                &mut mi,
+                std::mem::size_of::<MODULEINFO>() as u32,
+            )
+        };
+        let (addr, size) = if ok != 0 && !mi.lpBaseOfDll.is_null() {
+            (mi.lpBaseOfDll as u64, mi.SizeOfImage)
+        } else {
+            (base as u64, 0)
+        };
+        out.push((addr, size, path));
+    }
+    out
+}
+
 fn module_info(proc: &Process, module: &str) -> Result<(u64, u32, String), String> {
     let want = module.trim().to_lowercase();
     let want = want.strip_suffix(".exe").unwrap_or(&want).to_string();
+    // Сначала полные 64-битные базы: для 64-битного клиента это единственный
+    // способ узнать настоящий адрес загрузки exe.
+    let mods = process_modules(proc);
+    let mut exact = None;
+    let mut prefix = None;
+    for (addr, size, path) in &mods {
+        let stem = file_stem(path);
+        if stem == want {
+            exact = Some((*addr, *size, path.clone()));
+        } else if prefix.is_none() && !want.is_empty() && stem.starts_with(&want) {
+            prefix = Some((*addr, *size, path.clone()));
+        }
+    }
+    if let Some(info) = exact.or(prefix) {
+        return Ok(info);
+    }
+    // Запасной путь: перечисление ToolHelp. Имена там верные, но база
+    // обрезана до 32 бит — годится только для 32-битного клиента.
     let snap =
         unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, proc.pid) };
     if snap == INVALID_HANDLE_VALUE {
@@ -525,9 +631,18 @@ fn module_info(proc: &Process, module: &str) -> Result<(u64, u32, String), Strin
         }
         CloseHandle(snap);
     }
-    exact
+    let info = exact
         .or(prefix)
-        .ok_or_else(|| format!("модуль «{}» не найден в процессе", module))
+        .ok_or_else(|| format!("модуль «{}» не найден в процессе", module))?;
+    if process_bits(proc.handle) == 64 {
+        // База из ToolHelp обрезана до 32 бит — читать по ней бесполезно.
+        return Err(format!(
+            "не удалось получить 64-битную базу модуля «{}» (нужна полная \
+             база загрузки exe, а перечисление ToolHelp её обрезает)",
+            module
+        ));
+    }
+    Ok(info)
 }
 
 /// Разрядность процесса: 32 для WOW64, иначе 64 (на 64-битной Windows).
@@ -946,7 +1061,10 @@ pub fn snapshot(process: &str) -> Result<Snapshot, String> {
     }
 
     let mut candidates: Vec<(u64, String)> = Vec::new();
-    if off.base != 0 {
+    // Абсолютный адрес из пресета имеет смысл только для той же разрядности:
+    // в 64-битном процессе чтение по 32-битному адресу падает с «код 5»
+    // (доступ запрещён), и такой кандидат только сбивает с толку.
+    if off.base != 0 && bits == off.preset_bits {
         candidates.push((off.base, "пресет client_offsets.ini".into()));
     }
     match module_info(&proc, &off.module) {
@@ -991,7 +1109,9 @@ pub fn snapshot(process: &str) -> Result<Snapshot, String> {
     });
 
     let mut fallback = None;
-    for (base, source) in candidates {
+    let mut tried: Vec<String> = Vec::new();
+    for (base, source) in candidates.iter().cloned() {
+        tried.push(format!("{} (0x{:X})", source, base));
         let snap = build(
             &proc,
             &off,
@@ -1008,7 +1128,16 @@ pub fn snapshot(process: &str) -> Result<Snapshot, String> {
             fallback = Some(snap);
         }
     }
-    fallback.ok_or_else(|| "не удалось определить базу структур клиента".to_string())
+    let mut snap =
+        fallback.ok_or_else(|| "не удалось определить базу структур клиента".to_string())?;
+    // Ни одна база не дала сущностей — говорим, какие проверяли: иначе
+    // непонятно, что именно искать в своём пресете смещений.
+    snap.warnings.push(format!(
+        "проверенные базы: {}. Для 64-битного клиента смещения структур \
+         другие: нужны свои значения цепочек и полей.",
+        tried.join("; ")
+    ));
+    Ok(snap)
 }
 
 /// Сохранить снимок в `PWtool\Снимки\<время>_client\`.
