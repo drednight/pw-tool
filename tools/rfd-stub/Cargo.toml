@@ -1,0 +1,11 @@
+[package]
+name = "rfd"
+version = "0.18.0"
+edition = "2021"
+description = "Заглушка rfd для проверки типов интерфейса PWtool"
+
+[lib]
+name = "rfd"
+path = "src/lib.rs"
+
+[dependencies]

@@ -66,7 +66,9 @@ pub struct Hit {
     /// Цель из подпакета `15 8b 00`, иначе — поле цели самого сообщения.
     pub target: u32,
     /// Поле цели в самом сообщении урона (может отличаться от `target`).
-    #[allow(dead_code)]
+    ///
+    /// Показывается отдельной колонкой: расхождение означает, что цель
+    /// вычислена по другому правилу, чем записано в пакете.
     pub packet_target: u32,
     pub skill: u32,
     pub damage: u64,
@@ -756,6 +758,7 @@ pub fn targets_header() -> Vec<String> {
     vec![
         "ЦЕЛЬ".into(),
         "ИМЯ / ID".into(),
+        "HP".into(),
         "УДАРОВ".into(),
         "СУММА".into(),
         "ДОЛЯ".into(),
@@ -797,6 +800,23 @@ pub fn target_name(wid: u32, wids: &monsters::WidMap, book: &monsters::Book) -> 
     }
 }
 
+/// Здоровье цели из снимка клиента: «12345 / 15000».
+///
+/// Показывает, насколько цель была «полной» в момент снимка: если
+/// значения нет — значит, объект в снимке не было.
+pub fn target_hp(wid: u32, wids: &monsters::WidMap) -> String {
+    let Some(e) = wids.get(wid) else {
+        return "—".into();
+    };
+    if e.hp == 0 && e.max_hp == 0 {
+        return "—".into();
+    }
+    if e.max_hp == 0 {
+        return e.hp.to_string();
+    }
+    format!("{} / {}", e.hp, e.max_hp)
+}
+
 /// Строка таблицы «по целям».
 pub fn targets_row(
     t: &TargetStat,
@@ -813,6 +833,7 @@ pub fn targets_row(
     vec![
         format!("0x{:08X}", t.target),
         target_name(t.target, wids, book),
+        target_hp(t.target, wids),
         t.hits.to_string(),
         t.total.to_string(),
         fmt::pct(share),
@@ -890,6 +911,7 @@ pub fn hits_header() -> Vec<String> {
         "НАПРАВЛЕНИЕ".into(),
         "АТАКУЮЩИЙ".into(),
         "ЦЕЛЬ".into(),
+        "ЦЕЛЬ В ПАКЕТЕ".into(),
         "НАВЫК".into(),
         "НАЗВАНИЕ".into(),
         "ИСТОЧНИК".into(),
@@ -917,6 +939,11 @@ pub fn hits_row(
             .map(|a| format!("0x{:08X} {}", a, target_name(a, wids, book)))
             .unwrap_or_else(|| "—".into()),
         format!("0x{:08X} {}", h.target, target_name(h.target, wids, book)),
+        if h.packet_target == 0 || h.packet_target == h.target {
+            "—".into()
+        } else {
+            format!("0x{:08X}", h.packet_target)
+        },
         format!("0x{:04X} ({})", h.skill, h.skill),
         name,
         source,

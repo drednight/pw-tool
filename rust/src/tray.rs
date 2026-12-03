@@ -366,6 +366,10 @@ impl Tray {
     pub fn request_restore(&self) {}
 }
 
+/// На других платформах трея нет — восстанавливать окно нечем.
+///
+/// Вызывается функция только из Windows-ветки, поэтому в сборке не под
+/// Windows она «мёртвая»: без этого допуска компилятор ругается.
 #[cfg(not(windows))]
 #[allow(dead_code)]
 pub fn request_restore_external() {}

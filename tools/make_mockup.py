@@ -7,6 +7,7 @@
 """
 import glob
 import os
+import re
 from pathlib import Path
 import struct
 import sys
@@ -123,6 +124,8 @@ def _css() -> str:
         out = out.replace(f"@@{name}@@", value)
     if "@@" in out:
         raise RuntimeError("в макете осталась незаполненная подстановка палитры")
+    if re.search(r"%\([A-Z_0-9]+\)s", out):
+        raise RuntimeError("в макете осталась старая форма подстановки %(NAME)s")
     return out
 
 CSS = """
@@ -131,7 +134,7 @@ CSS = """
   --bg:@@BG@@; --nav:@@NAV@@; --card:@@CARD@@;
   --tile:@@TILE@@; --tile-hover:@@TILE_HOVER@@;
   --border:@@CARD_BORDER@@; --border-strong:@@BORDER_STRONG@@;
-  --accent:@@ACCENT@@; --accent2:%(ACCENT_2)s;
+  --accent:@@ACCENT@@; --accent2:@@ACCENT_2@@;
   --good:@@GOOD@@; --warn:@@WARN@@; --bad:@@BAD@@;
   --info:@@INFO@@;
   --c-violet:@@C_VIOLET@@; --c-gold:@@C_GOLD@@;

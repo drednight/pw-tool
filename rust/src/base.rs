@@ -120,11 +120,6 @@ impl Base {
         &self.path
     }
 
-    /// Соединение — для редких случаев, когда нужен произвольный запрос.
-    pub fn conn(&self) -> &Conn {
-        &self.conn
-    }
-
     /// Создать таблицы, если их ещё нет, и обновить версию схемы.
     fn ensure_schema(&self) -> Result<(), String> {
         self.conn.exec(
@@ -538,16 +533,20 @@ impl Base {
         Ok(self.conn.last_insert_id())
     }
 
-    /// Добавить несколько наблюдений.
+    /// Добавить несколько наблюдений; вернуть их номера.
+    ///
+    /// Номера нужны, чтобы потом связать наблюдения с фактами
+    /// (см. `link_fact_sources`).
     pub fn add_observations(
         &self,
         session_id: i64,
         list: &[Observation],
-    ) -> Result<usize, String> {
+    ) -> Result<Vec<i64>, String> {
+        let mut ids = Vec::with_capacity(list.len());
         for o in list {
-            self.add_observation(session_id, o)?;
+            ids.push(self.add_observation(session_id, o)?);
         }
-        Ok(list.len())
+        Ok(ids)
     }
 
     /// Указать, какие наблюдения подтверждают факт.

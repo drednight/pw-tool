@@ -11,8 +11,8 @@ use eframe::egui::{self, Align2, Color32, FontId, RichText, Stroke, Vec2};
 
 use crate::{
     actions, batch, chat, clientlogs, compare, csv, damage, datagrid, db, events, faction, fmt,
-    export, history, monitor, monsters, reports, sessions, setup, skill_names, theme, time,
-    workspace,
+    export, history, inspect, monitor, monsters, reports, sessions, setup, skill_names, theme,
+    time, workspace,
 };
 
 // Все краски, отступы и радиусы — из общей темы (theme.rs). Здесь только
@@ -59,6 +59,86 @@ enum Tab {
     Base,
     Settings,
 }
+
+/// Пункт бокового меню.
+struct NavItem {
+    /// Значок.
+    icon: &'static str,
+    /// Название.
+    title: &'static str,
+    /// Подсказка под названием.
+    hint: &'static str,
+    /// Куда ведёт.
+    tab: Tab,
+    /// Цвет значка.
+    color: Color32,
+}
+
+/// Боковое меню — один список на всё приложение.
+///
+/// Меню и снимок интерфейса берут пункты отсюда: иначе они рано или поздно
+/// разойдутся, и в снимке будут не те разделы, что на экране.
+const NAV_GROUPS: &[(&str, &[NavItem])] = &[
+    (
+        "РАБОТА",
+        &[
+            NavItem {
+                icon: "⌂",
+                title: "Обзор",
+                hint: "Все возможности программы на одной странице",
+                tab: Tab::Overview,
+                color: ACCENT,
+            },
+            NavItem {
+                icon: "◉",
+                title: "Захват",
+                hint: "запись порта 29000 сразу с разбором",
+                tab: Tab::Capture,
+                color: ACCENT,
+            },
+            NavItem {
+                icon: "✧",
+                title: "Расшифровка",
+                hint: "ключи, RC4/MPPC, pcap/pcapng",
+                tab: Tab::Analyze,
+                color: ACCENT,
+            },
+            NavItem {
+                icon: "▧",
+                title: "Разборы",
+                hint: "любой разбор выбранной записи",
+                tab: Tab::Analysis,
+                color: ACCENT_2,
+            },
+        ],
+    ),
+    (
+        "ДАННЫЕ",
+        &[
+            NavItem {
+                icon: "◈",
+                title: "База",
+                hint: "накопленное и происхождение каждого значения",
+                tab: Tab::Base,
+                color: ACCENT,
+            },
+            NavItem {
+                icon: "▤",
+                title: "Логи клиента",
+                hint: "журналы elementclient и бои FightStat",
+                tab: Tab::ClientLogs,
+                color: INFO,
+            },
+            NavItem {
+                icon: "⚙",
+                title: "Настройки",
+                hint: "трей, вид окна, масштаб интерфейса",
+                tab: Tab::Settings,
+                color: MUTED,
+            },
+        ],
+    ),
+];
 
 /// Какой разбор открыт на универсальной странице.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -347,6 +427,10 @@ struct App {
     devices: Vec<String>,
     /// Адаптер для записи: None = все локальные IPv4 (LAN + TUN).
     dev_idx: Option<usize>,
+    /// Боковое меню свёрнуто — таблицы получают всю ширину окна.
+    nav_collapsed: bool,
+    /// Режим разработки (PWTOOL_DEV=1): показываем отметку в журнале.
+    dev_mode: bool,
     capture_file: String,
     pcap_file: String,
     out_dir: String,
@@ -435,6 +519,9 @@ struct App {
     base_view: BaseView,
     /// Поиск значения в базе — откуда оно взялось.
     base_query: String,
+    /// Ключи объектов по строкам таблицы наблюдений — нужны, чтобы
+    /// показать историю выбранного объекта.
+    base_keys: Vec<(String, String)>,
     /// Поиск уже выполнялся (чтобы не искать на каждый кадр).
     base_searched: bool,
     /// Показывать ли подробный разбор байтов в «Покрытии».
@@ -559,6 +646,8 @@ impl App {
             tab: Tab::Overview,
             devices,
             dev_idx,
+            nav_collapsed: false,
+            dev_mode: std::env::var("PWTOOL_DEV").is_ok(),
             capture_file: workspace::planned_capture_path()
                 .to_string_lossy()
                 .into_owned(),
@@ -614,6 +703,7 @@ impl App {
             base_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
             base_view: BaseView::Observations,
             base_query: String::new(),
+            base_keys: Vec::new(),
             base_searched: false,
             coverage_detail: false,
             skill_names: skill_names::Book::load(),
@@ -667,6 +757,7 @@ impl App {
         app.hist_grid.load_layout(&layout, "grid_history");
         app.dmg_grid.load_layout(&layout, "grid_damage");
         app.chat_grid.load_layout(&layout, "grid_chat");
+        app.base_grid.load_layout(&layout, "base_grid");
         app.client_grid.load_layout(&layout, "grid_clientlogs");
         app.client_grid.prefs.height = 420.0;
         app.report_grid.load_layout(&layout, "grid_reports");
@@ -707,6 +798,279 @@ impl App {
         self.log.push(s.into());
         if self.log.len() > 200 {
             self.log.remove(0);
+        }
+    }
+
+    /// Снимок текущего состояния окна.
+    ///
+    /// Нужен, когда вёрстка «поехала»: по снимку видно, что программа
+    /// считает своим состоянием — размеры, колонки, фильтры, что выбрано.
+    /// Это точнее скриншота: тут нет ничего лишнего, зато есть числа.
+    fn build_snapshot(&self, ctx: &egui::Context) -> inspect::Snapshot {
+        let mut s = inspect::Snapshot::new();
+        let rect = ctx.content_rect();
+        s.put("окно", format!("{:.0} × {:.0}", rect.width(), rect.height()));
+        s.put("масштаб", format!("{:.0}%", self.zoom * 100.0));
+        s.put(
+            "меню",
+            if self.nav_collapsed {
+                "свёрнуто"
+            } else {
+                "развёрнуто"
+            },
+        );
+        s.put(
+            "плотный вид",
+            if rect.width() < 1180.0 || rect.height() < 780.0 {
+                "да"
+            } else {
+                "нет"
+            },
+        );
+        s.place("раздел", self.tab.title());
+        if self.tab == Tab::Analysis {
+            s.place("подраздел", self.analysis_view.title());
+        }
+        s.note(
+            "режим",
+            if self.dev_mode { "разработка" } else { "обычный" },
+        );
+        s.note(
+            "прав администратора",
+            if self.pcap.admin { "есть" } else { "нет" },
+        );
+        s.note(
+            "адаптеров",
+            self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0).to_string(),
+        );
+        s.note("записей", self.sessions.len().to_string());
+        s.note(
+            "персонажей в базе",
+            self.database.characters.len().to_string(),
+        );
+        s.note(
+            "последняя запись",
+            self.sessions
+                .last()
+                .map(|x| x.title())
+                .unwrap_or_else(|| "нет".into()),
+        );
+        s.grids.push(Self::grid_info(
+            "grid_tables",
+            "Таблицы записи",
+            &self.grid,
+        ));
+        s.grids.push(Self::grid_info(
+            "grid_history",
+            "История гильдии",
+            &self.hist_grid,
+        ));
+        s.grids.push(Self::grid_info("grid_damage", "Разбор боя", &self.dmg_grid));
+        s.grids.push(Self::grid_info("grid_chat", "Чат", &self.chat_grid));
+        s.grids.push(Self::grid_info(
+            "grid_clientlogs",
+            "Логи клиента",
+            &self.client_grid,
+        ));
+        s.grids.push(Self::grid_info("grid_reports", "Отчёты", &self.report_grid));
+        s.log = self.log.iter().rev().take(20).rev().cloned().collect();
+        s.tree = self.layout_tree(ctx);
+        // Исходник текущего раздела: пользователь присылает снимок и сразу
+        // видно, какой код эту страницу рисует.
+        if let Some(code) = inspect::source_of(self.section_fn()) {
+            s.code.push((self.section_fn().to_string(), code));
+        }
+        s
+    }
+
+    /// Пункты бокового меню — единый источник для отрисовки и снимка.
+    fn nav_groups() -> &'static [(&'static str, &'static [NavItem])] {
+        NAV_GROUPS
+    }
+
+    /// Имя функции, которая рисует текущий раздел.
+    fn section_fn(&self) -> &'static str {
+        match self.tab {
+            Tab::Overview => "overview_ui",
+            Tab::Capture => "capture_ui",
+            Tab::Analyze => "analyze_ui",
+            Tab::Analysis => match self.analysis_view {
+                AnalysisView::Summary => "analysis_summary",
+                AnalysisView::Tables => "analysis_tables",
+                AnalysisView::Damage => "analysis_damage",
+                AnalysisView::Chat => "analysis_chat",
+                AnalysisView::Reports => "analysis_reports",
+                AnalysisView::Coverage => "analysis_coverage",
+                AnalysisView::History => "history_ui",
+                AnalysisView::Events => "analysis_events",
+                AnalysisView::Anomalies => "analysis_anomalies",
+                AnalysisView::Compare => "analysis_compare",
+                AnalysisView::Search => "analysis_search",
+            },
+            Tab::ClientLogs => "client_logs_ui",
+            Tab::Base => "base_ui",
+            Tab::Settings => "settings_ui",
+        }
+    }
+
+    /// Дерево вёрстки текущей страницы.
+    ///
+    /// Собирается из того, что программа сама знает о своих размерах:
+    /// ширина окна, ширина меню, площадь каждой таблицы и её колонки.
+    /// Пустые и обрезанные узлы видно сразу — это и есть «поехавшая»
+    /// вёрстка.
+    fn layout_tree(&self, ctx: &egui::Context) -> Vec<inspect::LayoutNode> {
+        let rect = ctx.content_rect();
+        let nav_w = if self.nav_collapsed {
+            52.0
+        } else if rect.width() < 1180.0 || rect.height() < 780.0 {
+            196.0
+        } else {
+            228.0
+        };
+        let mut root = inspect::LayoutNode::new("окно", "PWtool");
+        root.size(rect.width(), rect.height());
+        root.detail("масштаб", format!("{:.0}%", self.zoom * 100.0));
+
+        let mut nav = inspect::LayoutNode::new("меню", "боковая панель");
+        nav.size(nav_w, rect.height());
+        nav.detail(
+            "состояние",
+            if self.nav_collapsed {
+                "свёрнуто"
+            } else {
+                "развёрнуто"
+            },
+        );
+        nav.detail(
+            "пунктов",
+            Self::nav_groups()
+                .iter()
+                .map(|(_, items)| items.len())
+                .sum::<usize>()
+                .to_string(),
+        );
+        root.child(nav);
+
+        let mut main = inspect::LayoutNode::new("раздел", self.tab.title());
+        main.size(rect.width() - nav_w, rect.height());
+        if self.tab == Tab::Analysis {
+            main.detail("подраздел", self.analysis_view.title());
+        }
+        main.detail("масштаб", format!("{:.0}%", self.zoom * 100.0));
+
+        // Таблицы, которые видны на этой странице.
+        let grids: [(&str, &str, &datagrid::DataGrid); 7] = [
+            ("grid_tables", "Таблицы записи", &self.grid),
+            ("grid_history", "История гильдии", &self.hist_grid),
+            ("grid_damage", "Разбор боя", &self.dmg_grid),
+            ("grid_chat", "Чат", &self.chat_grid),
+            ("grid_clientlogs", "Логи клиента", &self.client_grid),
+            ("grid_reports", "Отчёты", &self.report_grid),
+            ("base_grid", "База", &self.base_grid),
+        ];
+        for (id, title, g) in grids {
+            if g.rows.is_empty() && g.last_widths.is_empty() {
+                continue;
+            }
+            let plan = g.plan();
+            let mut node = inspect::LayoutNode::new("таблица", title);
+            let width: f32 = g.last_widths.iter().sum();
+            node.size(width, plan.area_h);
+            node.detail("id", id);
+            node.detail("строк", format!("{} из {}", plan.rows.len(), g.rows.len()));
+            if !g.filter.trim().is_empty() {
+                node.detail("фильтр", g.filter.trim().to_string());
+            }
+            if let Some(col) = g.sort_col {
+                node.detail(
+                    "сортировка",
+                    format!(
+                        "{} {}",
+                        g.header.get(col).cloned().unwrap_or_default(),
+                        if g.sort_desc { "↓" } else { "↑" }
+                    ),
+                );
+            }
+            node.detail(
+                "колонок",
+                format!("{} (скрыто {})", g.prefs.visible().len(), g.prefs.hidden.len()),
+            );
+            main.child(node);
+        }
+        root.child(main);
+        vec![root]
+    }
+
+    /// Сведения о таблице для снимка.
+    fn grid_info(id: &str, title: &str, g: &datagrid::DataGrid) -> inspect::GridInfo {
+        let mut info = inspect::GridInfo::new(id, title);
+        let plan = g.plan();
+        let hidden: Vec<usize> = (0..g.header.len())
+            .filter(|i| g.prefs.hidden.get(*i).copied().unwrap_or(false))
+            .collect();
+        info.set_columns(&g.header, &plan.cols, &hidden, &g.last_widths);
+        info.rows_total = g.rows.len();
+        info.rows_shown = plan.rows.len();
+        info.filter = g.filter.clone();
+        info.sort = g.sort_col.map(|c| {
+            (
+                g.header.get(c).cloned().unwrap_or_default(),
+                g.sort_desc,
+            )
+        });
+        info.area_h = plan.area_h;
+        info.content_h = plan.content_h;
+        info.row_h = g.prefs.row_h;
+        info.selected = g.selected_row_text();
+        // Первые строки того, что реально видно: в HTML-снимке по ним
+        // сразу понятно, не поехали ли колонки.
+        info.set_sample(&g.rows, &plan.cols, 8);
+        info
+    }
+
+    /// Сделать снимок окна и сохранить его в `PWtool\Снимки`.
+    ///
+    /// Пишутся три файла — по одному и тому же содержимому:
+    ///   * `.txt`  — читаемый текст: окно, таблицы, фильтры, журнал;
+    ///   * `.json` — то же в виде дерева (для разбора программой);
+    ///   * `.html` — вид вёрстки в браузере (можно распечатать в PDF).
+    ///
+    /// Кроме файлов со временем в имени всегда пишется `последний.*` —
+    /// чтобы прислать можно было одни и те же файлы, не разбираясь в датах.
+    /// Текст снимка попадает в буфер обмена.
+    fn take_snapshot(&mut self, ctx: &egui::Context) {
+        let snap = self.build_snapshot(ctx);
+        let text = snap.text();
+        ctx.copy_text(text.clone());
+        let dir = workspace::snapshots();
+        let _ = fs::create_dir_all(&dir);
+        let stamp = workspace::session_stamp();
+        let mut written: Vec<String> = Vec::new();
+        let mut ok = true;
+        for (ext, body) in [
+            ("txt", text.clone()),
+            ("json", snap.json()),
+            ("html", snap.html()),
+        ] {
+            let name = format!("последний.{}", ext);
+            let path = dir.join(&name);
+            if fs::write(&path, &body).is_ok() {
+                let dated = dir.join(format!("снимок-{}.{}", stamp, ext));
+                if fs::write(&dated, &body).is_ok() {
+                    written.push(name);
+                }
+            } else {
+                ok = false;
+            }
+        }
+        if ok && !written.is_empty() {
+            self.say(format!(
+                "снимок интерфейса сохранён: {} (текст в буфере обмена)",
+                written.join(", ")
+            ));
+        } else {
+            self.say("не удалось сохранить снимок интерфейса");
         }
     }
 
@@ -2080,6 +2444,15 @@ fn live_event_line(ev: &actions::LiveEvent) -> String {
             }
         }
         actions::LiveEvent::NewConn { conn } => format!("[conn] {}", conn),
+        actions::LiveEvent::Handshake {
+            conn,
+            ident,
+            key_c,
+            key_s,
+        } => format!(
+            "[handshake] {} ident={} ключ клиента={} ключ сервера={}",
+            conn, ident, key_c, key_s
+        ),
         actions::LiveEvent::KeyLearned { conn, source } => format!("[key] {} <- {}", conn, source),
         actions::LiveEvent::Decoded {
             conn,
@@ -2087,10 +2460,11 @@ fn live_event_line(ev: &actions::LiveEvent) -> String {
             c2s,
             blocks,
             bad,
+            pending,
             matched_known,
         } => format!(
-            "[decoded] {} s2c={} c2s={} blk={} bad={} known={}",
-            conn, s2c, c2s, blocks, bad, matched_known
+            "[decoded] {} s2c={} c2s={} blk={} bad={} tail={} known={}",
+            conn, s2c, c2s, blocks, bad, pending, matched_known
         ),
         actions::LiveEvent::LiveLog(s) => s.clone(),
         actions::LiveEvent::Done(s) => format!(
@@ -2098,7 +2472,6 @@ fn live_event_line(ev: &actions::LiveEvent) -> String {
             s.connections, s.handshakes, s.keys_known, s.decoded, s.raw_pcap
         ),
         actions::LiveEvent::Error(e) => format!("[error] {}", e),
-        _ => String::new(),
     }
 }
 
@@ -2347,6 +2720,20 @@ impl eframe::App for App {
                     }
                     ui.add_space(8.0);
 
+                    // Снимок экрана: состояние окна — в буфер обмена и в
+                    // файл. Нужен, чтобы разобрать, где именно вёрстка
+                    // «поехала».
+                    if ui
+                        .small_button("⤓ инспект")
+                        .on_hover_text(
+                            "Снимок состояния окна: текст в буфер обмена и файл в PWtool\\Снимки",
+                        )
+                        .clicked()
+                    {
+                        self.take_snapshot(&ctx);
+                    }
+                    ui.add_space(8.0);
+
                     // Быстрый переход — короткие ссылки, как в макете.
                     // В right_to_left их нужно перечислять в обратном
                     // порядке, иначе они выйдут перевёрнутыми.
@@ -2381,7 +2768,16 @@ impl eframe::App for App {
         });
 
         // Боковая панель: обзор, путь из 6 шагов и состояние окружения.
-        let nav_w = if compact { 188.0 } else { 224.0 };
+        //
+        // Панель можно свернуть: тогда таблицы и отчёты получают всю
+        // ширину окна, а пункты остаются значками с подсказкой.
+        let nav_w = if self.nav_collapsed {
+            52.0
+        } else if compact {
+            196.0
+        } else {
+            228.0
+        };
         egui::Panel::left("nav")
             .frame(egui::Frame::new().fill(NAV).inner_margin(0.0))
             .exact_size(nav_w)
@@ -2392,116 +2788,86 @@ impl eframe::App for App {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
             // В просторном окне пункт показывает подсказку, в узком — нет.
-            let btn_h = if compact { 32.0 } else { 44.0 };
-            let item_w = nav_w - 24.0;
+            let btn_h = if self.nav_collapsed || compact { 34.0 } else { 44.0 };
+            let item_w = nav_w - 16.0;
             ui.add_space(4.0);
 
-            Self::nav_group(ui, "РАБОТА");
-            if Self::nav_item(
-                ui,
-                "⌂",
-                "Обзор",
-                "Все возможности программы на одной странице",
-                self.tab == Tab::Overview,
-                item_w,
-                btn_h,
-                ACCENT,
-            ) {
-                self.tab = Tab::Overview;
-            }
-            for (tab, icon, title, hint, color) in [
-                (Tab::Capture, "◉", "Захват", "запись порта 29000 сразу с разбором", ACCENT),
-                (
-                    Tab::Analyze,
-                    "✧",
-                    "Расшифровка",
-                    "ключи, RC4/MPPC, pcap/pcapng",
-                    ACCENT,
-                ),
-                (
-                    Tab::Analysis,
-                    "▧",
-                    "Разборы",
-                    "любой разбор выбранной записи",
-                    ACCENT_2,
-                ),
-            ] {
-                if Self::nav_item(ui, icon, title, hint, self.tab == tab, item_w, btn_h, color) {
-                    self.tab = tab;
+            // Свернуть / развернуть меню.
+            if self.nav_collapsed {
+                if ui
+                    .small_button("»")
+                    .on_hover_text("Развернуть меню")
+                    .clicked()
+                {
+                    self.nav_collapsed = false;
                 }
+            } else if ui
+                .small_button("«  свернуть")
+                .on_hover_text("Свернуть меню — таблицы станут шире")
+                .clicked()
+            {
+                self.nav_collapsed = true;
             }
+            ui.add_space(6.0);
 
-            ui.add_space(10.0);
-            Self::nav_group(ui, "ДАННЫЕ");
-            if Self::nav_item(
-                ui,
-                "◈",
-                "База",
-                "накопленное и происхождение каждого значения",
-                self.tab == Tab::Base,
-                item_w,
-                btn_h,
-                ACCENT,
-            ) {
-                self.tab = Tab::Base;
-            }
-            if Self::nav_item(
-                ui,
-                "▤",
-                "Логи клиента",
-                "журналы elementclient и бои FightStat",
-                self.tab == Tab::ClientLogs,
-                item_w,
-                btn_h,
-                INFO,
-            ) {
-                self.tab = Tab::ClientLogs;
-            }
-            if Self::nav_item(
-                ui,
-                "⚙",
-                "Настройки",
-                "трей, вид окна, масштаб интерфейса",
-                self.tab == Tab::Settings,
-                item_w,
-                btn_h,
-                MUTED,
-            ) {
-                self.tab = Tab::Settings;
+            // Пункты берутся из одного списка (nav_groups) — иначе меню
+            // и снимок интерфейса рано или поздно разойдутся.
+            for (gi, (group, items)) in Self::nav_groups().iter().enumerate() {
+                if gi > 0 {
+                    ui.add_space(10.0);
+                }
+                Self::nav_group_if(ui, group, self.nav_collapsed);
+                for it in items.iter() {
+                    if Self::nav_item(
+                        ui,
+                        it.icon,
+                        it.title,
+                        it.hint,
+                        self.tab == it.tab,
+                        item_w,
+                        btn_h,
+                        it.color,
+                    ) {
+                        self.tab = it.tab;
+                    }
+                }
             }
 
             ui.add_space(14.0);
             ui.separator();
             ui.add_space(8.0);
-            Self::nav_group(ui, "СОСТОЯНИЕ");
-            let admin = self.pcap.admin;
-            let adapters = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
-            Self::status_row(
-                ui,
-                "права администратора",
-                if admin { "есть" } else { "нет" },
-                if admin { GOOD } else { WARN },
-            );
-            Self::status_row(
-                ui,
-                "адаптеры",
-                &adapters.to_string(),
-                if adapters > 0 { GOOD } else { WARN },
-            );
-            Self::status_row(
-                ui,
-                "Ключи\\keys.txt",
-                if crate::keys::path().exists() {
-                    "есть"
-                } else {
-                    "создастся"
-                },
-                if crate::keys::path().exists() {
-                    GOOD
-                } else {
-                    MUTED
-                },
-            );
+            // В свёрнутом виде состояние не помещается — оно и в шапке.
+            if !self.nav_collapsed {
+                Self::nav_group(ui, "СОСТОЯНИЕ");
+                let admin = self.pcap.admin;
+                let adapters = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
+                Self::status_row(
+                    ui,
+                    "права администратора",
+                    if admin { "есть" } else { "нет" },
+                    if admin { GOOD } else { WARN },
+                );
+                Self::status_row(
+                    ui,
+                    "адаптеры",
+                    &adapters.to_string(),
+                    if adapters > 0 { GOOD } else { WARN },
+                );
+                Self::status_row(
+                    ui,
+                    "Ключи\\keys.txt",
+                    if crate::keys::path().exists() {
+                        "есть"
+                    } else {
+                        "создастся"
+                    },
+                    if crate::keys::path().exists() {
+                        GOOD
+                    } else {
+                        MUTED
+                    },
+                );
+            }
             ui.add_space(8.0);
             ui.separator();
             ui.add_space(6.0);
@@ -2561,6 +2927,10 @@ impl eframe::App for App {
                             .color(FAINT),
                         );
                         ui.add_space(8.0);
+                        if self.dev_mode {
+                            Self::pill(ui, "разработка", INFO);
+                            ui.add_space(8.0);
+                        }
                         Self::pill(
                             ui,
                             if self.busy { "работает" } else { "готов" },
@@ -2715,10 +3085,11 @@ impl App {
     /// Пункт боковой навигации: свой прямоугольник, чтобы видеть наведение
     /// и выбранный раздел. Рисуем вручную — стандартная кнопка не умеет
     /// «плоский» фон с подсветкой выбора.
-    /// Пункт боковой навигации: иконка, название и короткая подсказка.
     ///
     /// Подсказка видна сразу, а не только при наведении: по одному названию
-    /// «Разборы» непонятно, что там происходит.
+    /// «Разборы» непонятно, что там происходит. Текст обрезается по ширине
+    /// панели — иначе длинная подсказка вылезала за её край и ложилась
+    /// поверх содержимого. В свёрнутом виде остаётся только значок.
     fn nav_item(
         ui: &mut egui::Ui,
         icon: &str,
@@ -2748,7 +3119,25 @@ impl App {
         let icon_color = if active { color } else { MUTED };
         let title_color = if active { HEADING } else { TEXT };
         let hint_color = if active { MUTED } else { FAINT };
+        // on_hover_text забирает Response целиком, поэтому клик считаем
+        // заранее: после подсказки response уже не использовать.
+        let clicked = resp.clicked();
+
+        // Свёрнутое меню: только значок, название — во всплывающей подсказке.
+        if width < 90.0 {
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                icon,
+                FontId::proportional(FS_ICON + 3.0),
+                icon_color,
+            );
+            resp.on_hover_text(format!("{} — {}", title, hint));
+            return clicked;
+        }
+
         let text_x = rect.min.x + 33.0;
+        let text_w = (rect.max.x - text_x - 10.0).max(24.0);
         let two_lines = !hint.is_empty() && height >= 40.0;
         if two_lines {
             ui.painter().text(
@@ -2761,14 +3150,14 @@ impl App {
             ui.painter().text(
                 egui::pos2(text_x, rect.min.y + 14.0),
                 Align2::LEFT_CENTER,
-                title,
+                Self::ellipsize(ui, title, FontId::proportional(FS_BODY), text_w),
                 FontId::proportional(FS_BODY),
                 title_color,
             );
             ui.painter().text(
                 egui::pos2(text_x, rect.min.y + 30.0),
                 Align2::LEFT_CENTER,
-                hint,
+                Self::ellipsize(ui, hint, FontId::proportional(FS_TINY), text_w),
                 FontId::proportional(FS_TINY),
                 hint_color,
             );
@@ -2784,18 +3173,45 @@ impl App {
             ui.painter().text(
                 egui::pos2(text_x, mid),
                 Align2::LEFT_CENTER,
-                title,
+                Self::ellipsize(ui, title, FontId::proportional(FS_BODY), text_w),
                 FontId::proportional(FS_BODY),
                 title_color,
             );
         }
-        // on_hover_text забирает Response целиком, поэтому клик считаем
-        // заранее: после подсказки response уже не использовать.
-        let clicked = resp.clicked();
         if !hint.is_empty() {
             resp.on_hover_text(hint.to_owned());
         }
         clicked
+    }
+
+    /// Обрезать текст по ширине и вернуть строку с многоточием.
+    ///
+    /// Без этого длинные подсказки в меню выходили за край панели и
+    /// накладывались на содержимое страницы.
+    fn ellipsize(ui: &egui::Ui, text: &str, font: FontId, max_w: f32) -> String {
+        if max_w <= 0.0 {
+            return String::new();
+        }
+        let galley = ui.painter().layout_no_wrap(text.to_string(), font.clone(), TEXT);
+        if galley.size().x <= max_w {
+            return text.to_string();
+        }
+        let chars: Vec<char> = text.chars().collect();
+        let mut lo = 0usize;
+        let mut hi = chars.len();
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2;
+            let part: String = chars[..mid].iter().collect();
+            let g = ui.painter().layout_no_wrap(part, font.clone(), TEXT);
+            if g.size().x <= max_w - 6.0 {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        let mut part: String = chars[..lo].iter().collect();
+        part.push('…');
+        part
     }
 
     /// Кнопка-вкладка: выбранная подсвечена подложкой и цветом акцента.
@@ -2851,6 +3267,24 @@ impl App {
     fn nav_group(ui: &mut egui::Ui, title: &str) {
         ui.label(RichText::new(title).size(FS_MICRO).color(FAINT));
         ui.add_space(3.0);
+    }
+
+    /// Заголовок группы в меню. В свёрнутом виде не показывается: там
+    /// нет места, а надпись всё равно не читается.
+    fn nav_group_if(ui: &mut egui::Ui, title: &str, collapsed: bool) {
+        if !collapsed {
+            Self::nav_group(ui, title);
+        }
+    }
+
+    /// Показать таблицу и сохранить её вид, если пользователь его менял
+    /// (перетащил границу колонки).
+    fn show_grid(ui: &mut egui::Ui, grid: &mut datagrid::DataGrid, id: &str) {
+        grid.show(ui, id);
+        if grid.layout_dirty {
+            grid.layout_dirty = false;
+            let _ = grid.save_layout(&workspace::table_layout_file(), id);
+        }
     }
 
     /// Плитка возможности: название-кнопка + видимая подпись, для чего она.
@@ -3246,6 +3680,23 @@ impl App {
                 }
             });
             ui.add_space(10.0);
+            // Следующий шаг — тот, который надо сделать сейчас. Без этой
+            // строки список шагов приходилось просматривать целиком.
+            if let Some(next) = wizard.next_step() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new("Следующий шаг")
+                            .small()
+                            .strong()
+                            .color(ACCENT),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(&next.title).strong().color(HEADING));
+                    ui.add_space(10.0);
+                    ui.label(RichText::new(&next.action).small().color(MUTED));
+                });
+                ui.add_space(6.0);
+            }
             for step in &wizard.steps {
                 // Подпись шага может быть длинной: перенос по словам, иначе
                 // она вылезает за край карточки.
@@ -4448,6 +4899,15 @@ impl App {
         } else {
             Vec::new()
         };
+        // Имя выбранной таблицы — по нему ищем в списке.
+        let current_name = self
+            .table_path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut pick: Option<PathBuf> = None;
+        let mut open_file: Option<PathBuf> = None;
         Self::card(ui, "Таблицы записи", |ui| {
             if tables.is_empty() {
                 ui.label(
@@ -4460,31 +4920,55 @@ impl App {
                 );
                 return;
             }
-            egui::ScrollArea::vertical()
-                .max_height(120.0)
-                .show(ui, |ui| {
-                    for path in &tables {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(
-                                    path.file_name().unwrap_or_default().to_string_lossy(),
-                                )
-                                .small()
-                                .color(ACCENT),
-                            );
-                            if ui.small_button("открыть").clicked() {
-                                let p = path.clone();
-                                self.open_table_in(p);
-                            }
-                            if ui.small_button("файл").clicked() {
-                                let p = path.clone();
-                                self.table_path = Some(p);
-                                self.open_table_file();
-                            }
-                        });
+            // Таблицы перечислены кнопками: нажал — сразу увидел содержимое.
+            ui.horizontal_wrapped(|ui| {
+                for path in &tables {
+                    let name = path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_string();
+                    let active = name == current_name;
+                    let b = egui::Button::new(
+                        RichText::new(&name)
+                            .small()
+                            .color(if active { ACCENT } else { MUTED }),
+                    )
+                    .fill(if active { tint(ACCENT, 34) } else { TILE })
+                    .stroke(Stroke::new(
+                        1.0,
+                        if active { tint(ACCENT, 120) } else { CARD_BORDER },
+                    ))
+                    .corner_radius(R_CTRL);
+                    if ui.add(b).clicked() {
+                        pick = Some(path.clone());
                     }
-                });
+                }
+            });
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("нажмите на имя таблицы, чтобы открыть её").small().color(FAINT),
+                );
+                if ui.small_button("открыть файл").clicked() {
+                    if let Some(p) = tables.iter().find(|p| {
+                        p.file_name()
+                            .map(|s| s.to_string_lossy().to_string())
+                            .unwrap_or_default()
+                            == current_name
+                    }) {
+                        open_file = Some(p.clone());
+                    }
+                }
+            });
         });
+        if let Some(p) = pick {
+            self.open_table_in(p);
+        }
+        if let Some(p) = open_file {
+            self.table_path = Some(p);
+            self.open_table_file();
+        }
         // Содержимое выбранной таблицы — общей сеткой.
         if self.rows.is_empty() {
             ui.add_space(8.0);
@@ -4504,7 +4988,7 @@ impl App {
                         .desired_width(field_w)
                         .hint_text("ник, титул ..."),
                 );
-                let shown = self.grid.view().len();
+                let shown = self.grid.shown;
                 ui.label(
                     RichText::new(format!("строк: {} из {}", shown, self.rows.len())).color(MUTED),
                 );
@@ -4540,7 +5024,7 @@ impl App {
                 self.say(m);
             }
             ui.add_space(8.0);
-            self.grid.show(ui, "grid_tables");
+            Self::show_grid(ui, &mut self.grid, "grid_tables");
         });
     }
 
@@ -5233,6 +5717,72 @@ impl App {
             }
         });
 
+        // Что изменилось по типам пакетов: появились, исчезли, стали
+        // встречаться чаще. `diff` показывает только «новые» и «пропавшие»,
+        // а доля выросших типов отвечает на вопрос «клиент обновился?».
+        let td = compare::type_delta(&sa, &sb);
+        if !td.appeared.is_empty() || !td.vanished.is_empty() || !td.grew.is_empty() {
+            Self::card(ui, "Что изменилось в типах пакетов", |ui| {
+                ui.label(
+                    RichText::new(
+                        "Появившиеся и исчезнувшие типы — это изменения протокола. \
+                         «Вырос» означает: во второй записи такой тип занимает заметно \
+                         большую долю, чем в первой.",
+                    )
+                    .small()
+                    .color(MUTED),
+                );
+                ui.add_space(8.0);
+                if !td.appeared.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "Появились: {}",
+                            td.appeared
+                                .iter()
+                                .map(|t| t.to_string())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ))
+                        .small()
+                        .color(INFO),
+                    );
+                }
+                if !td.vanished.is_empty() {
+                    ui.label(
+                        RichText::new(format!(
+                            "Исчезли: {}",
+                            td.vanished
+                                .iter()
+                                .map(|t| t.to_string())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ))
+                        .small()
+                        .color(WARN),
+                    );
+                }
+                for (t, ratio) in td.grew.iter().take(12) {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("тип {}", t))
+                                .small()
+                                .monospace()
+                                .color(ACCENT_2),
+                        );
+                        ui.add_space(10.0);
+                        ui.label(
+                            RichText::new(format!("×{:.1}", ratio))
+                                .small()
+                                .monospace()
+                                .color(GOOD),
+                        );
+                        ui.add_space(8.0);
+                        Self::progress(ui, *ratio as f32 / 10.0, GOOD);
+                    });
+                }
+            });
+        }
+
         // Статистика типов пакетов по нескольким записям: видно, как менялся
         // протокол — например, после обновления клиента.
         let dirs: Vec<PathBuf> = list.iter().map(|s| s.dir.clone()).collect();
@@ -5779,7 +6329,7 @@ impl App {
                     self.say(m);
                 }
                 ui.add_space(8.0);
-                self.hist_grid.show(ui, "grid_history");
+                Self::show_grid(ui, &mut self.hist_grid, "grid_history");
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new("Цветная полоска слева показывает тип действия. Нажмите на заголовок, чтобы отсортировать.")
@@ -5858,6 +6408,10 @@ impl App {
             } else {
                 0
             };
+            // Свой персонаж: без него «исходящий» и «входящий» урон — просто
+            // две суммы, и непонятно, где свой удар, а чужой.
+            let me = self.wids.local_player().map(|e| (e.name.clone(), e.wid));
+            let wids_path = self.wids.path.clone();
             Self::card(ui, "Сводка по бою", |ui| {
                 // Урон может быть на миллиарды — показываем коротко,
                 // точное число есть в таблице и в журнале.
@@ -5921,6 +6475,31 @@ impl App {
                     .small()
                     .color(MUTED),
                 );
+                if let Some(path) = &wids_path {
+                    ui.label(
+                        RichText::new(format!("снимок объектов: {}", path.display()))
+                            .small()
+                            .color(FAINT),
+                    );
+                }
+                match &me {
+                    Some((name, wid)) => ui.label(
+                        RichText::new(format!(
+                            "свой персонаж: {} (0x{:08X}) — «исходящий» урон его, «входящий» — по нему",
+                            if name.is_empty() { "без имени" } else { name.as_str() },
+                            wid
+                        ))
+                        .small()
+                        .color(ACCENT),
+                    ),
+                    None => ui.label(
+                        RichText::new(
+                            "свой персонаж не определён: состав объектов в снимке отсутствует",
+                        )
+                        .small()
+                        .color(FAINT),
+                    ),
+                };
                 let cov = a.coverage();
                 let cov_color = if cov >= 99.0 {
                     GOOD
@@ -6082,7 +6661,7 @@ impl App {
                     self.say(m);
                 }
                 ui.add_space(8.0);
-                self.dmg_grid.show(ui, "grid_damage");
+                Self::show_grid(ui, &mut self.dmg_grid, "grid_damage");
             });
         }
         self.log_ui(ui);
@@ -6330,7 +6909,7 @@ impl App {
                     self.say(m);
                 }
                 ui.add_space(8.0);
-                self.chat_grid.show(ui, "grid_chat");
+                Self::show_grid(ui, &mut self.chat_grid, "grid_chat");
             });
         }
 
@@ -6571,7 +7150,8 @@ impl App {
         }
 
         // Содержимое выбранного вида.
-        let (header, rows) = self.base_table(view);
+        let (header, rows, keys) = self.base_table(view);
+        self.base_keys = keys;
         self.base_grid.set_rows(header, rows);
         if self.base_grid.rows.is_empty() {
             ui.add_space(6.0);
@@ -6580,14 +7160,71 @@ impl App {
             );
         } else {
             ui.add_space(10.0);
-            self.base_grid.show(ui, "base_grid");
+            Self::show_grid(ui, &mut self.base_grid, "base_grid");
+            // История выбранного объекта: все его наблюдения из всех
+            // записей. Это и есть «происхождение значения» — не одна
+            // строка, а весь след, который оставил объект.
+            //
+            // Выделение — это индекс исходной строки (до фильтра и
+            // сортировки), и `base_keys` записан в том же порядке,
+            // поэтому ключ достаётся верно при любом виде таблицы.
+            let picked = self
+                .base_grid
+                .selected
+                .and_then(|i| self.base_keys.get(i).cloned());
+            if let Some((entity, key)) = picked {
+                let hist = self
+                    .base_store
+                    .as_ref()
+                    .and_then(|b| b.observations_of(&entity, &key).ok())
+                    .unwrap_or_default();
+                ui.add_space(10.0);
+                Self::card(ui, "История объекта", |ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "{}:{} — наблюдений: {}",
+                            entity,
+                            key,
+                            hist.len()
+                        ))
+                        .small()
+                        .color(MUTED),
+                    );
+                    ui.add_space(6.0);
+                    if hist.is_empty() {
+                        ui.label(
+                            RichText::new("По этому объекту наблюдений нет.").small().color(MUTED),
+                        );
+                    }
+                    for r in hist.iter().take(60) {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(&r.observation.field).small().color(ACCENT),
+                            );
+                            ui.label(RichText::new(&r.observation.value).small());
+                            ui.label(RichText::new(&r.session).small().color(MUTED));
+                            ui.label(RichText::new(&r.path).small().color(FAINT));
+                        });
+                    }
+                    if hist.len() > 60 {
+                        ui.label(
+                            RichText::new(format!("…и ещё {}", hist.len() - 60))
+                                .small()
+                                .color(FAINT),
+                        );
+                    }
+                });
+            }
         }
     }
 
-    /// Данные выбранного вида базы: заголовок и строки для таблицы.
-    fn base_table(&self, view: BaseView) -> (Vec<String>, Vec<Vec<String>>) {
+    /// Данные выбранного вида базы: заголовок, строки и ключи объектов.
+    ///
+    /// Ключи идут в том же порядке, что и строки: по выбранной строке
+    /// можно показать всю историю объекта.
+    fn base_table(&self, view: BaseView) -> (Vec<String>, Vec<Vec<String>>, Vec<(String, String)>) {
         let Some(store) = self.base_store.as_ref() else {
-            return (Vec::new(), Vec::new());
+            return (Vec::new(), Vec::new(), Vec::new());
         };
         match view {
             BaseView::Observations => {
@@ -6605,7 +7242,17 @@ impl App {
                     "пакет".into(),
                     "смещение".into(),
                     "запись".into(),
+                    "файл".into(),
                 ];
+                let keys: Vec<(String, String)> = rows
+                    .iter()
+                    .map(|r| {
+                        (
+                            r.observation.entity.clone(),
+                            r.observation.entity_key.clone(),
+                        )
+                    })
+                    .collect();
                 let data = rows
                     .iter()
                     .map(|r| {
@@ -6623,10 +7270,14 @@ impl App {
                                 .map(|p| p.to_string())
                                 .unwrap_or_else(|| "—".into()),
                             r.session.clone(),
+                            Path::new(&r.path)
+                                .file_name()
+                                .map(|s| s.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| r.path.clone()),
                         ]
                     })
                     .collect();
-                (header, data)
+                (header, data, keys)
             }
             BaseView::Characters => {
                 let map = store.characters().unwrap_or_default();
@@ -6655,7 +7306,7 @@ impl App {
                         ]
                     })
                     .collect();
-                (header, data)
+                (header, data, Vec::new())
             }
             BaseView::Guilds => {
                 let map = store.guilds().unwrap_or_default();
@@ -6676,7 +7327,7 @@ impl App {
                         ]
                     })
                     .collect();
-                (header, data)
+                (header, data, Vec::new())
             }
             BaseView::Facts => {
                 let map = store.facts().unwrap_or_default();
@@ -6699,7 +7350,7 @@ impl App {
                         ]
                     })
                     .collect();
-                (header, data)
+                (header, data, Vec::new())
             }
         }
     }
@@ -6918,7 +7569,7 @@ impl App {
                     &mut self.client_grid_settings,
                     &workspace::table_layout_file(),
                 );
-                self.client_grid.show(ui, "grid_clientlogs");
+                Self::show_grid(ui, &mut self.client_grid, "grid_clientlogs");
                 ui.collapsing(
                     format!("Не разобрано строк: {} (вклад других игроков и т.п.)", rest),
                     |ui| {
@@ -7355,7 +8006,7 @@ impl App {
                             self.say(m);
                         }
                         ui.add_space(8.0);
-                        self.report_grid.show(ui, "grid_reports");
+                        Self::show_grid(ui, &mut self.report_grid, "grid_reports");
                     });
                 }
                 View::Pdf => {

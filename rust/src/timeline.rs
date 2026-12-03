@@ -23,7 +23,7 @@ pub struct TimeMap {
 }
 
 impl TimeMap {
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.points.is_empty()
     }

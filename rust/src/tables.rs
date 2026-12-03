@@ -191,16 +191,6 @@ impl Table {
         self.fields.iter().map(|f| f.name.clone()).collect()
     }
 
-    /// Типы пакетов, в которых таблица ищет записи.
-    pub fn packet_types(&self) -> Option<&[u32]> {
-        self.packet.as_deref()
-    }
-
-    /// Поле, по которому строки дедуплицируются.
-    pub fn dedup_field(&self) -> Option<&str> {
-        self.dedup.as_deref()
-    }
-
     /// Вёрстка записи для указанного типа пакета.
     ///
     /// Поля базовой секции идут в своём порядке; поля из секции
@@ -817,14 +807,6 @@ fn dedup_rows(rows: &mut Vec<Vec<CellAt>>, t: &Table) {
     });
 }
 
-/// То же, но без смещений — когда нужен только сам разбор.
-pub fn extract_cells(d: &[u8], t: &Table) -> Vec<Vec<Cell>> {
-    extract(d, t)
-        .into_iter()
-        .map(|row| row.into_iter().map(|c| c.cell).collect())
-        .collect()
-}
-
 fn sort_rows(rows: &mut [Vec<CellAt>], t: &Table) {
     if let Some((name, desc)) = &t.sort {
         if let Some(idx) = t.fields.iter().position(|f| &f.name == name) {
@@ -946,6 +928,14 @@ mod tests {
         v
     }
 
+    /// То же, но без смещений — когда нужен только сам разбор.
+    fn extract_cells(d: &[u8], t: &Table) -> Vec<Vec<Cell>> {
+        extract(d, t)
+            .into_iter()
+            .map(|row| row.into_iter().map(|c| c.cell).collect())
+            .collect()
+    }
+
     fn write_config(text: &str) -> Vec<Table> {
         // У каждого вызова — свой файл: тесты идут параллельно, а общий файл
         // приводил к гонке (один тест читал конфиг, пока его писал другой).
@@ -1001,8 +991,8 @@ mod tests {
         let e = tables.iter().find(|t| t.name == "entities").unwrap();
         assert_eq!(e.source, "s2c");
         assert!(e.magic.is_some(), "у entities должен быть маркер");
-        assert_eq!(e.packet_types(), Some(&[92u32, 108u32][..]));
-        assert_eq!(e.dedup_field(), Some("id"));
+        assert_eq!(e.packet.as_deref(), Some(&[92u32, 108u32][..]));
+        assert_eq!(e.dedup.as_deref(), Some("id"));
     }
 
     #[test]

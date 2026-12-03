@@ -18,9 +18,11 @@ mod export;
 mod faction;
 mod fmt;
 mod gnet;
+mod gridlogic;
 mod gui;
 mod integrity;
 mod history;
+mod inspect;
 mod keys;
 mod monitor;
 mod monsters;
@@ -291,6 +293,7 @@ fn console(a: &[String]) -> Result<(), String> {
                 info: String::new(),
                 blocks: 0,
                 bad: 0,
+                pending: 0,
                 time_map: Vec::new(),
                 proto: gnet::verify(&fs::read(dir.join("s2c.bin")).unwrap_or_default()),
             };
@@ -580,6 +583,16 @@ fn console(a: &[String]) -> Result<(), String> {
                 }
                 Err(e) => println!("  адаптеры: {}", e),
             }
+            println!(
+                "  база SQL: {} (SQLite {}, {})",
+                if sqlite::available() {
+                    "доступна"
+                } else {
+                    "НЕТ — база будет работать в режиме CSV"
+                },
+                sqlite::version(),
+                sqlite::library()
+            );
             println!("  папка программы: {}", actions::app_dir().display());
             println!("  папка PWtool:    {}", workspace::root_text());
             let p = probe::self_check();
@@ -975,10 +988,11 @@ fn console(a: &[String]) -> Result<(), String> {
                         c2s,
                         blocks,
                         bad,
+                        pending,
                         matched_known,
                     } => println!(
-                        "[decoded] {} s2c={} c2s={} blk={} bad={} known={}",
-                        conn, s2c, c2s, blocks, bad, matched_known
+                        "[decoded] {} s2c={} c2s={} blk={} bad={} tail={} known={}",
+                        conn, s2c, c2s, blocks, bad, pending, matched_known
                     ),
                     actions::LiveEvent::Done(s) => {
                         println!(
@@ -1047,14 +1061,17 @@ fn base_console(a: &[String]) -> Result<(), String> {
                 .unwrap_or(50);
             let store = base::Base::open(&dir)?;
             let rows = store.observations_all(limit)?;
+            // Последние колонки — откуда значение: запись, файл и ключ
+            // записи. Без них «происхождение» неполно.
             println!(
-                "{:<10} {:<12} {:<18} {:<14} {:<10} {:>9} {:>9}",
-                "парсер", "объект", "поле", "значение", "поток", "пакет", "смещение"
+                "{:<10} {:<12} {:<16} {:<12} {:<10} {:>8} {:>8}  {:<20} {:<24} {}",
+                "парсер", "объект", "поле", "значение", "поток", "пакет", "смещение", "запись",
+                "файл", "ключ"
             );
             for r in &rows {
                 let o = &r.observation;
                 println!(
-                    "{:<10} {:<12} {:<18} {:<14} {:<10} {:>9} {:>9}",
+                    "{:<10} {:<12} {:<16} {:<12} {:<10} {:>8} {:>8}  {:<20} {:<24} {}",
                     o.parser,
                     format!("{}:{}", o.entity, o.entity_key),
                     o.field,
@@ -1066,6 +1083,12 @@ fn base_console(a: &[String]) -> Result<(), String> {
                     o.offset
                         .map(|p| p.to_string())
                         .unwrap_or_else(|| "—".into()),
+                    r.session,
+                    std::path::Path::new(&r.path)
+                        .file_name()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| r.path.clone()),
+                    r.session_key,
                 );
             }
             println!("показано {} наблюдений", rows.len());

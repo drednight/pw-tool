@@ -45,6 +45,12 @@ fn integrity_scores_real_stream_higher_than_noise() {
         "настоящий поток должен оцениваться высоко, а не {}",
         verdict.score()
     );
+    // Строгая проверка: сессионные пакеты есть и цепочка длинная.
+    assert!(
+        verdict.is_real(),
+        "настоящий поток должен проходить строгую проверку: {}",
+        verdict.report()
+    );
 
     // Шум той же длины должен оцениваться заметно ниже.
     let mut noise = good.clone();
@@ -59,6 +65,10 @@ fn integrity_scores_real_stream_higher_than_noise() {
         "шум не должен оцениваться выше настоящих данных: {} против {}",
         noisy.score(),
         verdict.score()
+    );
+    assert!(
+        !noisy.is_real(),
+        "шум не должен проходить строгую проверку"
     );
 }
 

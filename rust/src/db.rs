@@ -499,18 +499,24 @@ impl Merge {
     pub fn summary(&self) -> String {
         if self.skipped {
             return format!(
-                "база: запись уже учтена ({} персонажей, {} гильдий, {} фактов)",
-                self.total_characters, self.total_guilds, self.total_facts
+                "база: запись уже учтена ({} персонажей, {} гильдий, {} фактов, {} наблюдений)",
+                self.total_characters,
+                self.total_guilds,
+                self.total_facts,
+                self.total_observations
             );
         }
         format!(
-            "база: +{} персонажей ({} всего), +{} гильдий ({} всего), +{} фактов ({} всего)",
+            "база: +{} персонажей ({} всего), +{} гильдий ({} всего), +{} фактов ({} всего), \
+             +{} наблюдений ({} всего)",
             self.new_characters,
             self.total_characters,
             self.new_guilds,
             self.total_guilds,
             self.new_facts,
-            self.total_facts
+            self.total_facts,
+            self.new_observations,
+            self.total_observations
         )
     }
 }
@@ -543,11 +549,6 @@ impl Database {
                 facts: Facts::load(&dir.join(FACTS)),
             },
         }
-    }
-
-    /// Сохранить базу на диск и обновить сводку.
-    pub fn save(&self) -> Result<(), String> {
-        self.save_to(&ensure_dir())
     }
 
     /// Сохранить базу в указанную папку.
@@ -1053,21 +1054,31 @@ fn absorb_inner(
     let mut absorbed = load_absorbed(base);
     let key = record_key(dir);
     if !force {
-        {
-            let k = &key;
-            if absorbed.iter().any(|x| x == k) {
+        // Запись считается поглощённой, если она есть либо в списке, либо в
+        // таблице сессий SQLite. Списки живут в разных местах, и раньше
+        // потеря одного из них приводила к повторному заносу урона.
+        let store = crate::base::Base::open(base).ok();
+        let known = absorbed.iter().any(|x| x == &key)
+            || store
+                .as_ref()
+                .and_then(|b| b.is_absorbed(&key).ok())
+                .unwrap_or(false);
+        if known {
+            let (tc, tg, tf, to, _) = store
+                .as_ref()
+                .and_then(|b| b.counts().ok())
+                .unwrap_or((db.characters.len(), db.guilds.len(), db.facts.len(), 0, 0));
             return Ok(Merge {
                 new_characters: 0,
                 new_guilds: 0,
                 new_facts: 0,
                 new_observations: 0,
-                total_characters: db.characters.len(),
-                total_guilds: db.guilds.len(),
-                total_facts: db.facts.len(),
-                total_observations: 0,
-                    skipped: true,
-                });
-            }
+                total_characters: tc,
+                total_guilds: tg,
+                total_facts: tf,
+                total_observations: to,
+                skipped: true,
+            });
         }
     }
 
@@ -1164,10 +1175,7 @@ fn absorb_inner(
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
             let sid = store.session_id(&key, dir, &name)?;
-            let mut ids = Vec::with_capacity(observations.len());
-            for o in &observations {
-                ids.push(store.add_observation(sid, o)?);
-            }
+            let ids = store.add_observations(sid, &observations)?;
             for (kind, fkey, hit_idx) in &fact_sources {
                 // Факты боя собираются из ударов: связываем их.
                 if let Some(obs_id) = ids.get(hit_base + hit_idx) {

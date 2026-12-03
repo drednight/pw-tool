@@ -90,13 +90,11 @@ struct Api {
     bind_double: unsafe extern "C" fn(Handle, c_int, c_double) -> c_int,
     bind_null: unsafe extern "C" fn(Handle, c_int) -> c_int,
     column_count: unsafe extern "C" fn(Handle) -> c_int,
-    column_name: unsafe extern "C" fn(Handle, c_int) -> *const c_char,
     column_type: unsafe extern "C" fn(Handle, c_int) -> c_int,
     column_text: unsafe extern "C" fn(Handle, c_int) -> *const c_char,
     column_int64: unsafe extern "C" fn(Handle, c_int) -> i64,
     column_double: unsafe extern "C" fn(Handle, c_int) -> c_double,
     libversion: unsafe extern "C" fn() -> *const c_char,
-    changes: unsafe extern "C" fn(Handle) -> c_int,
     last_insert_rowid: unsafe extern "C" fn(Handle) -> i64,
     busy_timeout: unsafe extern "C" fn(Handle, c_int) -> c_int,
     free: unsafe extern "C" fn(*mut c_void),
@@ -215,7 +213,6 @@ fn load_api() -> Result<Api, String> {
     // Символы ищутся без #[link]: линкер сам подставит нужную библиотеку.
     extern "C" {
         fn dlopen(filename: *const c_char, flag: c_int) -> *mut c_void;
-        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
     }
     const RTLD_NOW: c_int = 2;
 
@@ -287,13 +284,11 @@ fn resolve(handle: *mut c_void) -> Result<Api, String> {
         bind_double: sym!("sqlite3_bind_double", unsafe extern "C" fn(Handle, c_int, c_double) -> c_int),
         bind_null: sym!("sqlite3_bind_null", unsafe extern "C" fn(Handle, c_int) -> c_int),
         column_count: sym!("sqlite3_column_count", unsafe extern "C" fn(Handle) -> c_int),
-        column_name: sym!("sqlite3_column_name", unsafe extern "C" fn(Handle, c_int) -> *const c_char),
         column_type: sym!("sqlite3_column_type", unsafe extern "C" fn(Handle, c_int) -> c_int),
         column_text: sym!("sqlite3_column_text", unsafe extern "C" fn(Handle, c_int) -> *const c_char),
         column_int64: sym!("sqlite3_column_int64", unsafe extern "C" fn(Handle, c_int) -> i64),
         column_double: sym!("sqlite3_column_double", unsafe extern "C" fn(Handle, c_int) -> c_double),
         libversion: sym!("sqlite3_libversion", unsafe extern "C" fn() -> *const c_char),
-        changes: sym!("sqlite3_changes", unsafe extern "C" fn(Handle) -> c_int),
         last_insert_rowid: sym!("sqlite3_last_insert_rowid", unsafe extern "C" fn(Handle) -> i64),
         busy_timeout: sym!("sqlite3_busy_timeout", unsafe extern "C" fn(Handle, c_int) -> c_int),
         free: sym!("sqlite3_free", unsafe extern "C" fn(*mut c_void)),
@@ -339,7 +334,8 @@ impl Conn {
         Ok(Conn { handle, api })
     }
 
-    /// Открыть базу в памяти — для тестов и временных вычислений.
+    /// Открыть базу в памяти — только для тестов.
+    #[cfg(test)]
     pub fn open_memory() -> Result<Conn, String> {
         let api = api()?;
         let c = CString::new(":memory:").unwrap();
@@ -427,16 +423,11 @@ impl Conn {
         Ok(Stmt {
             handle,
             api: self.api,
-            sql: sql.to_string(),
             _marker: std::marker::PhantomData,
         })
     }
 
     /// Число строк, изменённых последним запросом.
-    pub fn changes(&self) -> i64 {
-        unsafe { (self.api.changes)(self.handle) as i64 }
-    }
-
     /// Идентификатор последней вставленной строки.
     pub fn last_insert_id(&self) -> i64 {
         unsafe { (self.api.last_insert_rowid)(self.handle) }
@@ -471,7 +462,6 @@ impl Drop for Conn {
 pub struct Stmt<'a> {
     handle: Handle,
     api: &'static Api,
-    sql: String,
     /// Связь с соединением: запрос нельзя использовать после его закрытия.
     _marker: std::marker::PhantomData<&'a ()>,
 }
@@ -528,16 +518,6 @@ impl<'a> Stmt<'a> {
         Ok(out)
     }
 
-    /// Выполнить запрос, не забирая строки (вставка, обновление).
-    pub fn run(&mut self) -> Result<(), String> {
-        let rc = unsafe { (self.api.step)(self.handle) };
-        if rc != SQLITE_DONE && rc != SQLITE_ROW {
-            return Err(self.err());
-        }
-        unsafe { (self.api.reset)(self.handle) };
-        Ok(())
-    }
-
     /// Значения текущей строки.
     fn row(&self) -> Vec<Value> {
         let n = unsafe { (self.api.column_count)(self.handle) };
@@ -559,22 +539,10 @@ impl<'a> Stmt<'a> {
         out
     }
 
-    /// Имена столбцов результата.
-    pub fn columns(&self) -> Vec<String> {
-        let n = unsafe { (self.api.column_count)(self.handle) };
-        (0..n)
-            .map(|i| unsafe { cstr((self.api.column_name)(self.handle, i)) })
-            .collect()
-    }
-
     fn err(&self) -> String {
         unsafe { cstr((self.api.errmsg)(self.handle)) }
     }
 
-    /// Текст запроса — для сообщений об ошибках.
-    pub fn sql(&self) -> &str {
-        &self.sql
-    }
 }
 
 impl<'a> Drop for Stmt<'a> {
@@ -600,7 +568,9 @@ mod tests {
             .expect("подготовка");
         st.bind_all(&[Value::Int(7), Value::Text("семь".into())])
             .expect("связывание");
-        st.run().expect("вставка");
+        // Подготовленный запрос выполняется через rows(): он и вставляет,
+        // и забирает строки — для INSERT строк нет, но шаг всё равно нужен.
+        st.rows().expect("вставка");
         let rows = conn.query("select a, b from t", &[]).expect("выборка");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0][0].as_i64(), Some(7));

@@ -967,7 +967,7 @@ pub enum LiveEvent {
     NewConn {
         conn: String,
     },
-    #[allow(dead_code)]
+    /// Рукопожатие поймано: сессионные ключи известны.
     Handshake {
         conn: String,
         ident: String,
@@ -984,11 +984,13 @@ pub enum LiveEvent {
         c2s: usize,
         blocks: usize,
         bad: usize,
+        /// Сколько байт последнего блока MPPC осталось недописанным.
+        pending: usize,
         matched_known: bool,
     },
     LiveLog(String),
     Done(LiveSummary),
-    #[allow(dead_code)]
+    /// Что-то пошло не так: не расшифровалось соединение, не открылся файл.
     Error(String),
 }
 
@@ -1071,6 +1073,10 @@ pub fn capture_live(
         // Последний удачно расшифрованный результат на соединение: на стопе
         // пишем его в файлы, а не перешифруем всё заново.
         let mut last_ok: HashMap<net::ConnKey, Decoded> = HashMap::new();
+        // Соединения, которые уже не расшифровались: о неудаче сообщаем
+        // один раз, иначе журнал забивается одинаковыми строками.
+        let mut failed: std::collections::HashSet<net::ConnKey> =
+            std::collections::HashSet::new();
         let mut last_report = Instant::now();
         while let Ok((conn, to_server, seq, psh, syn, payload)) = seg_rx.recv() {
             let s = sessions.entry(conn).or_insert_with(|| {
@@ -1151,6 +1157,7 @@ pub fn capture_live(
                                     c2s: d.c2s.len(),
                                     blocks: parse_blocks(&info),
                                     bad: parse_bad(&info),
+                                    pending: d.pending,
                                     matched_known: info.contains("кэш keys.txt")
                                         || !crate::keys::load().is_empty(),
                                 });
@@ -1163,7 +1170,17 @@ pub fn capture_live(
                             }
                             last_ok.insert(conn, d);
                         }
-                        Err(_) => {}
+                        Err(e) => {
+                            // Ошибка расшифровки — это не «ничего страшного»:
+                            // без неё не понять, почему запись осталась пустой.
+                            if failed.insert(conn) {
+                                let _ = ev.send(LiveEvent::Error(format!(
+                                    "{}: {}",
+                                    conn_str(&conn),
+                                    e
+                                )));
+                            }
+                        }
                     }
                 }
             }

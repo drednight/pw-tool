@@ -100,11 +100,6 @@ impl Book {
         self.by_id.get(&id).map(|m| m.name.as_str())
     }
 
-    #[allow(dead_code)]
-    pub fn get(&self, id: u32) -> Option<&Monster> {
-        self.by_id.get(&id)
-    }
-
     /// Поиск по ID или подстроке имени/группы (без учёта регистра).
     pub fn search(&self, query: &str) -> Vec<&Monster> {
         let q = query.trim().to_lowercase();
@@ -124,7 +119,6 @@ impl Book {
 }
 
 /// Существо из снимка клиента: WID → игровой ID и имя.
-#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct WidEntity {
     pub wid: u32,
@@ -138,7 +132,6 @@ pub struct WidEntity {
 }
 
 #[derive(Default)]
-#[allow(dead_code)]
 pub struct WidMap {
     pub by_wid: BTreeMap<u32, WidEntity>,
     pub path: Option<PathBuf>,
@@ -226,7 +219,8 @@ impl WidMap {
     }
 
     /// Локальный игрок: ближайший «игрок» в снимке (дистанция 0).
-    #[allow(dead_code)]
+    ///
+    /// Показывается в сводке по бою: без него непонятно, чей это урон.
     pub fn local_player(&self) -> Option<&WidEntity> {
         self.by_wid
             .values()

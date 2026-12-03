@@ -30,6 +30,12 @@ pub struct Decoded {
     /// Позволяет привязать события внутри s2c к реальному времени, а не только
     /// к номеру байта. Пусто, если время недоступно (live-захват без pcap).
     pub time_map: Vec<(usize, f64)>,
+    /// Сколько байт последнего блока MPPC осталось недописанным.
+    ///
+    /// Обычно это хвост записи, который не успел дописаться: он не потерян,
+    /// но и не разобран. В интерфейсе это видно отдельной строкой — иначе
+    /// кажется, что файл кончился целиком.
+    pub pending: usize,
     /// Признаки настоящего протокола в расшифрованном потоке.
     ///
     /// Нужны, чтобы отличить настоящую расшифровку от мусора: с неверным
@@ -272,6 +278,7 @@ impl Session {
             dec.push(&d);
             time_map.push((dec.out.len(), ts));
         }
+        let pending = dec.pending();
         let s2c = dec.out;
         let blocks = dec.st.blocks;
         let bad = dec.st.bad;
@@ -310,7 +317,9 @@ impl Session {
                 Err(e) => extra.push_str(format!("ключи не сохранены: {}\n", e).as_str()),
             }
         }
-        Ok(self.result(c2s, s2c, key_c, key_s, blocks, bad, time_map, &extra))
+        Ok(self.result(
+            c2s, s2c, key_c, key_s, blocks, bad, pending, time_map, &extra,
+        ))
     }
 
     // Запись начата с середины соединения ИЛИ это новое соединение с тем же ключом.
@@ -377,6 +386,7 @@ impl Session {
             dec.push(&d);
             time_map.push((dec.out.len(), *ts));
         }
+        let pending = dec.pending();
         let s2c = dec.out;
         let blocks = dec.st.blocks;
         let bad = dec.st.bad;
@@ -416,10 +426,11 @@ impl Session {
             mode, skip_s, skip_c
         );
         Ok(self.result(
-            c2s, s2c, key.key_c, key.key_s, blocks, bad, time_map, &extra,
+            c2s, s2c, key.key_c, key.key_s, blocks, bad, pending, time_map, &extra,
         ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn result(
         &self,
         c2s: Vec<u8>,
@@ -428,6 +439,7 @@ impl Session {
         key_s: [u8; 16],
         blocks: usize,
         bad: usize,
+        pending: usize,
         time_map: Vec<(usize, f64)>,
         extra: &str,
     ) -> Decoded {
@@ -440,6 +452,9 @@ impl Session {
         info.push_str(&format!("server blks {} bad {}\n", blocks, bad));
         info.push_str(&format!("c2s bytes   {}\n", c2s.len()));
         info.push_str(&format!("s2c bytes   {}\n", s2c.len()));
+        if pending > 0 {
+            info.push_str(&format!("хвост блока {}\n", pending));
+        }
         info.push_str(&format!(
             "проверка протокола цепочка {} пакетов, сессионных {}{}\n",
             proto.chain,
@@ -449,6 +464,11 @@ impl Session {
             } else {
                 " — НЕ НАСТОЯЩИЙ ПРОТОКОЛ"
             }
+        ));
+        info.push_str(&format!(
+            "разобрано пакетов {}, покрытие потока {:.1}%\n",
+            proto.packets,
+            proto.coverage()
         ));
         info.push_str("\nGNET packet types (s2c):\n");
         let mut counts: BTreeMap<u32, usize> = BTreeMap::new();
@@ -466,6 +486,7 @@ impl Session {
             info,
             blocks,
             bad,
+            pending,
             time_map,
             proto,
         }

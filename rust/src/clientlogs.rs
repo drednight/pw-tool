@@ -356,9 +356,8 @@ pub struct Tail {
     pub data: Vec<u8>,
     pub total: u64,
     pub shown: u64,
-    /// Файл прочитан не с начала. В релизе это поле никто не читает,
-    /// но тесты проверяют, что хвост обрезается по границе строки.
-    #[allow(dead_code)]
+    /// Файл прочитан не с начала: показано только начало файла, а первая
+    /// строка отброшена, потому что начиналась с середины.
     pub truncated: bool,
     pub modified: i64,
 }
@@ -438,8 +437,7 @@ pub fn hexdump(data: &[u8], base: u64) -> String {
 
 #[derive(Clone, Debug, Default)]
 pub struct FightSkill {
-    /// Номер навыка — нужен только проверкам в тестах.
-    #[allow(dead_code)]
+    /// Номер навыка — по нему навык опознаётся в таблице боя.
     pub id: i64,
     pub total: u64,
     pub max: u64,
@@ -812,6 +810,9 @@ impl Panel {
                         humans(t.total),
                         crate::time::format_datetime(t.modified)
                     );
+                    if t.truncated {
+                        self.info.push_str(" · начало файла не показано");
+                    }
                     self.remember_sig(t.total, t.modified);
                 }
                 Err(e) => {
@@ -829,6 +830,11 @@ impl Panel {
                         humans(t.total),
                         crate::time::format_datetime(t.modified)
                     );
+                    if t.truncated {
+                        // Хвост начинается с середины строки — первую строку
+                        // пришлось отбросить, иначе в разборе был бы мусор.
+                        self.info.push_str(" · начало обрезано по границе строки");
+                    }
                     self.remember_sig(t.total, t.modified);
                 }
                 Err(e) => {
