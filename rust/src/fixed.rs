@@ -18,7 +18,7 @@
 //   866   7b60e130 | u32(1)                              —  8 байт
 //   867   55 байт префикса | ID сессии                    — 59 байт
 //   925   u32(0) | ID сессии | начинка                   — длина разная
-//   927   ID сессии | 12 байт заголовка | вложенные списки — длина разная
+//   927   ID сессии | cuint счётчика | счётчик × 16 байт   — 10326 байт
 //   952   14 байт префикса | ID сессии                   — 18 байт
 //   4352  байт `00` | ID сессии                         —  5 байт
 //   4356  9 нулей | ID сессии                            — 13 байт
@@ -39,10 +39,17 @@
 // поэтому назвать их «характеристиками» или «навыками» без доказательства
 // нельзя — названы по назначению.
 //
+// Запись типа 927 устроена так:
+//     ID записи (u32) | 2 байта | 2 байта | ID объекта (u32) | 2 байта | 2 байта
+// Во всех 645 записях сессии 0006da45 байты @4 равны нулю, байты @12 —
+// тоже нулю, байты @6 — число от 0 до 7, а последние два байта — 1, 2 или
+// 3. Смысл полей не доказан, поэтому названы по смещению.
+//
 // ЧЕГО НЕ ДОКАЗАНО, и потому НЕ НАЗВАНО: смысл полей у большинства
-// типов; содержимое начинки типов 925 и 927 (у 927 вложенные списки
-// разной вёрстки — разобрать их до конца не удалось, поэтому разобран
-// только заголовок).
+// типов; содержимое начинки типа 925 (разобрано только начало: четыре
+// нуля, ID сессии и длина остатка). У типа 927 доказана рамка (ID сессии,
+// счётчик, ровно счётчик записей по 16 байт) и разобраны сами записи, но
+// границы записей доказаны не для всех сессий: см. примечания в `parse`.
 
 /// Маркер группы объектов: `7b60e130`.
 pub const GROUP_MARKER: [u8; 4] = [0x7b, 0x60, 0xe1, 0x30];
@@ -53,8 +60,8 @@ pub const PROTOCOL_MARKER: [u8; 4] = [0x09, 0x2c, 0x79, 0x81];
 /// Длина записи в списке типа 851.
 pub const ATTR_LEN: usize = 19;
 
-/// Длина заголовка типа 927 (после ID сессии).
-pub const SCENE_927_HEAD: usize = 12;
+/// Длина записи в списке типа 927.
+pub const SCENE_927_ITEM: usize = 16;
 
 fn be32(b: &[u8]) -> u32 {
     u32::from_be_bytes([b[0], b[1], b[2], b[3]])
@@ -75,6 +82,32 @@ pub struct Attr {
     pub value: u32,
     /// Хвост записи (12 байт). У всех, кроме одной, нулевой.
     pub tail: [u8; 12],
+}
+
+/// Запись списка типа 927 (16 байт).
+///
+/// Вёрстка записи доказана на 645 записях сессии `0006da45`: первые два
+/// байта после ID записи равны нулю, шестые — тоже нулю, а последние два
+/// байта равны 1, 2 или 3.
+///
+/// Границы записей доказаны не для всех сессий: у сессии `0005d255` после
+/// 545-й записи настоящие границы смещены на два байта (см. примечание
+/// в `parse`). Поэтому значения полей здесь — «номинальные»: для сессии,
+/// где границы доказаны, они точные.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneItem {
+    /// ID записи (4 байта). Смысл не доказан.
+    pub id: u32,
+    /// Поле после ID записи (2 байта). Смысл не доказан.
+    pub f4: u16,
+    /// Следующее поле (2 байта). Смысл не доказан.
+    pub f6: u16,
+    /// ID объекта (4 байта). Смысл не доказан.
+    pub obj: u32,
+    /// Поле перед последним (2 байта). Смысл не доказан.
+    pub f12: u16,
+    /// Последнее поле (2 байта). Смысл не доказан.
+    pub f14: u16,
 }
 
 /// Разобранное содержимое пакета с доказанной вёрсткой.
@@ -134,14 +167,14 @@ pub enum Content {
         /// Длина начинки.
         payload_len: usize,
     },
-    /// Тип 927: ID сессии, заголовок и вложенные списки.
+    /// Тип 927: ID сессии, счётчик и список записей по 16 байт.
     SceneList {
         /// ID сессии.
         session: u32,
-        /// Заголовок после ID сессии.
-        head: [u8; SCENE_927_HEAD],
-        /// Длина остатка тела.
-        rest_len: usize,
+        /// Счётчик записей.
+        count: u32,
+        /// Записи списка.
+        items: Vec<SceneItem>,
     },
 }
 
@@ -266,7 +299,19 @@ pub fn parse(kind: u32, body: &[u8], session: Option<u32>) -> Option<Content> {
             })
         }
         927 => {
-            if body.len() < 4 + SCENE_927_HEAD {
+            // Рамка типа 927 доказана на всех пяти физических вхождениях
+            // типа (три записи, два уникальных тела):
+            //     ID сессии (u32) | cuint счётчика | счётчик × 16 байт
+            // Счётчик во всех вхождениях один и тот же — 645, поэтому длина
+            // тела всегда 10326 байт. Длина проверяется строго: тело с
+            // чужим счётчиком не принимается.
+            //
+            // ОГРАНИЧЕНИЕ: записи внутри тела разобраны по вёрстке из 16
+            // байт. Для сессии `0006da45` (645 записей) границы доказаны
+            // целиком; у сессии `0005d255` после 545-й записи настоящие
+            // границы смещены на два байта, поэтому там значения полей
+            // «номинальные». Рамка тела при этом доказана для обеих.
+            if body.len() < 6 {
                 return None;
             }
             let sid = be32(&body[0..4]);
@@ -275,12 +320,30 @@ pub fn parse(kind: u32, body: &[u8], session: Option<u32>) -> Option<Content> {
                     return None;
                 }
             }
-            let mut head = [0u8; SCENE_927_HEAD];
-            head.copy_from_slice(&body[4..4 + SCENE_927_HEAD]);
+            // `cuint` возвращает позицию за прочитанным числом, а не его длину.
+            let Some((count, after)) = crate::gnet::cuint(body, 4) else {
+                return None;
+            };
+            let payload = &body[after..];
+            let want = (count as usize).checked_mul(SCENE_927_ITEM);
+            if want != Some(payload.len()) {
+                return None;
+            }
+            let mut items = Vec::with_capacity(count as usize);
+            for rec in payload.chunks_exact(SCENE_927_ITEM) {
+                items.push(SceneItem {
+                    id: be32(&rec[0..4]),
+                    f4: be16(&rec[4..6]),
+                    f6: be16(&rec[6..8]),
+                    obj: be32(&rec[8..12]),
+                    f12: be16(&rec[12..14]),
+                    f14: be16(&rec[14..16]),
+                });
+            }
             Some(Content::SceneList {
                 session: sid,
-                head,
-                rest_len: body.len() - 4 - SCENE_927_HEAD,
+                count,
+                items,
             })
         }
         _ => None,
@@ -616,14 +679,122 @@ mod tests {
             for body in bodies_of(&s2c, 927) {
                 match parse(927, &body, Some(sid)) {
                     Some(Content::SceneList {
-                        session, rest_len, ..
+                        session,
+                        count,
+                        items,
                     }) => {
                         assert_eq!(session, sid);
-                        assert!(rest_len > 0);
+                        assert_eq!(count as usize, items.len());
+                        assert_eq!(items.len(), 645, "{name}: записей {}", items.len());
                     }
                     _ => panic!("{name}: 927 должен разбираться"),
                 }
             }
         }
+    }
+
+    /// Рамка типа 927: ID сессии, cuint счётчика и ровно счётчик записей
+    /// по 16 байт. Проверяется на настоящей записи сессии 0006da45.
+    #[test]
+    fn scene_list_frame_is_exact() {
+        let Some(buf) = capture("examples/session/s2c.bin") else {
+            return;
+        };
+        let bodies = bodies_of(&buf, 927);
+        assert_eq!(bodies.len(), 2, "в примере два вхождения 927");
+        for body in &bodies {
+            assert_eq!(body.len(), 10326, "длина тела 927");
+            // ID сессии, затем cuint 645 (`82 85`), затем 645 × 16 байт.
+            assert_eq!(&body[0..4], &[0x00, 0x06, 0xda, 0x45]);
+            assert_eq!(&body[4..6], &[0x82, 0x85]);
+            assert_eq!(body.len() - 6, 645 * SCENE_927_ITEM);
+            let Some(Content::SceneList {
+                session,
+                count,
+                items,
+            }) = parse(927, body, Some(0x0006da45))
+            else {
+                panic!("927 должен разбираться");
+            };
+            assert_eq!(session, 0x0006da45);
+            assert_eq!(count, 645);
+            assert_eq!(items.len(), 645);
+        }
+    }
+
+    /// Записи типа 927 у сессии 0006da45: вёрстка доказана целиком.
+    #[test]
+    fn scene_items_follow_proven_layout() {
+        let Some(buf) = capture("examples/session/s2c.bin") else {
+            return;
+        };
+        for body in bodies_of(&buf, 927) {
+            let Some(Content::SceneList { items, .. }) = parse(927, &body, Some(0x0006da45))
+            else {
+                panic!("927 должен разбираться");
+            };
+            for (j, it) in items.iter().enumerate() {
+                assert_eq!(it.f4, 0, "запись {j}: @4 не ноль");
+                assert_eq!(it.f12, 0, "запись {j}: @12 не ноль");
+                assert!(
+                    it.f6 <= 7,
+                    "запись {j}: @6 = {}, а должно быть 0..7",
+                    it.f6
+                );
+                assert!(
+                    matches!(it.f14, 1 | 2 | 3),
+                    "запись {j}: @14 = {}",
+                    it.f14
+                );
+            }
+        }
+    }
+
+    /// Рамка типа 927 проверяется на второй уникальной сессии — 0005d255.
+    /// Тело там другое, но рамка (счётчик и длина) та же.
+    #[test]
+    fn scene_list_frame_is_same_in_other_session() {
+        let Some(buf) = capture("examples/out/s2c.bin") else {
+            return;
+        };
+        let bodies = bodies_of(&buf, 927);
+        assert_eq!(bodies.len(), 1, "одно вхождение 927");
+        let body = &bodies[0];
+        assert_eq!(body.len(), 10326);
+        assert_eq!(&body[4..6], &[0x82, 0x85]);
+        let Some(Content::SceneList { session, count, items }) =
+            parse(927, body, Some(0x0005d255))
+        else {
+            panic!("927 должен разбираться");
+        };
+        assert_eq!(session, 0x0005d255);
+        assert_eq!(count, 645);
+        assert_eq!(items.len(), 645);
+    }
+
+    /// Чужое тело типа 927 не принимается: и длина, и ID сессии, и счётчик.
+    #[test]
+    fn scene_list_rejects_foreign_bodies() {
+        let Some(buf) = capture("examples/session/s2c.bin") else {
+            return;
+        };
+        let body = bodies_of(&buf, 927).remove(0);
+        // Обрезанное тело.
+        assert!(parse(927, &body[..body.len() - 1], Some(0x0006da45)).is_none());
+        // Тело с лишним байтом.
+        let mut longer = body.clone();
+        longer.push(0);
+        assert!(parse(927, &longer, Some(0x0006da45)).is_none());
+        // Чужой ID сессии.
+        assert!(parse(927, &body, Some(0x00093dea)).is_none());
+        // Чужой счётчик: `82 84` = 644, а записей 645.
+        let mut wrong = body.clone();
+        wrong[5] = 0x84;
+        assert!(parse(927, &wrong, Some(0x0006da45)).is_none());
+        // Одно-байтовый счётчик: 1 запись, а начинка на 10 320 байт.
+        let mut one = body.clone();
+        one[4] = 0x01;
+        one[5] = 0x00;
+        assert!(parse(927, &one, Some(0x0006da45)).is_none());
     }
 }
