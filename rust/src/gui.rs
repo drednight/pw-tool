@@ -10,9 +10,9 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Stroke, Vec2};
 
 use crate::{
-    actions, batch, chat, clientlogs, compare, csv, damage, datagrid, db, events, faction, fmt,
-    export, history, inspect, monitor, monsters, reports, sessions, setup, skill_names, theme,
-    time, workspace,
+    actions, batch, chat, clientlogs, compare, csv, damage, datagrid, db, dictfit, events,
+    faction, fmt, export, history, inspect, monitor, monsters, reports, sessions, setup,
+    skill_names, theme, time, workspace,
 };
 
 // Все краски, отступы и радиусы — из общей темы (theme.rs). Здесь только
@@ -6539,6 +6539,17 @@ impl App {
                         .color(MUTED),
                     );
                 }
+                // Словарь может быть от старой версии клиента: тогда часть
+                // ID в бою без названий. Об этом лучше сказать прямо, чем
+                // оставлять пустые подписи в таблице.
+                for (fit, what) in [
+                    (Self::skills_fit(&a, &self.skill_names), "навыков"),
+                    (Self::monsters_fit(&a, &self.wids, &self.monsters), "монстров"),
+                ] {
+                    if let Some(hint) = fit.hint(what) {
+                        ui.label(RichText::new(hint).small().color(WARN));
+                    }
+                }
                 ui.add_space(6.0);
                 Self::damage_bars(ui, &a, &self.skill_names);
             });
@@ -8056,6 +8067,43 @@ impl App {
     }
 
     /// Полоски урона по навыкам.
+    /// Покрытие справочника навыков по этой записи.
+    fn skills_fit(a: &damage::Analysis, names: &skill_names::Book) -> dictfit::Fit {
+        let ids: Vec<u32> = a
+            .skills
+            .iter()
+            .map(|s| s.skill)
+            .chain(a.incoming_skills.iter().map(|s| s.skill))
+            .collect();
+        dictfit::fit(ids, |id| names.lookup(id).is_some())
+    }
+
+    /// Покрытие справочника монстров по этой записи.
+    ///
+    /// Справочник монстров знает ID монстра, а не WID цели. Поэтому
+    /// сначала по снимку клиента переводим WID в ID монстра, и уже его
+    /// ищем в справочнике. Цели без снимка (WID неизвестен) не считаем:
+    /// про них не известно ничего, и это не говорит о свежести словаря.
+    fn monsters_fit(
+        a: &damage::Analysis,
+        wids: &monsters::WidMap,
+        monsters: &monsters::Book,
+    ) -> dictfit::Fit {
+        let targets: Vec<u32> = a
+            .targets
+            .iter()
+            .map(|t| t.target)
+            .chain(a.incoming_sources.iter().map(|s| s.wid))
+            .collect();
+        let ids: Vec<u32> = targets
+            .iter()
+            .filter_map(|wid| wids.get(*wid))
+            .map(|e| e.id)
+            .filter(|id| *id != 0)
+            .collect();
+        dictfit::fit(ids, |id| monsters.name(id).is_some())
+    }
+
     fn damage_bars(ui: &mut egui::Ui, a: &damage::Analysis, names: &skill_names::Book) {
         let top: Vec<&damage::SkillStat> = a.skills.iter().take(8).collect();
         if top.is_empty() {

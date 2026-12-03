@@ -10,6 +10,7 @@ mod crypto;
 mod compare;
 mod csv;
 mod damage;
+mod dictfit;
 mod db;
 mod datagrid;
 mod dump;
@@ -732,6 +733,31 @@ fn console(a: &[String]) -> Result<(), String> {
                 an.s2c_lost,
                 an.streams
             );
+            // Свежесть справочников: если подписей нет почти нигде, словарь
+            // от старой версии клиента — об этом стоит сказать сразу.
+            let skill_fit = dictfit::fit(
+                an.skills
+                    .iter()
+                    .map(|s| s.skill)
+                    .chain(an.incoming_skills.iter().map(|s| s.skill)),
+                |id| names.lookup(id).is_some(),
+            );
+            if let Some(h) = skill_fit.hint("навыков") {
+                println!("{}", h);
+            }
+            let monster_fit = dictfit::fit(
+                an.targets
+                    .iter()
+                    .map(|t| t.target)
+                    .chain(an.incoming_sources.iter().map(|s| s.wid))
+                    .filter_map(|wid| wids.get(wid))
+                    .map(|e| e.id)
+                    .filter(|id| *id != 0),
+                |id| book.name(id).is_some(),
+            );
+            if let Some(h) = monster_fit.hint("монстров") {
+                println!("{}", h);
+            }
             if an.skills.is_empty() {
                 println!("исходящий урон: нет событий");
             } else {
