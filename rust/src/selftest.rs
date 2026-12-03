@@ -418,6 +418,150 @@ fn guild_tail_layout_is_stable() {
     );
 }
 
+/// «Фонд» гильда — самостоятельная величина, а не производная от числа
+/// участников. Проверено на ДВУХ записях одного и того же гильда.
+///
+/// Вторая запись (2026-12-03) лежит в репозитории: `PWtool\Записи\`. В
+/// ней 34 гильда, 26 из них есть и в первой (2026-11-27). Итог:
+///
+/// * «Фонд» изменился у всех 26 общих гильдов — это не константа;
+/// * корреляция «Фонда» между записями — 0,91: величина устойчива и
+///   принадлежит именно гильду;
+/// * корреляция изменения «Фонда» с изменением числа участников — 0,09:
+///   фонд не растёт просто потому, что участников стало больше;
+/// * отношение «Фонд / участники» тоже устойчиво (корреляция 0,91 между
+///   записями) — то есть у каждого гильда своя ставка, а сама сумма
+///   накапливается.
+///
+/// Итог: «Фонд» — накопленная сумма при стабильной для гильда ставке
+/// (похоже на вклады или сумму очков), а не счётчик участников.
+#[test]
+fn guild_fund_is_an_accumulated_sum_not_a_member_count() {
+    // Первая запись — в примерах, вторая — в папке записей репозитория.
+    let first = example("session/таблицы/guilds.csv");
+    let second = repo_root()
+        .join("PWtool")
+        .join("Записи")
+        .join("2026-12-03_14-23-49")
+        .join("таблицы")
+        .join("guilds.csv");
+    if !exists(&first) || !exists(&second) {
+        return;
+    }
+
+    // Читаем таблицу «Сцена;ID;Название;Участников;Фонд;Ранг;Мастер».
+    let read = |path: &Path| -> std::collections::BTreeMap<u32, (u32, u32, u32)> {
+        let text = std::fs::read_to_string(path).expect("guilds.csv");
+        let mut out = std::collections::BTreeMap::new();
+        for line in text.lines().skip(1) {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let f: Vec<&str> = line.split(';').collect();
+            if f.len() < 7 {
+                continue;
+            }
+            if let (Ok(gid), Ok(mem), Ok(fund), Ok(rank)) = (
+                f[1].parse::<u32>(),
+                f[3].parse::<u32>(),
+                f[4].parse::<u32>(),
+                f[5].parse::<u32>(),
+            ) {
+                out.insert(gid, (mem, fund, rank));
+            }
+        }
+        out
+    };
+    let a = read(&first);
+    let b = read(&second);
+    assert!(a.len() > 50, "в первой записи должно быть много гильдов");
+    assert!(b.len() > 10, "во второй записи тоже должны быть гильды");
+
+    let common: Vec<(u32, &(u32, u32, u32), &(u32, u32, u32))> = a
+        .iter()
+        .filter(|(gid, _)| b.contains_key(gid))
+        .map(|(gid, v)| (*gid, v, &b[gid]))
+        .collect();
+    assert!(
+        common.len() >= 20,
+        "общих гильдов должно быть не меньше 20, а не {}",
+        common.len()
+    );
+
+    // Фонд изменился у всех общих гильдов.
+    let changed = common.iter().filter(|(_, x, y)| x.1 != y.1).count();
+    assert_eq!(
+        changed,
+        common.len(),
+        "фонд должен меняться: значит, это не константа гильда"
+    );
+
+    // Ранг, наоборот, постоянен — значит, поля разобраны верно.
+    for (gid, x, y) in &common {
+        assert_eq!(x.2, y.2, "ранг гильда {} изменился: {} → {}", gid, x.2, y.2);
+    }
+
+    // Изменение фона не объясняется изменением числа участников.
+    let corr = |xs: &[f64], ys: &[f64]| -> f64 {
+        let n = xs.len() as f64;
+        let mx = xs.iter().sum::<f64>() / n;
+        let my = ys.iter().sum::<f64>() / n;
+        let mut num = 0.0;
+        let mut dx = 0.0;
+        let mut dy = 0.0;
+        for (x, y) in xs.iter().zip(ys.iter()) {
+            num += (x - mx) * (y - my);
+            dx += (x - mx) * (x - mx);
+            dy += (y - my) * (y - my);
+        }
+        if dx > 0.0 && dy > 0.0 {
+            num / (dx * dy).sqrt()
+        } else {
+            0.0
+        }
+    };
+    let dfund: Vec<f64> = common
+        .iter()
+        .map(|(_, x, y)| (y.1 as f64) - (x.1 as f64))
+        .collect();
+    let dmem: Vec<f64> = common
+        .iter()
+        .map(|(_, x, y)| (y.0 as f64) - (x.0 as f64))
+        .collect();
+    let c = corr(&dfund, &dmem);
+    assert!(
+        c.abs() < 0.5,
+        "изменение фона слишком closely связано с числом участников \
+         (корреляция {:.2}) — это была бы производная, а не накопленная сумма",
+        c
+    );
+
+    // Ставка на участника устойчива: отношение фона к числу участников
+    // между записями ведёт себя так же, как сам фонд.
+    let ratio_a: Vec<f64> = common
+        .iter()
+        .map(|(_, x, _)| f64::from(x.1) / f64::from(x.0.max(1)))
+        .collect();
+    let ratio_b: Vec<f64> = common
+        .iter()
+        .map(|(_, _, y)| f64::from(y.1) / f64::from(y.0.max(1)))
+        .collect();
+    let fund_a: Vec<f64> = common.iter().map(|(_, x, _)| f64::from(x.1)).collect();
+    let fund_b: Vec<f64> = common.iter().map(|(_, _, y)| f64::from(y.1)).collect();
+    let c_ratio = corr(&ratio_a, &ratio_b);
+    let c_fund = corr(&fund_a, &fund_b);
+    assert!(
+        c_fund > 0.7,
+        "фонд должен быть устойчив между записями (корреляция {:.2})",
+        c_fund
+    );
+    assert!(
+        c_ratio > 0.7,
+        "ставка на участника должна быть устойчива (корреляция {:.2})",
+        c_ratio
+    );
+}
+
 /// Время в хвосте записи типа 92 — Unix-время в секундах.
 ///
 /// Проверено на трёх записях из `examples/session/s2c.bin`: значения

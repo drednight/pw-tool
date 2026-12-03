@@ -431,7 +431,7 @@ crates.io. Чтобы ошибка в нём не ждала сборки `.exe`
 теми же сигнатурами — и четыре проверки, которые идут на любой машине:
 
 ```
-sh tools/check-offline.sh        # логика без egui: 201 тестов + проверка JSON
+sh tools/check-offline.sh        # логика без egui: 202 тестов + проверка JSON
 sh tools/check-gui-types.sh      # типы интерфейса против заглушки egui 0.37
 sh tools/check-egui-api.sh       # вызовы egui против настоящих исходников 0.37
 sh tools/check-win-types.sh      # код за #[cfg(windows)] против заглушки windows-sys
