@@ -12,7 +12,7 @@ use eframe::egui::{self, Align2, Color32, FontId, RichText, Stroke, Vec2};
 use crate::{
     actions, batch, chat, clientlogs, compare, csv, damage, datagrid, db, dictfit, events,
     faction, fmt, export, history, inspect, monitor, monsters, reports, sessions, setup,
-    skill_names, theme, time, workspace,
+    sidebyside, skill_names, theme, time, workspace,
 };
 
 // Все краски, отступы и радиусы — из общей темы (theme.rs). Здесь только
@@ -5617,6 +5617,131 @@ impl App {
         });
     }
 
+    /// Две записи рядом: одинаковые таблицы, сопоставленные по первому
+    /// столбцу, и отличия построчно.
+    fn compare_rows_side_by_side(
+        &mut self,
+        ui: &mut egui::Ui,
+        list: &[sessions::Session],
+        a_idx: usize,
+        b_idx: usize,
+    ) {
+        let Some(sa) = list.get(a_idx) else { return };
+        let Some(sb) = list.get(b_idx) else { return };
+        let ta = compare::table_files(&sa.dir);
+        let tb = compare::table_files(&sb.dir);
+        if ta.is_empty() && tb.is_empty() {
+            return;
+        }
+        // Какие таблицы есть в обеих записей — только их и сравниваем.
+        let mut names: Vec<String> = Vec::new();
+        for (n, _) in &ta {
+            if tb.iter().any(|(m, _)| m == n) {
+                names.push(n.clone());
+            }
+        }
+        if names.is_empty() {
+            return;
+        }
+        let mut picked = names.first().cloned().unwrap_or_default();
+        let mut rows: Vec<sidebyside::RowChange> = Vec::new();
+        let mut header: Vec<String> = Vec::new();
+        let mut second: Vec<Vec<String>> = Vec::new();
+
+        Self::card(ui, "Две записи рядом", |ui| {
+            ui.label(
+                RichText::new(
+                    "Одна и та же таблица из обеих записей: что совпало, что изменилось, \
+                     чего нет ни там, ни там. Ключ строки — первый столбец.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
+                for n in &names {
+                    let active = *n == picked;
+                    let b = egui::Button::new(
+                        RichText::new(n)
+                            .small()
+                            .color(if active { ACCENT } else { MUTED }),
+                    )
+                    .fill(if active { tint(ACCENT, 34) } else { TILE })
+                    .stroke(Stroke::new(
+                        1.0,
+                        if active { tint(ACCENT, 120) } else { CARD_BORDER },
+                    ))
+                    .corner_radius(R_CTRL);
+                    if ui.add(b).clicked() {
+                        picked = n.clone();
+                    }
+                }
+            });
+        });
+
+        // Данные выбранной таблицы — читаем здесь, а не в замыкании выше:
+        // так список таблиц не меняется во время отрисовки.
+        let load = |dir: &Path, name: &str| -> Option<(Vec<String>, Vec<Vec<String>>)> {
+            let path = dir.join(sessions::TABLES_DIR).join(name);
+            let (h, r) = actions::read_csv(&path).ok()?;
+            if r.is_empty() {
+                None
+            } else {
+                Some((h, r))
+            }
+        };
+        if let Some((h, r)) = load(&sa.dir, &picked) {
+            header = h;
+            if let Some((_, rb)) = load(&sb.dir, &picked) {
+                second = rb;
+            }
+            rows = sidebyside::compare(&r, &second);
+        }
+        if rows.is_empty() {
+            return;
+        }
+
+        let sum = sidebyside::summary(&rows);
+        Self::card(ui, "Различия построчно", |ui| {
+            ui.label(RichText::new(sum).small().color(MUTED));
+            ui.add_space(8.0);
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for r in rows.iter().take(400) {
+                        let (mark, color, note) = match r.change {
+                            sidebyside::Change::Same => ("=", FAINT, String::new()),
+                            sidebyside::Change::Changed => ("~", WARN, format!(
+                                "поля: {}",
+                                r.fields.join(", ")
+                            )),
+                            sidebyside::Change::OnlyFirst => ("−", INFO, "только в первой".into()),
+                            sidebyside::Change::OnlySecond => ("+", GOOD, "только во второй".into()),
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(mark).small().monospace().color(color));
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new(&r.key).small().monospace().color(HEADING),
+                            );
+                            if !note.is_empty() {
+                                ui.add_space(10.0);
+                                ui.label(RichText::new(note).small().color(color));
+                            }
+                        });
+                    }
+                    if rows.len() > 400 {
+                        ui.label(
+                            RichText::new(format!("... и ещё {} строк", rows.len() - 400))
+                                .small()
+                                .color(FAINT),
+                        );
+                    }
+                });
+        });
+        let _ = &header;
+    }
+
     /// Сравнение двух записей: что изменилось.
     fn analysis_compare(&mut self, ui: &mut egui::Ui) {
         Self::screen_header(
@@ -5811,6 +5936,11 @@ impl App {
                 }
             });
         }
+
+        // Две записи рядом: те же таблицы, построчно. Это то, чего не
+        // показывает сводка выше: кто конкретно вступил в гильд, у кого
+        // изменился урон, какая запись исчезла.
+        self.compare_rows_side_by_side(ui, &list, a_idx, b_idx);
 
         // Статистика типов пакетов по нескольким записям: видно, как менялся
         // протокол — например, после обновления клиента.

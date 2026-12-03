@@ -37,6 +37,7 @@ mod sessions;
 #[cfg(test)]
 mod selftest;
 mod setup;
+mod sidebyside;
 mod sqlite;
 mod skill_names;
 mod tables;

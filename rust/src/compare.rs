@@ -115,6 +115,39 @@ pub fn snapshot(dir: &Path) -> Option<Snapshot> {
     Some(s)
 }
 
+/// Таблицы записи: имя файла и число строк.
+///
+/// Нужно, чтобы сравнить две записи поимённо: сводка показывает числа, а
+/// сравнение построчно — конкретные строки.
+pub fn table_files(dir: &Path) -> Vec<(String, usize)> {
+    let tdir = dir.join(crate::sessions::TABLES_DIR);
+    let Ok(rd) = fs::read_dir(&tdir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for e in rd.flatten() {
+        let p = e.path();
+        if !p
+            .extension()
+            .map(|x| x.eq_ignore_ascii_case("csv"))
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&p) else {
+            continue;
+        };
+        let rows = text.lines().filter(|l| !l.trim().is_empty()).count();
+        let label = p
+            .file_stem()
+            .map(|x| x.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        out.push((label, rows));
+    }
+    out.sort();
+    out
+}
+
 /// Сравнить два снимка.
 pub fn diff(a: &Snapshot, b: &Snapshot) -> Difference {
     let mut d = Difference::default();
@@ -340,6 +373,30 @@ mod tests {
         }
         s.types = s.type_counts.len();
         s
+    }
+
+    #[test]
+    fn table_files_list_csv_with_row_counts() {
+        let dir = std::env::temp_dir().join("pwtool-compare-tables");
+        let _ = std::fs::remove_dir_all(&dir);
+        let tdir = dir.join(crate::sessions::TABLES_DIR);
+        std::fs::create_dir_all(&tdir).unwrap();
+        std::fs::write(tdir.join("clan.csv"), "id;ник\n1;Aa\n2;Bb\n").unwrap();
+        std::fs::write(tdir.join("guilds.csv"), "id;гильд\n7;Murr\n").unwrap();
+        // Не CSV — в список не попадает.
+        std::fs::write(tdir.join("заметка.txt"), "не таблица").unwrap();
+        let files = table_files(&dir);
+        let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, vec!["clan", "guilds"]);
+        // Строки считаются вместе с заголовком — как в самой таблице.
+        assert_eq!(files[0].1, 3);
+        assert_eq!(files[1].1, 2);
+        // Папки без таблиц — пустой список, а не ошибка.
+        let empty = std::env::temp_dir().join("pwtool-compare-empty");
+        let _ = std::fs::remove_dir_all(&empty);
+        std::fs::create_dir_all(&empty).unwrap();
+        assert!(table_files(&empty).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
