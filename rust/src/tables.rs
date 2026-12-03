@@ -1182,6 +1182,55 @@ mod tests {
         }
     }
 
+    /// Эталонная запись S2: 3 персонажа из типа 92 и 38 из типа 108,
+    /// 101 гильд — все с разными идентификаторами.
+    #[test]
+    fn reference_capture_entities_and_guilds() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../examples/session/s2c.bin");
+        if !path.exists() {
+            return;
+        }
+        let tables = write_config(DEFAULT_CONFIG);
+        let data = fs::read(&path).unwrap();
+
+        let t = tables.iter().find(|t| t.name == "entities").unwrap();
+        let rows = extract_cells(&data, t);
+        assert_eq!(rows.len(), 41, "строк: {}", rows.len());
+        let mut ids: Vec<u64> = rows
+            .iter()
+            .map(|r| match &r[0] {
+                Cell::Num(n) => *n,
+                _ => 0,
+            })
+            .collect();
+        ids.sort_unstable();
+        let before = ids.len();
+        ids.dedup();
+        assert_eq!(before, ids.len(), "идентификаторы должны быть уникальными");
+        // Время есть только у записей типа 92: у типа 108 такого поля нет.
+        let with_time = rows
+            .iter()
+            .filter(|r| matches!(&r[3], Cell::Text(s) if !s.is_empty()))
+            .count();
+        assert_eq!(with_time, 3, "время должно быть у трёх записей типа 92");
+
+        let t = tables.iter().find(|t| t.name == "guilds").unwrap();
+        let rows = extract_cells(&data, t);
+        assert_eq!(rows.len(), 101, "гильдов: {}", rows.len());
+        let mut ids: Vec<u64> = rows
+            .iter()
+            .map(|r| match &r[1] {
+                Cell::Num(n) => *n,
+                _ => 0,
+            })
+            .collect();
+        ids.sort_unstable();
+        let before = ids.len();
+        ids.dedup();
+        assert_eq!(before, ids.len(), "идентификаторы должны быть уникальными");
+    }
+
     /// У персонажа клана титул может быть пустым.
     ///
     /// Такая запись настоящая, и обход по клану не должен на ней прерываться:
