@@ -12,7 +12,8 @@
 # Переменные окружения:
 #   PWTOOL_WIN_CHECK_DIR — где собирать (по умолчанию /tmp/pwtool-win-check).
 
-set -e
+# `set -e` здесь не нужен: ошибка Cargo разбирается ниже вручную.
+set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${PWTOOL_WIN_CHECK_DIR:-/tmp/pwtool-win-check}
@@ -51,7 +52,8 @@ RUSTFLAGS="--cfg windows -Aexplicit_builtin_cfgs_in_flags -Clink-self-contained=
 export RUSTFLAGS
 
 LOG="$WORK/build.log"
-cargo check --offline --message-format short > "$LOG" 2>&1 || true
+cargo check --offline --message-format short > "$LOG" 2>&1
+STATUS=$?
 
 # Пути в логе: свой код — абсолютный, вырезанные куски — относительные
 # (`src/../generated/…`), поэтому ищутся по обоим признакам.
@@ -60,7 +62,13 @@ if [ -n "$OWN" ]; then
     echo "$OWN"
 fi
 
-if echo "$OWN" | grep -q ": error"; then
+# Ошибка Cargo — ошибка проверки, даже если она не в нашем коде: сломанная
+# заглушка тоже делает проверку бесполезной.
+if [ "$STATUS" -ne 0 ]; then
+    if ! echo "$OWN" | grep -q ": error"; then
+        echo "--- прочие сообщения сборки ---"
+        tail -n 40 "$LOG"
+    fi
     echo "проверка Windows-кода: ОШИБКИ"
     exit 1
 fi

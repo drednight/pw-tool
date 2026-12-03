@@ -19,7 +19,9 @@
 # Переменные окружения:
 #   PWTOOL_GUI_CHECK_DIR — где собирать (по умолчанию /tmp/pwtool-gui-check).
 
-set -e
+# `set -e` здесь не нужен: ошибка Cargo разбирается ниже вручную, чтобы
+# показать, где именно она случилась.
+set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${PWTOOL_GUI_CHECK_DIR:-/tmp/pwtool-gui-check}
@@ -61,15 +63,24 @@ if [ -n "$SYSROOT" ] && [ ! -e "$SYSROOT/lib/rustlib/x86_64-unknown-linux-gnu/bi
     export RUSTFLAGS
 fi
 
-cargo build --offline --message-format short "$@" > "$LOG" 2>&1 || true
+cargo build --offline --message-format short "$@" > "$LOG" 2>&1
+STATUS=$?
 
-# Диагностика по коду PWtool (у заглушек свои, о них ниже).
+# Сначала — диагностика по коду PWtool: у заглушек свои сообщения, они
+# в конце вывода и мешают разобраться.
 OWN=$(grep -F "$ROOT/rust/src/" "$LOG" || true)
 if [ -n "$OWN" ]; then
     echo "$OWN"
 fi
 
-if echo "$OWN" | grep -q ": error"; then
+# Ошибка Cargo — это ошибка проверки, даже если она случилась не в
+# `rust/src`: сломанная заглушка или несовместимый крейт тоже делают
+# проверку бесполезной. Раньше такой случай молча считался успехом.
+if [ "$STATUS" -ne 0 ]; then
+    if ! echo "$OWN" | grep -q ": error"; then
+        echo "--- прочие сообщения сборки ---"
+        tail -n 40 "$LOG"
+    fi
     echo "проверка типов интерфейса: ОШИБКИ"
     exit 1
 fi
