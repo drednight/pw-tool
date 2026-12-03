@@ -5029,7 +5029,6 @@ impl App {
     }
 
     /// Разбор боя по выбранной записи.
-    /// Разбор боя по выбранной записи.
     fn analysis_damage(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
         if !session.contents.is_decoded() {
             Self::card(ui, "Разбор боя", |ui| {
@@ -5052,7 +5051,6 @@ impl App {
         self.damage_panel(ui);
     }
 
-    /// Чат из выбранной записи.
     /// Чат из выбранной записи.
     fn analysis_chat(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
         Self::card(ui, "Чат записи", |ui| {
@@ -5077,7 +5075,6 @@ impl App {
         self.chat_panel(ui);
     }
 
-    /// Отчёты по выбранной записи.
     /// Отчёты по выбранной записи.
     fn analysis_reports(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
         let files = self.session_reports.clone();

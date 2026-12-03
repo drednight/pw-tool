@@ -50,7 +50,9 @@ class Writer:
     def __init__(self, fontfile: str | None) -> None:
         self.doc = fitz.open()
         self.fontfile = fontfile
-        self.fontname = "F0"
+        # Своего файла шрифта нет — берём встроенный Helvetica: он есть в
+        # любом PDF, и подставлять имя несуществующего шрифта нельзя.
+        self.fontname = "F0" if fontfile else "helv"
         self.font = fitz.Font(fontfile=fontfile) if fontfile else fitz.Font("helv")
         self.page = None
         self.y = 0.0

@@ -4,6 +4,9 @@
 крейт `pw-capture`, библиотека `pwcap`). **Npcap/WinPcap, `wpcap.dll`, `Packet.dll`,
 отдельная подготовилка и драйверы не нужны и не используются.**
 
+Короткий итог по состоянию программы — что обязательно, что можно и что
+опционально — в файле [`ПРИОРИТЕТЫ.md`](ПРИОРИТЕТЫ.md).
+
 ## Что лежит где
 
 ```
@@ -415,6 +418,28 @@ copy target\release\pwtool.exe ..\pwtool.exe
 cargo test --workspace
 python ..\tools\check_all.py
 ```
+
+### Проверки без Windows
+
+Интерфейс (`gui.rs`, `datagrid.rs`) требует egui, а egui ставится из
+crates.io. Чтобы ошибка в нём не ждала сборки `.exe`, есть заглушки с
+теми же сигнатурами — и четыре проверки, которые идут на любой машине:
+
+```
+sh tools/check-offline.sh        # логика без egui: 175 тестов + проверка JSON
+sh tools/check-gui-types.sh      # типы интерфейса против заглушки egui 0.37
+sh tools/check-egui-api.sh       # вызовы egui против настоящих исходников 0.37
+python3 tools/gui-check/extract.py && (cd tools/gui-check && cargo run)
+```
+
+| проверка | что ловит |
+|---|---|
+| `check-offline.sh` | ошибки в разборе, базе, таблицах и логике интерфейса; заодно сверяет JSON-снимок сторонним парсером |
+| `check-gui-types.sh` | ошибки типов и заимствований в `gui.rs`/`datagrid.rs`, вызовы несуществующих методов egui |
+| `check-egui-api.sh` | расхождения с настоящим egui 0.37: имя метода **и число аргументов** |
+| `tools/gui-check` | гонку фоновых задач интерфейса (код вырезается из `gui.rs` как есть) |
+
+Подробности — в `tools/gui-stub/README.md`.
 
 Нужен Rust (rustup.rs) и Build Tools со «Desktop development with C++» (линковщик
 `link.exe`). Npcap и его SDK не нужны. `cargo build --release --workspace` тоже

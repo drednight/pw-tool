@@ -12,10 +12,14 @@
   4. разбор примеров истории гильдии и сводные числа;
   5. поиск истории прямо в трафике: на тестовом файле — находит,
      на настоящих потоках — не находит лишнего;
-  6. регрессия: число строк в примерах таблиц.
+  6. регрессия: число строк в примерах таблиц;
+  7. офлайн-тесты логики (нужен cargo);
+  8. типы интерфейса против заглушки egui 0.37 (нужен cargo);
+  9. гонка фоновых задач интерфейса (нужен cargo).
 """
 
 import csv
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -211,6 +215,45 @@ def _icon():
         raise RuntimeError("трей не использует ресурс иконки")
 
 
+@step("логика без egui (cargo test)")
+def _offline():
+    """Офлайн-проверка: разбор, база, таблицы, логика интерфейса."""
+    if not shutil.which("cargo"):
+        print("      (пропущено: cargo не найден)")
+        return
+    out = run(["sh", str(TOOLS / "check-offline.sh")])
+    if "failed" in out and "0 failed" not in out:
+        raise RuntimeError(out[-600:])
+    if "JSON:" not in out:
+        raise RuntimeError("проверка JSON не выполнена")
+
+
+@step("типы интерфейса (заглушка egui)")
+def _gui_types():
+    """Весь код приложения собирается против заглушки egui 0.37."""
+    if not shutil.which("cargo"):
+        print("      (пропущено: cargo не найден)")
+        return
+    out = run(["sh", str(TOOLS / "check-gui-types.sh")])
+    if "ошибок нет" not in out:
+        raise RuntimeError(out[-600:])
+
+
+@step("гонка задач интерфейса")
+def _gui_jobs():
+    """Код задач вырезается из gui.rs как есть и проверяется без egui."""
+    if not shutil.which("cargo"):
+        print("      (пропущено: cargo не найден)")
+        return
+    run([sys.executable, str(TOOLS / "gui-check" / "extract.py")])
+    out = run(
+        ["cargo", "run", "--offline", "--quiet"],
+        cwd=str(TOOLS / "gui-check"),
+    )
+    if "все проверки пройдены" not in out:
+        raise RuntimeError(out[-400:])
+
+
 @step("макет интерфейса и единая тема")
 def _mockup():
     """Макет должен собираться, а его палитра — совпадать с theme.rs."""
@@ -289,6 +332,9 @@ def main():
     _py()
     _pdf()
     _icon()
+    _offline()
+    _gui_types()
+    _gui_jobs()
     _mockup()
     print()
     print()
