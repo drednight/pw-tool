@@ -426,9 +426,10 @@ crates.io. Чтобы ошибка в нём не ждала сборки `.exe`
 теми же сигнатурами — и четыре проверки, которые идут на любой машине:
 
 ```
-sh tools/check-offline.sh        # логика без egui: 175 тестов + проверка JSON
+sh tools/check-offline.sh        # логика без egui: 179 тестов + проверка JSON
 sh tools/check-gui-types.sh      # типы интерфейса против заглушки egui 0.37
 sh tools/check-egui-api.sh       # вызовы egui против настоящих исходников 0.37
+sh tools/check-win-types.sh      # код за #[cfg(windows)] против заглушки windows-sys
 python3 tools/gui-check/extract.py && (cd tools/gui-check && cargo run)
 ```
 
@@ -437,9 +438,10 @@ python3 tools/gui-check/extract.py && (cd tools/gui-check && cargo run)
 | `check-offline.sh` | ошибки в разборе, базе, таблицах и логике интерфейса; заодно сверяет JSON-снимок сторонним парсером |
 | `check-gui-types.sh` | ошибки типов и заимствований в `gui.rs`/`datagrid.rs`, вызовы несуществующих методов egui |
 | `check-egui-api.sh` | расхождения с настоящим egui 0.37: имя метода **и число аргументов** |
+| `check-win-types.sh` | ошибки в Windows-только коде: трей, одиночный экземпляр, консоль, короткие пути |
 | `tools/gui-check` | гонку фоновых задач интерфейса (код вырезается из `gui.rs` как есть) |
 
-Подробности — в `tools/gui-stub/README.md`.
+Подробности — в `tools/gui-stub/README.md` и `tools/win-check/README.md`.
 
 Нужен Rust (rustup.rs) и Build Tools со «Desktop development with C++» (линковщик
 `link.exe`). Npcap и его SDK не нужны. `cargo build --release --workspace` тоже

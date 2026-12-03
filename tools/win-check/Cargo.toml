@@ -1,0 +1,15 @@
+[package]
+name = "pwtool-win-check"
+version = "0.1.0"
+edition = "2021"
+description = "Проверка Windows-только кода PWtool без Windows (заглушка windows-sys)"
+
+[workspace]
+
+[lib]
+name = "pwtool_win_check"
+path = "src/lib.rs"
+
+[dependencies]
+eframe = { path = "../gui-stub" }
+windows-sys = { path = "../probe-check/windows-sys-stub" }

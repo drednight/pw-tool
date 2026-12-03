@@ -15,7 +15,8 @@
   6. регрессия: число строк в примерах таблиц;
   7. офлайн-тесты логики (нужен cargo);
   8. типы интерфейса против заглушки egui 0.37 (нужен cargo);
-  9. гонка фоновых задач интерфейса (нужен cargo).
+  9. гонка фоновых задач интерфейса (нужен cargo);
+ 10. Windows-только код против заглушки windows-sys (нужен cargo).
 """
 
 import csv
@@ -254,6 +255,17 @@ def _gui_jobs():
         raise RuntimeError(out[-400:])
 
 
+@step("Windows-код (заглушка windows-sys)")
+def _win_types():
+    """Код за `#[cfg(windows)]` собирается против заглушки windows-sys."""
+    if not shutil.which("cargo"):
+        print("      (пропущено: cargo не найден)")
+        return
+    out = run(["sh", str(TOOLS / "check-win-types.sh")])
+    if "ошибок нет" not in out:
+        raise RuntimeError(out[-600:])
+
+
 @step("макет интерфейса и единая тема")
 def _mockup():
     """Макет должен собираться, а его палитра — совпадать с theme.rs."""
@@ -335,6 +347,7 @@ def main():
     _offline()
     _gui_types()
     _gui_jobs()
+    _win_types()
     _mockup()
     print()
     print()
