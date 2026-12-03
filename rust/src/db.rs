@@ -665,7 +665,7 @@ pub fn characters_from_clan(path: &Path, clan: &str) -> Vec<Character> {
 
 /// Взять гильдии из таблицы `guilds.csv` записи.
 ///
-/// Колонки: ID, Название, Участников, Поле2.
+/// Колонки: ID, Название, Участников (в старых таблицах ещё и Поле2).
 pub fn guilds_from_table(path: &Path) -> Vec<Guild> {
     let mut out = Vec::new();
     let Ok((header, rows)) = read_csv(path) else {
@@ -963,10 +963,15 @@ fn guild_observations(
     let (Some(c_id), Some(c_name)) = (col("ID"), col("Название")) else {
         return Vec::new();
     };
-    let tracked: [(&str, Option<usize>); 3] = [
+    // «Участников» — тот же счётчик, что и раньше, только теперь он читается
+    // по-настоящему: запись гильда разбирается по границам пакета типа 4815,
+    // а не по маркеру во всём потоке.
+    let tracked: [(&str, Option<usize>); 5] = [
         ("ID", Some(c_id)),
         ("Название", Some(c_name)),
         ("Участников", col("Участников")),
+        ("Ранг", col("Ранг")),
+        ("Мастер", col("Мастер")),
     ];
     table_observations(
         &rows,
