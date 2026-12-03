@@ -1195,6 +1195,10 @@ pub fn capture_live(
 
     let mut stats = CaptureStats::default();
     let mut seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    // Соединения, у которых уже была первая клиентская посылка: её и
+    // смотрим на открытый заголовок (вход `03 41` или токен `84 51`).
+    let mut first_client: std::collections::HashSet<net::ConnKey> =
+        std::collections::HashSet::new();
     let mut last_note = std::time::Instant::now();
     while stop.load(Ordering::SeqCst) {
         match rx.recv_timeout(std::time::Duration::from_millis(200)) {
@@ -1219,6 +1223,28 @@ pub fn capture_live(
                     let _ = file.write_packet(ts, &frame);
                     if seg.syn {
                         stats.syn += 1;
+                    }
+                    // Открытая клиентская посылка — признак того, что запись
+                    // поймала нужное: `03 41` (вход, из него берётся ключ) или
+                    // `84 51` (токен `0x451`, вход на игровой сервер). Раньше в
+                    // живом логе были только счётчики, и было не видно, поймано
+                    // ли токенное соединение — а это и есть цель записи.
+                    //
+                    // Смотрим ТОЛЬКО первую клиентскую посылку соединения:
+                    // дальше идёт шифротекст, где случайные байты `84 51` не
+                    // должны выглядеть как токен.
+                    if seg.to_server && !seg.payload.is_empty() && first_client.insert(seg.conn) {
+                        if let Some(kind) = crate::gnet::client_open_kind(&seg.payload) {
+                            let what = match kind {
+                                crate::gnet::ClientOpen::Token => {
+                                    "открытый токен 0x451 — вход на игровой сервер"
+                                }
+                                crate::gnet::ClientOpen::Login => {
+                                    "пакет входа 03 41 — рукопожатие"
+                                }
+                            };
+                            let _ = note!("{}: {}", conn_str(&seg.conn), what);
+                        }
                     }
                     // Не шлём событие на каждый пакет: при живом трафике очередь
                     // разрасталась быстрее GUI, и кнопка «Остановить» не дожидалась

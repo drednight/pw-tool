@@ -514,6 +514,29 @@ fn hello_len(buf: &[u8]) -> Option<usize> {
     Some(end + 2)
 }
 
+/// Вид ОТКРЫТОЙ клиентской посылки, по которой видно, что соединение есть.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientOpen {
+    /// Пакет входа `03 41 <ident> <resp>` — из него берётся ключ сессии.
+    Login,
+    /// Открытый заголовок токена `84 51 <len> …` — вход на игровой сервер.
+    Token,
+}
+
+/// Что за открытая посылка пришла от клиента (по первому байту payload).
+///
+/// Нужно живому логу: без этого в записи видно только счётчики, и человек не
+/// понимает, поймал он вход на игровой сервер (`0x451`) или нет.
+pub fn client_open_kind(payload: &[u8]) -> Option<ClientOpen> {
+    if payload.len() >= 3 && payload[0] == 0x84 && payload[1] == 0x51 {
+        return Some(ClientOpen::Token);
+    }
+    if payload.len() >= 3 && payload[0] == 0x03 && payload[1] == 0x41 {
+        return Some(ClientOpen::Login);
+    }
+    None
+}
+
 /// Индекс первого зашифрованного клиентского чанка.
 ///
 /// Если первая посылка открытая — её не считаем: рукопожатие `03 41...` /
@@ -1279,6 +1302,22 @@ mod tests {
             payload: vec![0xCC; 4],
         });
         assert_eq!(s.encrypted_server_stream(), vec![0xCC; 4]);
+    }
+
+    #[test]
+    fn client_open_kind_detects_login_and_token() {
+        // Пакет входа: `03 41 09 153909633 30 <resp>`.
+        let login = b"\x03\x41\x09";
+        assert_eq!(client_open_kind(login), Some(ClientOpen::Login));
+        // Открытый заголовок токена: `84 51 2e ...`.
+        let token = b"\x84\x51\x2e";
+        assert_eq!(client_open_kind(token), Some(ClientOpen::Token));
+        // Обычный зашифрованный GNET-пакет — не то и не другое.
+        assert_eq!(client_open_kind(&[0x46, 0x05, 0x7b, 0x60]), None);
+        // Короткий хвост — не ошибка, а «не открытая посылка».
+        assert_eq!(client_open_kind(&[0x03]), None);
+        assert_eq!(client_open_kind(&[0x84, 0x51]), None);
+        assert_eq!(client_open_kind(&[]), None);
     }
 
     #[test]
