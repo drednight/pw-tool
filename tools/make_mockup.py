@@ -5,6 +5,7 @@
 репозитория (разбор боя). Макет — визуальный образец того, как выглядят
 новые шаги в egui-интерфейсе PWtool.
 """
+import csv
 import glob
 import os
 import re
@@ -545,6 +546,133 @@ def damage_table(skills, total):
     return "\n".join(out)
 
 
+def side_by_side():
+    """Карточка «Две записи рядом» — как в программе.
+
+    Берём настоящую таблицу гильдов из примеров и делаем вид второй
+    записи: у двух гильдов меняется «Фонд», один гильд исчезает, один
+    появляется. Так видно все три вида различий, которые различает
+    программа: совпало, изменилось, только в одной из записей.
+    """
+    path = os.path.join(ROOT, "examples", "session", "таблицы", "guilds.csv")
+    if not os.path.exists(path):
+        return "", ""
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        rows = list(csv.reader(f, delimiter=";"))
+    if not rows:
+        return ""
+    head, body = rows[0], rows[1:]
+
+    # Ключ строки — первый столбец, где значения не повторяются.
+    # Так же, как в программе (sidebyside::key_column).
+    def key_col(rows):
+        n_cols = max((len(r) for r in rows), default=0)
+        for c in range(n_cols):
+            vals = [r[c].strip() for r in rows if c < len(r) and r[c].strip()]
+            if vals and len(set(vals)) == len(vals):
+                return c
+        return 0
+
+    kc = key_col(body)
+    fund = head.index("Фонд") if "Фонд" in head else None
+
+    # Первая запись — как есть. Вторая — с правками.
+    second = [list(r) for r in body]
+    if fund is not None:
+        # Фонд изменился у двух гильдов.
+        for i in (0, 1):
+            if fund < len(second[i]):
+                second[i][fund] = str(int(second[i][fund] or 0) + 7)
+    # Один гильд исчез, один новый появился.
+    gone = second.pop(3) if len(second) > 3 else None
+    if body:
+        extra = list(body[0])
+        if len(extra) > 2:
+            extra[2] = "НовыйГильд"
+        if kc < len(extra):
+            extra[kc] = "9999"
+        second.append(extra)
+
+    def key(r):
+        return r[kc].strip() if kc < len(r) else ""
+
+    idx_b = {}
+    for i, r in enumerate(second):
+        idx_b.setdefault(key(r), i)
+
+    marks = []
+    seen = set()
+    for a in body:
+        k = key(a)
+        seen.add(k)
+        if k not in idx_b:
+            marks.append(("−", "только в первой", a, None, "var(--info)"))
+            continue
+        b = second[idx_b[k]]
+        diff = []
+        for j in range(max(len(a), len(b))):
+            if j == kc:
+                continue
+            va = a[j] if j < len(a) else ""
+            vb = b[j] if j < len(b) else ""
+            if va != vb:
+                diff.append(j)
+        if diff:
+            marks.append(("~", "поля: " + ", ".join(str(j) for j in diff), a, b, "var(--warn)"))
+        else:
+            marks.append(("=", "", a, b, "var(--faint)"))
+    for b in second:
+        if key(b) not in seen:
+            marks.append(("+", "только во второй", None, b, "var(--good)"))
+
+    out = ['<div class="row">']
+    for t in ("guilds", "clan", "entities"):
+        cls = "primary" if t == "guilds" else ""
+        out.append(f'<button class="{cls}">{t}</button>')
+    out.append("</div>")
+
+    n_same = sum(1 for m in marks if m[0] == "=")
+    n_ch = sum(1 for m in marks if m[0] == "~")
+    n_1 = sum(1 for m in marks if m[0] == "−")
+    n_2 = sum(1 for m in marks if m[0] == "+")
+    out.append(
+        f'<div class="hint">совпало {n_same} &nbsp;•&nbsp; отличается {n_ch}'
+        f' &nbsp;•&nbsp; только в первой {n_1} &nbsp;•&nbsp; только во второй {n_2}</div>')
+
+    # В программе это отдельная карточка «Различия построчно» — со списком
+    # строк и пометкой, что именно изменилось.
+    rows_out = []
+    for mark, note, a, b, color in marks[:14]:
+        name_col = head.index("Название") if "Название" in head else 2
+        av = esc(a[name_col]) if a and len(a) > name_col else "—"
+        bv = esc(b[name_col]) if b and len(b) > name_col else "—"
+        nt = f'<span class="k">{esc(note)}</span>' if note else ""
+        rows_out.append(
+            f'<tr><td style="color:{color};font-family:monospace">{mark}</td>'
+            f'<td>{av}</td><td>{bv}</td><td>{nt}</td></tr>')
+    rows_html = ('<table><thead><tr><th></th><th>ПЕРВАЯ</th><th>ВТОРАЯ</th>'
+                 '<th>ЧТО ИЗМЕНИЛОСЬ</th></tr></thead><tbody>'
+                 + "\n".join(rows_out) + "</tbody></table>")
+
+    out.append('<table><thead><tr><th></th><th>ПЕРВАЯ</th><th>ВТОРАЯ</th></tr></thead><tbody>')
+    for mark, note, a, b, color in marks[:12]:
+        name_col = head.index("Название") if "Название" in head else 2
+        av = esc(a[name_col]) if a and len(a) > name_col else "—"
+        bv = esc(b[name_col]) if b and len(b) > name_col else "—"
+        nt = f'<span class="k">{esc(note)}</span>' if note else ""
+        out.append(
+            f'<tr><td style="color:{color};font-family:monospace">{mark}</td>'
+            f'<td>{av}</td><td>{bv}</td><td>{nt}</td></tr>')
+    out.append("</tbody></table>")
+    if gone:
+        name_col = head.index("Название") if "Название" in head else 2
+        gname = gone[name_col] if len(gone) > name_col else "?"
+        out.append(
+            f'<div class="note">в первой записи есть гильд «{esc(gname)}», '
+            "во второй его нет — строка помечена «−»</div>")
+    return "\n".join(out), rows_html
+
+
 def chart(skills, total):
     """Строки графика: только содержимое, без внешней обёртки."""
     mx = max((s["total"] for _, s in skills), default=1) or 1
@@ -595,6 +723,7 @@ def main():
             f'<td class="num">{os.path.getsize(f["path"])} Б</td></tr>')
 
     chart_body = chart(skills, total)
+    sbs, sbs_rows = side_by_side()
 
     nav = _nav_html()
     tabs = _tabs_html()
@@ -744,6 +873,18 @@ def main():
               <td><span class="pill" style="background:rgba(94,206,214,.16);color:var(--info)">журнал</span></td>
               <td class="num">64 КБ</td><td>26.11.2026 21:15</td></tr>
         </tbody></table>
+      </div>
+
+      <div class="card alt">
+        <h2>Две записи рядом</h2>
+        <div class="sub">Одна и та же таблица из обеих записей: что совпало, что изменилось, чего нет ни там, ни там. Ключ строки — столбец, где значения не повторяются.</div>
+        {sbs}
+      </div>
+
+      <div class="card">
+        <h2>Различия построчно</h2>
+        <div class="sub">= совпало, ~ изменилось, − только в первой, + только во второй</div>
+        {sbs_rows}
       </div>
 
       <div class="card">

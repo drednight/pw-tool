@@ -423,6 +423,56 @@ fn guild_tail_layout_is_stable() {
 /// Проверено на трёх записях из `examples/session/s2c.bin`: значения
 /// 1795783131, 1795781445 и 1795724760 дают 27.11.2026 12:38:51,
 /// 27.11.2026 12:10:45 и 26.11.2026 20:26:00 UTC. Первая запись попадает
+/// Ключевой столбец таблицы гильдов — не первый.
+///
+/// В `guilds.csv` первый столбец — сцена, и он одинаков у всех 101 строки.
+/// Если бы ключом считался первый столбец, все строки склеились бы в одну и
+/// сравнение двух записей показывало бы пустоту.
+#[test]
+fn guilds_key_column_is_not_the_scene() {
+    let path = example("session/таблицы/guilds.csv");
+    if !exists(&path) {
+        return;
+    }
+    let text = std::fs::read_to_string(&path).expect("guilds.csv");
+    let mut lines = text.lines().filter(|l| !l.trim().is_empty());
+    let header: Vec<String> = lines
+        .next()
+        .expect("заголовок")
+        .split(';')
+        .map(|s| s.trim_start_matches('\u{feff}').to_string())
+        .collect();
+    let rows: Vec<Vec<String>> = lines
+        .map(|l| l.split(';').map(|s| s.to_string()).collect())
+        .collect();
+    assert!(rows.len() > 50, "в таблице гильдов должно быть много строк");
+
+    let kc = crate::sidebyside::key_column(&rows);
+    // Первый столбец у всех строк одинаковый — значит, он не ключ.
+    assert_ne!(kc, 0, "ключ не должен быть первым столбцом");
+    assert_eq!(
+        header.get(kc).map(|s| s.as_str()),
+        Some("ID"),
+        "ключом должен стать столбец ID, а не {:?}",
+        header.get(kc)
+    );
+
+    // Сравнение самой таблицы с собой: всё совпадает, ничего не «только в
+    // одной из записей».
+    let out = crate::sidebyside::compare(&rows, &rows);
+    let (same, changed, only_first, only_second) = crate::sidebyside::counts(&out);
+    assert_eq!((same, changed, only_first, only_second), (rows.len(), 0, 0, 0));
+
+    // Сдвиг «Фонда» у одной строки — ровно одна изменённая строка.
+    let mut second = rows.clone();
+    let fund = header.iter().position(|h| h == "Фонд").expect("столбец Фонд");
+    second[0][fund] = "1".to_string();
+    let out = crate::sidebyside::compare(&rows, &second);
+    let (_, changed, only_first, only_second) = crate::sidebyside::counts(&out);
+    assert_eq!(changed, 1);
+    assert_eq!((only_first, only_second), (0, 0));
+}
+
 /// в окно той же записи (`capture_1.pcap` идёт до 12:38:44).
 ///
 /// Единица важна: если бы это был счётчик тиков, а не Unix-время, привязка

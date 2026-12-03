@@ -367,6 +367,17 @@ def _mockup():
         if f"{title}</a>" not in html:
             raise RuntimeError(f"в макете нет вкладки «{title}»")
 
+    # Блок «Две записи рядом» есть и в макете, и в программе: без него
+    # сверять живое окно с макетом было бы не на что.
+    for name, src in (
+        ("Две записи рядом", gui),
+        ("Различия построчно", gui),
+    ):
+        if name not in html:
+            raise RuntimeError(f"в макете нет блока «{name}»")
+        if name not in src:
+            raise RuntimeError(f"в gui.rs нет блока «{name}»")
+
     # Шаги мастера в макете — те же, что в программе.
     setup = (ROOT / "rust" / "src" / "setup.rs").read_text(encoding="utf-8")
     start = setup.find("pub fn build() -> Wizard {")

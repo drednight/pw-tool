@@ -33,13 +33,56 @@ pub struct RowChange {
     pub fields: Vec<String>,
 }
 
+/// Номер столбца, который служит ключом строки.
+///
+/// Ключ — первый столбец, в котором значения не повторяются. Обычно это
+/// первый столбец, но не всегда: в таблице гильдов первый столбец — сцена,
+/// и он у всех строк одинаковый. Ключом тогда становится следующий.
+///
+/// Если уникального столбца нет вовсе, берётся нулевой: сравнение всё
+/// равно полезно — совпавшие строки будут совпасть.
+pub fn key_column(rows: &[Vec<String>]) -> usize {
+    let n_cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    for c in 0..n_cols {
+        let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut ok = true;
+        for r in rows {
+            let v = r.get(c).map(|s| s.trim()).unwrap_or("");
+            if v.is_empty() {
+                continue;
+            }
+            if !seen.insert(v.to_string()) {
+                ok = false;
+                break;
+            }
+        }
+        if ok && !seen.is_empty() {
+            return c;
+        }
+    }
+    0
+}
+
 /// Сопоставить две таблицы по ключу.
 ///
-/// `rows` — строки таблицы; первая ячейка считается ключом. Ячейки
+/// Ключ строки берётся из столбца `key_column` (см. выше). Остальные ячейки
 /// сопоставляются по индексу, поэтому в обеих таблицах должен быть один и
 /// тот же порядок столбцов.
 pub fn compare(a: &[Vec<String>], b: &[Vec<String>]) -> Vec<RowChange> {
-    let key_of = |r: &Vec<String>| r.first().cloned().unwrap_or_default();
+    compare_with_key(a, b, key_column(a))
+}
+
+/// То же, но с явно указанным столбцом-ключом.
+pub fn compare_with_key(
+    a: &[Vec<String>],
+    b: &[Vec<String>],
+    key_col: usize,
+) -> Vec<RowChange> {
+    let key_of = |r: &Vec<String>| {
+        r.get(key_col)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    };
     let mut out: Vec<RowChange> = Vec::new();
 
     let mut idx_b: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
@@ -61,7 +104,10 @@ pub fn compare(a: &[Vec<String>], b: &[Vec<String>]) -> Vec<RowChange> {
                 let rb = &b[i];
                 let mut fields = Vec::new();
                 let n = ra.len().max(rb.len());
-                for c in 1..n {
+                for c in 0..n {
+                    if c == key_col {
+                        continue;
+                    }
                     let va = ra.get(c).map(|s| s.as_str()).unwrap_or("");
                     let vb = rb.get(c).map(|s| s.as_str()).unwrap_or("");
                     if va != vb {
@@ -178,6 +224,48 @@ mod tests {
         let out = compare(&[], &[]);
         assert!(out.is_empty());
         assert!(summary(&out).contains("совпало 0"));
+    }
+
+    #[test]
+    fn ключ_берётся_из_первого_уникального_столбца() {
+        // Первый столбец повторяется (сцена) — ключом станет второй.
+        let rows = vec![
+            vec!["449093".to_string(), "6".to_string(), "Murr".to_string()],
+            vec!["449093".to_string(), "619".to_string(), "SCD".to_string()],
+        ];
+        assert_eq!(key_column(&rows), 1);
+
+        // Первый столбец уникален — он и есть ключ.
+        let rows = vec![
+            vec!["Aa".to_string(), "1".to_string()],
+            vec!["Bb".to_string(), "2".to_string()],
+        ];
+        assert_eq!(key_column(&rows), 0);
+
+        // Единственная строка: любой столбец подходит, берётся первый.
+        let rows = vec![vec!["x".to_string(), "y".to_string()]];
+        assert_eq!(key_column(&rows), 0);
+
+        // Пусто — ключом считается нулевой столбец, сравнение не падает.
+        assert_eq!(key_column(&[]), 0);
+    }
+
+    #[test]
+    fn таблица_с_повторяющимся_столбцом_сравнивается_по_следующему() {
+        let a = vec![
+            vec!["449093".to_string(), "6".to_string(), "Murr".to_string()],
+            vec!["449093".to_string(), "619".to_string(), "SCD".to_string()],
+        ];
+        let b = vec![
+            vec!["449093".to_string(), "6".to_string(), "Murr".to_string()],
+            vec!["449093".to_string(), "619".to_string(), "Другой".to_string()],
+        ];
+        let out = compare(&a, &b);
+        // Совпадение по ID, а не по сцене: одна строка совпала, другая нет.
+        assert_eq!(out[0].change, Change::Same);
+        assert_eq!(out[1].change, Change::Changed);
+        // Отличается столбец с названием (индекс 2).
+        assert_eq!(out[1].fields, vec!["2".to_string()]);
     }
 
     #[test]

@@ -636,6 +636,51 @@ td .bar{width:3px;height:16px;border-radius:2px;display:inline-block;margin-righ
         </tbody></table>
       </div>
 
+      <div class="card alt">
+        <h2>Две записи рядом</h2>
+        <div class="sub">Одна и та же таблица из обеих записей: что совпало, что изменилось, чего нет ни там, ни там. Ключ строки — столбец, где значения не повторяются.</div>
+        <div class="row">
+<button class="primary">guilds</button>
+<button class="">clan</button>
+<button class="">entities</button>
+</div>
+<div class="hint">совпало 98 &nbsp;•&nbsp; отличается 2 &nbsp;•&nbsp; только в первой 1 &nbsp;•&nbsp; только во второй 1</div>
+<table><thead><tr><th></th><th>ПЕРВАЯ</th><th>ВТОРАЯ</th></tr></thead><tbody>
+<tr><td style="color:var(--warn);font-family:monospace">~</td><td>Murr</td><td>Murr</td><td><span class="k">поля: 4</span></td></tr>
+<tr><td style="color:var(--warn);font-family:monospace">~</td><td>SСD</td><td>SСD</td><td><span class="k">поля: 4</span></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>Berries</td><td>Berries</td><td></td></tr>
+<tr><td style="color:var(--info);font-family:monospace">−</td><td>Eternals</td><td>—</td><td><span class="k">только в первой</span></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>Terraon</td><td>Terraon</td><td></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>Звeри</td><td>Звeри</td><td></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>РIаtinum</td><td>РIаtinum</td><td></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>Ш@РХ@НЫ</td><td>Ш@РХ@НЫ</td><td></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>HONOR</td><td>HONOR</td><td></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>LightBlue</td><td>LightBlue</td><td></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>Веста</td><td>Веста</td><td></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>∞ДРУЖИНА∞</td><td>∞ДРУЖИНА∞</td><td></td></tr>
+</tbody></table>
+<div class="note">в первой записи есть гильд «Eternals», во второй его нет — строка помечена «−»</div>
+      </div>
+
+      <div class="card">
+        <h2>Различия построчно</h2>
+        <div class="sub">= совпало, ~ изменилось, − только в первой, + только во второй</div>
+        <table><thead><tr><th></th><th>ПЕРВАЯ</th><th>ВТОРАЯ</th><th>ЧТО ИЗМЕНИЛОСЬ</th></tr></thead><tbody><tr><td style="color:var(--warn);font-family:monospace">~</td><td>Murr</td><td>Murr</td><td><span class="k">поля: 4</span></td></tr>
+<tr><td style="color:var(--warn);font-family:monospace">~</td><td>SСD</td><td>SСD</td><td><span class="k">поля: 4</span></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>Berries</td><td>Berries</td><td></td></tr>
+<tr><td style="color:var(--info);font-family:monospace">−</td><td>Eternals</td><td>—</td><td><span class="k">только в первой</span></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>Terraon</td><td>Terraon</td><td></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>Звeри</td><td>Звeри</td><td></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>РIаtinum</td><td>РIаtinum</td><td></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>Ш@РХ@НЫ</td><td>Ш@РХ@НЫ</td><td></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>HONOR</td><td>HONOR</td><td></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>LightBlue</td><td>LightBlue</td><td></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>Веста</td><td>Веста</td><td></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>∞ДРУЖИНА∞</td><td>∞ДРУЖИНА∞</td><td></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>Wоlverine</td><td>Wоlverine</td><td></td></tr>
+<tr><td style="color:var(--faint);font-family:monospace">=</td><td>Revive</td><td>Revive</td><td></td></tr></tbody></table>
+      </div>
+
       <div class="card">
         <h2>Пока ничего не выбрано</h2>
         <div class="empty">
