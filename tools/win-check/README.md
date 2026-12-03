@@ -9,13 +9,23 @@ Windows — а сборка идёт редко.
 
 * `../probe-check/windows-sys-stub` — заглушка `windows-sys` 0.61 с
   сигнатурами из настоящих привязок windows-rs;
-* `extract.py` вырезает из `rust/src/tray.rs` и `rust/src/gui.rs` нужные
-  куски **как есть**, без единой правки;
-* `RUSTFLAGS="--cfg windows"` включает ветку Windows.
+* `extract.py` вырезает из `rust/src` и `rust/pwcap/src` нужные куски
+  **как есть**: трей, одиночный экземпляр и размер окна (`gui.rs`),
+  консоль (`main.rs`), короткий путь (`actions.rs`), путь к exe клиента и
+  чтение его журналов (`clientlogs.rs`), запуск python без окна консоли
+  (`reports.rs`), весь захват (`pwcap/src/capture.rs`);
+* `RUSTFLAGS="--cfg windows"` включает ветку Windows;
+* единственная правка в вырезанных кусках — путь `std::os::windows::`
+  меняется на `crate::os_windows::`: на Linux такого модуля в std нет,
+  а в `src/lib.rs` лежит простейшая замена тех же методов.
 
 Проверяются именно те вызовы Win32, которые есть в коде: имя функции,
 число и тип аргументов, типы структур (`NOTIFYICONDATAW`, `WNDCLASSW`,
-`MSG`).
+`MSG`), а также FFI-захвата (`ws2_32`: WSAStartup, socket, bind,
+WSAIoctl).
+
+Захват проверяется только на типах: `cargo check` не линкует, поэтому
+вызовы `ws2_32` не выполняются и DLL не нужна.
 
 ## Запуск
 

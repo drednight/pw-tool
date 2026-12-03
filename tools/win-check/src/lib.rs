@@ -31,6 +31,9 @@ mod client_windows;
 #[path = "../generated/reports_windows.rs"]
 mod reports_windows;
 
+#[path = "../generated/capture.rs"]
+mod capture;
+
 /// Замена `std::os::windows` для Linux: те же имена и смысл, но без
 /// настоящих Windows-вызовов. Нужна, чтобы вырезанный код собирался.
 pub mod os_windows {

@@ -168,8 +168,13 @@ def main() -> None:
         encoding="utf-8",
     )
 
+    # 7. Захват: весь capture.rs из pwcap. Он самодостаточен (только std),
+    #    а Windows-ветка — это raw-сокет через FFI ws2_32.
+    capture = (ROOT / "rust" / "pwcap" / "src" / "capture.rs").read_text(encoding="utf-8")
+    (OUT / "capture.rs").write_text(rewrite(capture), encoding="utf-8")
+
     print("вырезано: tray.rs, gui_windows.rs, console.rs, ascii_path.rs, "
-          "client_windows.rs, reports_windows.rs")
+          "client_windows.rs, reports_windows.rs, capture.rs")
 
 
 if __name__ == "__main__":
