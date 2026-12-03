@@ -840,14 +840,71 @@ pub fn post_process(dir: &Path) -> PostResult {
     res
 }
 
+/// Числа сессии из `session.txt`: (соединений, пакетов GNET).
+///
+/// Файл пишет сама программа, поэтому строки известного вида. Нужны, чтобы
+/// пересобрать сводку по записи, не расшифровывая pcap заново.
+pub fn session_stats(dir: &Path) -> Option<(usize, usize)> {
+    let text = fs::read_to_string(dir.join(crate::sessions::SESSION_TXT)).ok()?;
+    let mut conns = None;
+    let mut packets = None;
+    for line in text.lines() {
+        // Строка целиком: «всего соединений: 8, расшифровано: 2,
+        // пакетов GNET: 32868» — числа стоят в середине.
+        let l = line.trim();
+        if let Some(rest) = l.split("всего соединений:").nth(1) {
+            let n = rest.split(',').next().unwrap_or("").trim();
+            conns = n.parse::<usize>().ok();
+        }
+        if let Some(rest) = l.split("пакетов GNET:").nth(1) {
+            let n = rest.split(',').next().unwrap_or("").trim();
+            packets = n.parse::<usize>().ok();
+        }
+    }
+    Some((conns?, packets?))
+}
+
+/// Откуда запись — путь, как его видел пользователь.
+///
+/// В `описание.txt` сохраняется путь на машине, где шла запись. Он и есть
+/// источник: путь текущей машины в отчёте о записи только вводит в
+/// заблуждение.
+fn source_label(dir: &Path) -> String {
+    let local = dir.join(crate::sessions::RAW_PCAP).display().to_string();
+    let Ok(text) = fs::read_to_string(dir.join("описание.txt")) else {
+        return local;
+    };
+    for line in text.lines() {
+        let l = line.trim();
+        let Some(rest) = l.strip_prefix("Источник:") else {
+            continue;
+        };
+        // «Источник:  запись трафика (C:\...\2026-12-03_16-18-06)»
+        if let Some(open) = rest.find('(') {
+            if let Some(close) = rest.rfind(')') {
+                let p = rest[open + 1..close].trim();
+                if !p.is_empty() {
+                    // В описании путь к папке; в отчёте — к самому pcap.
+                    return format!(
+                        "{}\\{}",
+                        p.trim_end_matches(['\\', '/']),
+                        crate::sessions::RAW_PCAP
+                    );
+                }
+            }
+        }
+    }
+    local
+}
+
 /// Сводка по записи: `разборы\разбор_записи.md`.
-fn write_session_report(dir: &Path, dec: &Decoded, seen: usize, count: usize) {
+pub fn write_session_report(dir: &Path, dec: &Decoded, seen: usize, count: usize) {
     let reports = dir.join(crate::sessions::REPORTS_DIR);
     let _ = fs::create_dir_all(&reports);
     let cov = crate::sessions::coverage_in(dir);
     let mut body = String::new();
     body.push_str("# Разбор записи\n\n");
-    body.push_str(&format!("Источник: `{}`\n\n", dir.join(crate::sessions::RAW_PCAP).display()));
+    body.push_str(&format!("Источник: `{}`\n\n", source_label(dir)));
     body.push_str(&format!("Пакетов GNET: {}\n", seen));
     body.push_str(&format!("Соединений: {}\n", count));
     body.push_str(&format!("s2c: {} байт\n", dec.s2c.len()));

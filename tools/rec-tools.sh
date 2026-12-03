@@ -26,7 +26,7 @@ mkdir -p "$WORK/src/bin"
 MODULES="crypto net time keys mppc gnet csv fmt characters sqlite base monsters \
 skill_names timeline damage dictfit dump inspect gridlogic tables db integrity recover \
 sessions actions workspace batch compare events export selftest chat chatwire chatextract setup reports \
-sidebyside"
+sidebyside tick"
 
 {
     echo '// Автоматически: список модулей без egui (см. tools/check-offline.sh).'

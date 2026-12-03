@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const DEFAULT_CONFIG: &str = r#"# Описание таблиц. Формат строки поля: имя = тип@смещение
 # Типы: u8 u16le u16be u32le u32be utf16 pkttype none
@@ -329,6 +329,20 @@ fn parse_kinds(v: &str) -> Result<Vec<u32>, String> {
         return Err("packet: пустой список типов".into());
     }
     Ok(out)
+}
+
+/// Записать конфиг по умолчанию в файл и вернуть его путь.
+///
+/// Нужен офлайн-инструментам: полная программа берёт `tables.ini` рядом с
+/// собой, а отдельному бинарнику конфиг надо положить самому.
+pub fn write_default_config(path: &Path) -> Result<PathBuf, String> {
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+    }
+    fs::write(path, DEFAULT_CONFIG).map_err(|e| e.to_string())?;
+    Ok(path.to_path_buf())
 }
 
 pub fn load(path: &Path) -> Result<Vec<Table>, String> {

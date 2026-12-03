@@ -44,6 +44,7 @@ mod sqlite;
 mod skill_names;
 mod tables;
 mod theme;
+mod tick;
 mod time;
 mod timeline;
 mod tray;
@@ -195,6 +196,8 @@ fn help() {
   pwtool damage <папка> [out.csv]   разбор боя по s2c.bin -> CSV
   pwtool chat <папка> [out.csv]     извлечь чат из s2c.bin -> CSV (чат_весь.csv)
   pwtool coverage <папка>           пересчитать покрытие разбора записи
+  pwtool ticks <папка>              счётчик времени сервера (тип 3118): скорость
+                                    и корреляция со временем записи
   pwtool opcodes <папка>            типы GNET-пакетов и привязка маркеров урона
                                     к конкретным пакетам -> dump\opcodes.*, events.csv
   pwtool reports                   все разборы в PWtool\ одним списком
@@ -1042,6 +1045,33 @@ fn console(a: &[String]) -> Result<(), String> {
                 .ok_or_else(|| format!("в папке {} нет s2c.bin", dir.display()))?;
             let out = dump::dump(&dir, &s2c, &c2s)?;
             println!("полный разбор без потерь: {}", out.display());
+        }
+        Some("ticks") => {
+            // Счётчик времени сервера (тип 3118): сколько тиков, с какой
+            // скоростью и как он соотносится с реальным временем записи.
+            let dir = PathBuf::from(a.get(1).ok_or("нужна папка сессии с s2c.bin")?);
+            let s2c = dir.join("s2c.bin");
+            let bytes = fs::read(&s2c).map_err(|e| format!("{}: {}", s2c.display(), e))?;
+            let map = chatextract::load_time_map(&dir.join("s2c_time.csv"));
+            let s = tick::summarize(&bytes, &map);
+            if s.count == 0 {
+                println!("тиков не найдено: в потоке нет пакетов типа {}", tick::T_TICK);
+                return Ok(());
+            }
+            println!("тиков: {}", s.count);
+            println!("  коротких форм: {}, расширенных: {}", s.short, s.extended);
+            println!(
+                "  приращений ровно на 1280 (5 с): {} из {}",
+                s.step_1280,
+                s.count.saturating_sub(1)
+            );
+            if let Some(r) = s.rate {
+                println!("  скорость: {:.3} ед/сек (эталон: {} Гц)", r, tick::TICK_HZ);
+            }
+            match s.correlation {
+                Some(r) => println!("  корреляция со временем записи: {:.9}", r),
+                None => println!("  корреляция: нет карты времени (s2c_time.csv)"),
+            }
         }
         Some("live") => {
             let session = workspace::new_session();

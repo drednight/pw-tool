@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
 import sys
 from collections import Counter, defaultdict
@@ -67,13 +68,57 @@ def pct(part: float, whole: float) -> str:
     return f"{100.0 * part / whole:.1f}%" if whole else "0.0%"
 
 
-def stream_files(rec: Path) -> list[tuple[str, Path]]:
-    """Потоки записи: (имя, путь). Основные — в корне, копии — в connections/."""
-    out: list[tuple[str, Path]] = []
+def file_digest(p: Path) -> str:
+    """Короткий отпечаток файла: чтобы узнать, что поток — копия."""
+    h = hashlib.sha1()
+    with p.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def duplicate_streams(rec: Path) -> set[tuple[str, str]]:
+    """Потоки соединений, побайтово совпадающие с основными.
+
+    Основная сессия записывается и в корень, и в `connections/` — иначе
+    пришлось бы гадать, какой из потоков «настоящий». Дубли не считаются
+    повторно: иначе байты и пакеты в отчёте удваиваются.
+
+    Сравнение — по файлу целиком: поток считается копией, только если он
+    совпал байт в байт. Если у соединения отличается хотя бы один поток
+    (например, в c2s долетели лишние байты), копией считается только
+    совпавший — остальное считается отдельно.
+    """
+    main: dict[str, str] = {}
     for name in ("s2c.bin", "c2s.bin"):
         p = rec / name
         if p.exists():
-            out.append((f"main/{name}", p))
+            main[file_digest(p)] = name.replace(".bin", "")
+    dup: set[tuple[str, str]] = set()
+    cdir = rec / "connections"
+    if not cdir.is_dir():
+        return dup
+    for sub in sorted(cdir.iterdir()):
+        if not sub.is_dir():
+            continue
+        for name in ("s2c.bin", "c2s.bin"):
+            p = sub / name
+            if not p.exists():
+                continue
+            stem = name.replace(".bin", "")
+            if file_digest(p) in main and main[file_digest(p)] == stem:
+                dup.add((sub.name, stem))
+    return dup
+
+
+def stream_files(rec: Path) -> list[tuple[str, Path, bool]]:
+    """Потоки записи: (имя, путь, дубликат). Основные — в корне, копии — в connections/."""
+    out: list[tuple[str, Path, bool]] = []
+    for name in ("s2c.bin", "c2s.bin"):
+        p = rec / name
+        if p.exists():
+            out.append((f"main/{name}", p, False))
+    dups = duplicate_streams(rec)
     cdir = rec / "connections"
     if cdir.is_dir():
         for sub in sorted(cdir.iterdir()):
@@ -82,7 +127,8 @@ def stream_files(rec: Path) -> list[tuple[str, Path]]:
             for name in ("s2c.bin", "c2s.bin"):
                 p = sub / name
                 if p.exists():
-                    out.append((f"{sub.name}/{name}", p))
+                    stem = name.replace(".bin", "")
+                    out.append((f"{sub.name}/{name}", p, (sub.name, stem) in dups))
     return out
 
 
@@ -98,8 +144,12 @@ def inventory(rec: Path) -> dict:
     rep["files"] = files
 
     # --- 2. Потоки: байты по файлу ------------------------------------------
-    for name, path in stream_files(rec):
-        rep["streams"].append({"name": name, "bytes": path.stat().st_size})
+    dups = duplicate_streams(rec)
+    for name, path, dup in stream_files(rec):
+        rep["streams"].append({
+            "name": name, "bytes": path.stat().st_size, "duplicate": dup,
+        })
+    rep["duplicate_streams"] = sorted(f"{c}/{s}" for c, s in dups)
 
     # --- 3. Пакеты: типы, байты, известные/неизвестные ----------------------
     pk = read_semicolon(rec / "dump" / "gnet_packets.csv")
@@ -107,6 +157,10 @@ def inventory(rec: Path) -> dict:
     for r in pk:
         conn = r.get("connection", "?")
         st = r.get("stream", "?")
+        # Поток, побайтово совпадающий с основным, — это копия того же
+        # трафика: считать его второй раз значит удвоить и байты, и пакеты.
+        if (conn, st) in dups:
+            continue
         key = f"{conn}/{st}"
         t = int(r["type"])
         ln = int(r["len"])
@@ -211,7 +265,10 @@ def main(argv: list[str]) -> int:
     # Потоки
     print("\n── Потоки ──────────────────────────────────────────────────────")
     for s in rep["streams"]:
-        print(f"  {s['name']:<52} {human(s['bytes']):>10}")
+        mark = "  (копия основного потока — не считается повторно)" if s.get("duplicate") else ""
+        print(f"  {s['name']:<52} {human(s['bytes']):>10}{mark}")
+    if rep.get("duplicate_streams"):
+        print(f"  дубли потоков: {', '.join(rep['duplicate_streams'])}")
 
     # Пакеты
     print("\n── Пакеты по потокам ───────────────────────────────────────────")

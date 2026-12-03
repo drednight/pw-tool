@@ -7,6 +7,10 @@
 // Использование:
 //   rec_tools chat     <папка_записи> [out.csv]
 //   rec_tools coverage <папка_записи>
+//   rec_tools ticks    <папка_записи>
+//   rec_tools table    <папка_записи> [tables.ini]
+//   rec_tools report   <папка_записи>
+//   rec_tools dump     <папка_записи>
 
 use std::fs;
 use std::path::PathBuf;
@@ -18,8 +22,11 @@ fn main() {
         "chat" => chat(&args),
         "coverage" => coverage(&args),
         "dump" => dump(&args),
+        "ticks" => ticks(&args),
+        "table" => table(&args),
+        "report" => report(&args),
         _ => {
-            eprintln!("использование: rec_tools chat|coverage|dump <папка_записи> [out.csv]");
+            eprintln!("использование: rec_tools chat|coverage|ticks|table|report|dump <папка_записи> [файл]");
             std::process::exit(1);
         }
     }
@@ -116,4 +123,115 @@ fn dump(args: &[String]) {
             std::process::exit(1);
         }
     }
+}
+
+/// Счётчик времени сервера (тип 3118): скорость и корреляция со временем.
+fn ticks(args: &[String]) {
+    let dir = PathBuf::from(&args[1]);
+    let s2c = dir.join("s2c.bin");
+    let bytes = match fs::read(&s2c) {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("{}: {}", s2c.display(), e);
+            std::process::exit(1);
+        }
+    };
+    let map = pwtool_offline::chatextract::load_time_map(&dir.join("s2c_time.csv"));
+    let s = pwtool_offline::tick::summarize(&bytes, &map);
+    if s.count == 0 {
+        println!("тиков не найдено");
+        return;
+    }
+    println!("тиков: {}", s.count);
+    println!("  коротких форм: {}, расширенных: {}", s.short, s.extended);
+    println!(
+        "  приращений ровно на 1280 (5 с): {} из {}",
+        s.step_1280,
+        s.count.saturating_sub(1)
+    );
+    if let Some(r) = s.rate {
+        println!("  скорость: {:.3} ед/сек", r);
+    }
+    match s.correlation {
+        Some(r) => println!("  корреляция со временем записи: {:.9}", r),
+        None => println!("  корреляция: нет карты времени (s2c_time.csv)"),
+    }
+}
+
+/// Пересобрать таблицы записи (`clan.csv`, `entities.csv`, `guilds.csv`).
+fn table(args: &[String]) {
+    let dir = PathBuf::from(&args[1]);
+    let (s2c, c2s) = match pwtool_offline::damage::find_streams(&dir) {
+        Some(v) => v,
+        None => {
+            eprintln!("в папке {} нет s2c.bin", dir.display());
+            std::process::exit(1);
+        }
+    };
+    let cfg = match args.get(2) {
+        Some(p) => PathBuf::from(p),
+        None => match pwtool_offline::tables::write_default_config(
+            &std::env::temp_dir().join("pwtool-tables.ini"),
+        ) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("{}", e);
+                std::process::exit(1);
+            }
+        },
+    };
+    let dec = pwtool_offline::gnet::Decoded {
+        c2s: c2s.clone(),
+        s2c: s2c.clone(),
+        info: String::new(),
+        blocks: 0,
+        bad: 0,
+        pending: 0,
+        time_map: Vec::new(),
+        proto: pwtool_offline::gnet::verify(&s2c),
+    };
+    match pwtool_offline::actions::make_tables(&dir, &cfg, &dec) {
+        Ok(lines) => {
+            for l in lines {
+                println!("{}", l);
+            }
+        }
+        Err(e) => {
+            eprintln!("{}", e);
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Пересобрать сводку по записи: `разборы/разбор_записи.md`.
+fn report(args: &[String]) {
+    let dir = PathBuf::from(&args[1]);
+    let (s2c, c2s) = match pwtool_offline::damage::find_streams(&dir) {
+        Some(v) => v,
+        None => {
+            eprintln!("в папке {} нет s2c.bin", dir.display());
+            std::process::exit(1);
+        }
+    };
+    // Числа сессии (соединения, пакеты GNET) берём из session.txt:
+    // пересчитывать pcap ради сводки не нужно.
+    let (count, seen) = match pwtool_offline::actions::session_stats(&dir) {
+        Some(v) => v,
+        None => {
+            eprintln!("в папке {} нет session.txt с числами сессии", dir.display());
+            std::process::exit(1);
+        }
+    };
+    let dec = pwtool_offline::gnet::Decoded {
+        c2s,
+        s2c,
+        info: String::new(),
+        blocks: 0,
+        bad: 0,
+        pending: 0,
+        time_map: Vec::new(),
+        proto: pwtool_offline::gnet::Protocol::default(),
+    };
+    pwtool_offline::actions::write_session_report(&dir, &dec, seen, count);
+    println!("сводка: {}/разборы/разбор_записи.md", dir.display());
 }

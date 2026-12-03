@@ -53,7 +53,9 @@ pub(crate) fn known_type(t: u32) -> bool {
         5868 | 5881 | 5884 | 5895 | 5896 | 5956 | 6181 | 6214 | 6401 | 4503 | 4815 |
         // чат: разобран полностью (133 — реплики игроков с ником,
         // 4803 — короткие реплики, 80 — системные сообщения)
-        80 | 133 | 4803
+        80 | 133 | 4803 |
+        // время сервера: 16-битный счётчик тиков 256 Гц (см. `tick.rs`)
+        3118
     )
 }
 
@@ -81,6 +83,7 @@ pub(crate) fn type_name(t: u32) -> Option<&'static str> {
         80 => "чат: системное сообщение",
         133 => "чат: реплика игрока",
         4803 => "чат: короткая реплика",
+        3118 => "время сервера: счётчик тиков",
         0x451 => "токен: вход на игровой сервер",
         _ => return None,
     })
@@ -180,6 +183,7 @@ pub fn dump_stream(
     packets_csv: &mut String,
     types: &mut BTreeMap<String, BTreeMap<u32, usize>>,
     markers_csv: &mut String,
+    ticks_csv: &mut String,
 ) {
     for (stream, buf) in [("s2c", s2c), ("c2s", c2s)] {
         let scan = gnet::scan(buf);
@@ -229,6 +233,25 @@ pub fn dump_stream(
                 ));
             }
         }
+        // Счётчик тиков времени сервера (тип 3118).
+        let ticks = crate::tick::scan(buf);
+        if !ticks.is_empty() {
+            let raw: Vec<u16> = ticks.iter().map(|t| t.tick).collect();
+            let unwrapped = crate::tick::unwrap_all(&raw);
+            for (i, t) in ticks.iter().enumerate() {
+                ticks_csv.push_str(&format!(
+                    "{};{};{};{};{};{};{};{}\n",
+                    csv(stream_name),
+                    stream,
+                    t.offset,
+                    t.records,
+                    t.tick,
+                    unwrapped[i],
+                    t.mark,
+                    t.middle
+                ));
+            }
+        }
         let _ = out;
     }
 }
@@ -243,6 +266,7 @@ pub fn dump(dir: &Path, s2c: &[u8], c2s: &[u8]) -> Result<std::path::PathBuf, St
         String::from("connection;stream;offset;type;len;known;head_hex;name\n");
     let mut types: BTreeMap<String, BTreeMap<u32, usize>> = BTreeMap::new();
     let mut markers_csv = String::from("connection;stream;marker;offset;head_hex\n");
+    let mut ticks_csv = String::from("connection;stream;offset;records;tick;tick_unwrapped;mark;middle\n");
 
     // основная сессия
     let mut sink = String::new();
@@ -254,6 +278,7 @@ pub fn dump(dir: &Path, s2c: &[u8], c2s: &[u8]) -> Result<std::path::PathBuf, St
         &mut packets_csv,
         &mut types,
         &mut markers_csv,
+        &mut ticks_csv,
     );
 
     // каждое соединение
@@ -279,12 +304,14 @@ pub fn dump(dir: &Path, s2c: &[u8], c2s: &[u8]) -> Result<std::path::PathBuf, St
                 &mut packets_csv,
                 &mut types,
                 &mut markers_csv,
+                &mut ticks_csv,
             );
         }
     }
 
     fs::write(out.join("gnet_packets.csv"), packets_csv).map_err(|e| e.to_string())?;
     fs::write(out.join("markers.csv"), markers_csv).map_err(|e| e.to_string())?;
+    fs::write(out.join("ticks.csv"), ticks_csv).map_err(|e| e.to_string())?;
 
     let mut types_csv = String::from("connection;stream;type;count;known;name\n");
     for (key, map) in &types {
@@ -425,6 +452,8 @@ s2c.bin={S2C} байт, c2s.bin={C2S} байт.
 - **клан / клановый список**: `clan.csv` (id, ник, титул, уровень, класс, должность, доблесть), `source=s2c`, маркер `0x7b60e130`
 - **персонажи в кадре**: `entities.csv` (id, ник, тип пакета, время, цель) — записи берутся только из пакетов типов 92 и 108, у которых своя вёрстка
 - **гильдии**: `guilds.csv` (сцена, id, название, участников, фонд, ранг, мастер) — записи берутся только из пакетов типа 4815
+- **чат**: `чат_весь.csv` — реплики из пакетов типов 133, 4803 и 80 (вёрстка разобрана полностью, длина строк — `cuint`, текст — UTF-16LE)
+- **время сервера**: `ticks.csv` — 16-битный счётчик тиков из пакетов типа 3118 (256 Гц, корреляция со временем записи r = 0.999999885)
 - **бой / урон / скилы**: `damage.csv`, `pwtool damage`, маркеры `22 19 18 8e 00` (s2c), `22 0d 0c cb 7b` (c2s); подписи навыков из `PWtool\skills\skill_names*.csv` с указанием источника и статуса; см. `damage.txt`
 - **история гильдии**: `pwtool faction`, `pwtool traffic`
 - **свои таблицы**: `tables.ini`
@@ -434,6 +463,7 @@ s2c.bin={S2C} байт, c2s.bin={C2S} байт.
 - `gnet_packets.csv` — все разобранные GNET-пакеты (stream,offset,type,len,known,head_hex,name)
 - `gnet_types.csv` — гистограмма типов
 - `markers.csv` — все вхождения известных маркеров
+- `ticks.csv` — счётчик времени сервера по каждому пакету типа 3118
 - `strings_utf16.txt`, `strings_ascii.txt` — строки со смещениями
 
 ## Что НЕ разобрано (честно)
@@ -441,7 +471,7 @@ s2c.bin={S2C} байт, c2s.bin={C2S} байт.
 которые ты перечислил и которые нужно подтверждать отдельными записями и/или
 добавлять по структуре, сейчас **не имеют подтверждённого формата** в PWtool:
 
-- чат, **комиссионный магазин / аукцион, ставки/биды**, **бои Арены Авроры**,
+- **комиссионный магазин / аукцион, ставки/биды**, **бои Арены Авроры**,
   **ГВГ** (убийства/смерти/владение/урон по драконам по кланам), **снаряжение**,
   **руны**, **статы персонажа**, **кто нанёс урон персонажу** (входящий урон),
   **персонажи-источники урона**, **каждый дракон отдельно по кланам**.

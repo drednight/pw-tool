@@ -1296,6 +1296,44 @@ pub fn rebuild_from_dirs(
 mod tests {
     use super::*;
 
+    /// Обе схемы `guilds.csv` читаются одинаково.
+    ///
+    /// Старая схема: `ID;Название;Участников;Поле2`.
+    /// Новая: `Сцена;ID;Название;Участников;Фонд;Ранг;Мастер`.
+    /// Колонки ищутся по ИМЕНИ, а не по номеру, поэтому обе работают.
+    #[test]
+    fn guilds_table_reads_both_schemas() {
+        let dir = std::env::temp_dir().join("pwtool_guild_schema_test");
+        let _ = fs::create_dir_all(&dir);
+        let old = dir.join("guilds_old.csv");
+        fs::write(
+            &old,
+            "ID;Название;Участников;Поле2\n6;Murr;193;16229\n619;SCD;199;46682\n",
+        )
+        .unwrap();
+        let new = dir.join("guilds_new.csv");
+        fs::write(
+            &new,
+            "Сцена;ID;Название;Участников;Фонд;Ранг;Мастер\n449093;6;Murr;193;25919;1;7760769\n\
+             449093;619;SCD;199;23222;2;154147025\n",
+        )
+        .unwrap();
+
+        let a = guilds_from_table(&old);
+        let b = guilds_from_table(&new);
+        assert_eq!(a.len(), 2, "старая схема: {}", a.len());
+        assert_eq!(b.len(), 2, "новая схема: {}", b.len());
+        for (x, y) in a.iter().zip(b.iter()) {
+            assert_eq!(x.id, y.id);
+            assert_eq!(x.name, y.name);
+            assert_eq!(x.members, y.members);
+        }
+        assert_eq!(a[0].id, 6);
+        assert_eq!(a[0].name, "Murr");
+        assert_eq!(a[0].members, "193");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn characters_merge_by_id_not_nick() {
         let mut book = Characters::default();
