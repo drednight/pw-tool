@@ -345,7 +345,8 @@ fn is_final(job: &Job) -> bool {
 struct App {
     tab: Tab,
     devices: Vec<String>,
-    dev_idx: usize,
+    /// Адаптер для записи: None = все локальные IPv4 (LAN + TUN).
+    dev_idx: Option<usize>,
     capture_file: String,
     pcap_file: String,
     out_dir: String,
@@ -541,16 +542,10 @@ impl App {
             Ok(d) => (d, Vec::new()),
             Err(e) => (Vec::new(), vec![format!("адаптеры: {}", e)]),
         };
-        // По умолчанию берем реальный адаптер, а не виртуальный Miniport.
-        let dev_idx = devices
-            .iter()
-            .position(|d| {
-                let s = d.to_lowercase();
-                (s.contains("wi-fi") || s.contains("ethernet") || s.contains("realtek"))
-                    && !s.contains("virtual")
-                    && !s.contains("miniport")
-            })
-            .unwrap_or(0);
+        // По умолчанию пишем со ВСЕХ локальных IPv4 (LAN + TUN-адаптер прокси):
+        // так не нужно угадывать, через какой адаптер пойдёт игровой трафик,
+        // а копии одного кадра убираются по хэшу (см. actions::capture).
+        let dev_idx: Option<usize> = None;
         let saved = history::list();
         let selected = if saved.is_empty() { None } else { Some(0) };
         let (header, rows) = saved
@@ -1349,7 +1344,7 @@ impl App {
         let jobtx_err = jobtx.clone();
         let jobtx_cap = jobtx.clone();
         std::thread::spawn(move || {
-            match actions::capture_session(&pcap2, &session2, Some(dev), flag2, etx) {
+            match actions::capture_session(&pcap2, &session2, dev, flag2, etx) {
                 Ok(summary) => {
                     let _ = jobtx_cap.send(Job::Capture { summary, dir: session2 });
                 }
@@ -3692,24 +3687,31 @@ impl App {
             Self::field_label(ui, "Сетевой адаптер:");
             ui.horizontal(|ui| {
                 let w = (ui.available_width() - 90.0).max(180.0);
+                let n = self.devices.len();
+                let sel = match self.dev_idx {
+                    None => format!("все адаптеры ({} шт.)", n),
+                    Some(i) => self
+                        .devices
+                        .get(i)
+                        .cloned()
+                        .unwrap_or_else(|| "не найден".into()),
+                };
+                let all_label = format!("все адаптеры ({} шт.) — рекомендуется", n);
+                let devs = self.devices.clone();
                 egui::ComboBox::from_id_salt("dev")
                     .width(w)
-                    .selected_text(
-                        self.devices
-                            .get(self.dev_idx)
-                            .cloned()
-                            .unwrap_or_else(|| "не найден".into()),
-                    )
+                    .selected_text(sel)
                     .show_ui(ui, |ui| {
-                        for (i, d) in self.devices.iter().enumerate() {
-                            ui.selectable_value(&mut self.dev_idx, i, d);
+                        ui.selectable_value(&mut self.dev_idx, None, all_label);
+                        for (i, d) in devs.iter().enumerate() {
+                            ui.selectable_value(&mut self.dev_idx, Some(i), d);
                         }
                     });
                 if ui.button("обновить").clicked() {
                     match actions::device_list() {
                         Ok(d) => {
                             self.devices = d;
-                            self.dev_idx = 0;
+                            self.dev_idx = None;
                             self.say("список адаптеров обновлён");
                             self.start_monitor();
                         }
@@ -3738,7 +3740,7 @@ impl App {
                     if !st.error.is_empty() {
                         name.push_str(" (нет доступа)");
                     }
-                    let color = if i == self.dev_idx {
+                    let color = if self.dev_idx == Some(i) || self.dev_idx.is_none() {
                         ACCENT
                     } else if st.gnet > 0 {
                         GOOD

@@ -947,11 +947,17 @@ mod tests {
     }
 
     fn write_config(text: &str) -> Vec<Table> {
+        // У каждого вызова — свой файл: тесты идут параллельно, а общий файл
+        // приводил к гонке (один тест читал конфиг, пока его писал другой).
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let dir = std::env::temp_dir().join("pwtool-tables-test");
         let _ = fs::create_dir_all(&dir);
-        let p = dir.join("tables.ini");
+        let p = dir.join(format!("tables-{}-{}.ini", std::process::id(), n));
         fs::write(&p, text).unwrap();
-        load(&p).unwrap()
+        let t = load(&p).unwrap();
+        let _ = fs::remove_file(&p);
+        t
     }
 
     #[test]
