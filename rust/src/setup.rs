@@ -14,6 +14,37 @@
 // лежит в папках: достаточно одного окна.
 
 use std::fs;
+use std::path::Path;
+
+/// Строка в живом журнале, которой помечается пойманное токенное
+/// соединение `0x451` — вход на игровой сервер.
+pub const TOKEN_MARK: &str = "токен 0x451";
+
+/// Поймано ли токенное соединение `0x451` хотя бы в одной записи.
+///
+/// Токен открывается, когда игрок переходит между картами. Пока это не
+/// подтверждено живой записью, мастер говорит об этом прямо: без
+/// перехода между картами токен не появится, и ждать его в записи,
+/// снятой в одном месте, бессмысленно.
+pub fn token_caught(base: &Path) -> bool {
+    let Ok(rd) = fs::read_dir(base) else {
+        return false;
+    };
+    for e in rd.flatten() {
+        let dir = e.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let log = dir.join(crate::sessions::LIVE_LOG);
+        let Ok(text) = fs::read_to_string(&log) else {
+            continue;
+        };
+        if text.contains(TOKEN_MARK) {
+            return true;
+        }
+    }
+    false
+}
 
 /// Один шаг мастера.
 #[derive(Clone, Debug)]
@@ -139,7 +170,25 @@ pub fn build() -> Wizard {
         },
     });
 
-    // 5) Ключ: без него запись не расшифруется.
+    // 5) Переходы между картами: только при них клиент открывает
+    //    токенное соединение `0x451` — вход на игровой сервер. Это
+    //    единственный кусок протокола, который ещё не подтверждён живой
+    //    записью, поэтому шаг стоит явно.
+    let caught = token_caught(&crate::workspace::recordings());
+    steps.push(Step {
+        title: "Переходы между картами".into(),
+        action: "Записать игру с переходами между картами (портал, телепорт)".into(),
+        done: caught,
+        note: if caught {
+            "токенное соединение 0x451 поймано — протокол подтверждён живой записью".into()
+        } else {
+            "при переходе между картами клиент открывает токен 0x451 — \
+             без перехода его в записи не будет"
+                .into()
+        },
+    });
+
+    // 6) Ключ: без него запись не расшифруется.
     let keys = crate::keys::load();
     steps.push(Step {
         title: "Ключ сеанса".into(),
@@ -307,6 +356,27 @@ mod tests {
         assert_eq!(w.remaining(), 2);
         assert_eq!(w.next_step().unwrap().title, "b");
         assert_eq!(w.headline(), "осталось шагов: 2");
+    }
+
+    #[test]
+    fn token_не_считается_пойманным_без_журнала() {
+        let dir = std::env::temp_dir().join("pwtool-setup-token-test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert!(!token_caught(&dir));
+        // Запись без живого журнала — токен не подтверждён.
+        let s = dir.join("2026-01-01_00-00-00");
+        fs::create_dir_all(&s).unwrap();
+        fs::write(s.join("s2c.bin"), b"x").unwrap();
+        assert!(!token_caught(&dir));
+        // С пометкой в журнале — пойман.
+        fs::write(
+            s.join(crate::sessions::LIVE_LOG),
+            "192.168.0.1:1234-10.0.0.1:29000: открытый токен 0x451 — вход на игровой сервер\n",
+        )
+        .unwrap();
+        assert!(token_caught(&dir));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

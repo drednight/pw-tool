@@ -324,6 +324,19 @@ def _mockup():
         if f"{title}</a>" not in html:
             raise RuntimeError(f"в макете нет вкладки «{title}»")
 
+    # Шаги мастера в макете — те же, что в программе.
+    setup = (ROOT / "rust" / "src" / "setup.rs").read_text(encoding="utf-8")
+    start = setup.find("pub fn build() -> Wizard {")
+    if start < 0:
+        raise RuntimeError("в setup.rs нет build()")
+    body = setup[start:]
+    titles = re.findall(r'steps\.push\(Step\s*\{\s*title:\s*"([^"]*)"', body)
+    if not titles:
+        raise RuntimeError("шаги мастера не разобрались")
+    for title in titles:
+        if f"<b>{title}</b>" not in html:
+            raise RuntimeError(f"в макете нет шага мастера «{title}»")
+
     theme = (ROOT / "rust" / "src" / "theme.rs").read_text(encoding="utf-8")
     # Каждая константа темы должна встречаться в палитре макета: макет
     # собирается из theme.rs, и если он разошёлся с программой — это

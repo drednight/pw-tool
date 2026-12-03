@@ -171,6 +171,64 @@ def _nav_groups() -> list:
     return groups
 
 
+def _rust_str(literal: str) -> str:
+    """Строка Rust -> текст: убрать кавычки и склейку переносов."""
+    body = literal[1:-1]
+    body = body.replace("\\n", "\n").replace("\\t", "\t").replace('\\"', '"')
+    # Rust склеивает строки обратной косой чертой: `"раз \
+    #  две строки"`.
+    body = re.sub(r"\\\s*\n\s*", "", body)
+    return body
+
+
+def _wizard_steps() -> list:
+    """Шаги мастера — из rust/src/setup.rs.
+
+    Список шагов мастера менялся (добавлен шаг про переходы между
+    картами), а макет показывал старый. Как и меню, шаги берём из
+    программы.
+    """
+    setup = (Path(ROOT) / "rust" / "src" / "setup.rs").read_text(encoding="utf-8")
+    start = setup.find("pub fn build() -> Wizard {")
+    if start < 0:
+        raise RuntimeError("в setup.rs нет build()")
+    body = setup[start:]
+    steps = []
+    for m in re.finditer(
+        r'steps\.push\(Step\s*\{\s*title:\s*("(?:[^"\\]|\\.)*")\.into\(\),\s*'
+        r'(?:action:\s*("(?:[^"\\]|\\.)*")\.into\(\),|action,)',
+        body,
+    ):
+        title = _rust_str(m.group(1))
+        if m.group(2):
+            action = _rust_str(m.group(2))
+        else:
+            # Действие вычисляется: показываем общее пояснение.
+            action = "см. раздел «Захват»"
+        steps.append((title, action))
+    if not steps:
+        raise RuntimeError("шаги мастера не разобрались")
+    # Каждый шаг в программе должен попасть в макет: иначе макет молча
+    # показывает меньше шагов, чем их на самом деле.
+    total = len(re.findall(r"steps\.push\(Step", body))
+    if len(steps) != total:
+        raise RuntimeError(
+            f"в макете {len(steps)} шагов мастера, а в программе {total}"
+        )
+    return steps
+
+
+def _wizard_html() -> str:
+    """Полоска шагов мастера в макете — по setup.rs."""
+    out = []
+    for title, action in _wizard_steps():
+        out.append(
+            f'<div class="stp"><span class="no">\u25cb</span><span class="tx">'
+            f"<b>{esc(title)}</b><em>{esc(action)}</em></span></div>"
+        )
+    return "\n          ".join(out)
+
+
 def _analysis_tabs() -> list:
     """Вкладки разборов — из rust/src/gui.rs (AnalysisView::title/icon).
 
@@ -540,6 +598,7 @@ def main():
 
     nav = _nav_html()
     tabs = _tabs_html()
+    wizard = _wizard_html()
 
     html = f"""<!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
@@ -580,11 +639,7 @@ def main():
         <h2>Мастер первой настройки</h2>
         <div class="sub">Шаги с состоянием — Npcap не нужен, захват делает собственный pwcap</div>
         <div class="steps">
-          <div class="stp"><span class="ok">\u2713</span><span class="tx"><b>Права администратора</b><em>есть</em></span></div>
-          <div class="stp"><span class="ok">\u2713</span><span class="tx"><b>Сетевые адаптеры</b><em>найдено адаптеров: 9</em></span></div>
-          <div class="stp"><span class="no">\u25cb</span><span class="tx"><b>Правило брандмауэра</b><em>не создано \u2192 Выбрать адаптер в разделе «Захват»</em></span></div>
-          <div class="stp"><span class="no">\u25cb</span><span class="tx"><b>Первая запись</b><em>записей: 0</em></span></div>
-          <div class="stp"><span class="no">\u25cb</span><span class="tx"><b>Ключ сеанса</b><em>ключей в кэше: 0</em></span></div>
+          {wizard}
         </div>
       </div>
 
