@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Формула `resp` с паролем из GameCenter.ini — целевой перебор.
 
-Данные лаунчера (ИЦ), секция [GamePersIds]:
-    0.61_pl_ПОЧТА = 153909633:ПАРОЛЬ
+Данные лаунчера (ИЦ), секция [GamePersIds], видны такие строки:
+    0.61_pl_<почта> = <ident>:<пароль>
+
+Учётные данные намеренно не хранятся в репозитории — передаются через
+переменные окружения `PWTOOL_IDENT`, `PWTOOL_PASSWORD`, `PWTOOL_EMAIL`.
 
 Проверяем, что resp (48 hex = 24 байта) раскладывается как
     [16 байт, зависят от сессии] + [8 байт, постоянны]
@@ -14,11 +17,18 @@
 import hashlib
 import hmac
 import itertools
+import os
 
-IDENT = b"153909633"
-PASSWORD = b"ПАРОЛЬ"
-EMAIL = b"ПОЧТА"
+IDENT = os.environ.get("PWTOOL_IDENT", "").encode()
+PASSWORD = os.environ.get("PWTOOL_PASSWORD", "").encode()
+EMAIL = os.environ.get("PWTOOL_EMAIL", "").encode()
 SALT = b"#30000263f56a71582569bb6cfe69bb6d0ez"
+
+if not (IDENT and PASSWORD):
+    raise SystemExit(
+        "задайте PWTOOL_IDENT и PWTOOL_PASSWORD (учётные данные из "
+        "GameCenter.ini намеренно не хранятся в репозитории)"
+    )
 
 S = [
     {"name": "S1",

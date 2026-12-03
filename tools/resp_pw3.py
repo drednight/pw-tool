@@ -4,16 +4,26 @@
 Проверяем и голову (16 байт, зависит от сессии), и хвост (8 байт, постоянен).
 Формула должна совпасть на обеих сессиях.
 
-    python3 tools/resp_pw3.py
+Учётные данные из `GameCenter.ini` намеренно не хранятся в репозитории —
+передаются через `PWTOOL_IDENT` и `PWTOOL_PASSWORD`.
+
+    PWTOOL_IDENT=... PWTOOL_PASSWORD=... python3 tools/resp_pw3.py
 """
 import hashlib
 import hmac
 import itertools
+import os
 import sys
 
-IDENT = b"153909633"
-PASSWORD = b"ПАРОЛЬ"
+IDENT = os.environ.get("PWTOOL_IDENT", "").encode()
+PASSWORD = os.environ.get("PWTOOL_PASSWORD", "").encode()
 SALT = b"#30000263f56a71582569bb6cfe69bb6d0ez"
+
+if not (IDENT and PASSWORD):
+    raise SystemExit(
+        "задайте PWTOOL_IDENT и PWTOOL_PASSWORD (учётные данные из "
+        "GameCenter.ini намеренно не хранятся в репозитории)"
+    )
 
 S = [
     {"name": "S1",

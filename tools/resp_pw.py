@@ -1,23 +1,29 @@
 #!/usr/bin/env python3
 """Поиск формулы `resp` с паролем из GameCenter.ini.
 
-Данные лаунчера (ИЦ), секция [GamePersIds]:
-    0.61_pl_ПОЧТА = 153909633:ПАРОЛЬ
-    0.61_ПОЧТА    = 1UID
-    0.61_pltime_ПОЧТА = 1796202951  (2026-12-02)
+Данные лаунчера (ИЦ), секция [GamePersIds], видны такие строки:
 
-То есть логин в игре = 153909633, пароль = ПАРОЛЬ.
-(У части аккаунтов в этом же файле пароль задан явно: `ПАРОЛЬ_2`,
-`ПАРОЛЬ_3`, `ПАРОЛЬ_4`, `ПАРОЛЬ_5`, `ПАРОЛЬ_6`.)
+    0.61_pl_<почта> = <ident>:<пароль>
+    0.61_<почта>    = <uid>
+    0.61_pltime_<почта> = <время входа>
+
+То есть логин в игре = ident, пароль = <пароль>. У части аккаунтов в этом
+же файле пароль задан явно, у остальных — `u_<PID>`, т.е. сгенерированный
+лаунчером.
+
+Учётные данные НЕ хранятся в репозитории: они передаются через
+переменные окружения `PWTOOL_IDENT`, `PWTOOL_PASSWORD`, `PWTOOL_EMAIL`,
+`PWTOOL_PID`. Файл `GameCenter.ini` лежит только на машине владельца.
 
 Проверяем гипотезы вида resp_head = H(...), resp_tail = H(...) на ДВУХ
 независимых сессиях: формула обязана совпасть на обеих.
 
-    python3 tools/resp_pw.py
+    PWTOOL_IDENT=... PWTOOL_PASSWORD=... python3 tools/resp_pw.py
 """
 import hashlib
 import hmac
 import itertools
+import os
 
 # ---------------------------------------------------------------- сессии
 S = [
@@ -39,11 +45,17 @@ S = [
     },
 ]
 
-IDENT = b"153909633"
-PASSWORD = b"ПАРОЛЬ"
-EMAIL = b"ПОЧТА"
-PID = b"1UID"
+IDENT = os.environ.get("PWTOOL_IDENT", "").encode()
+PASSWORD = os.environ.get("PWTOOL_PASSWORD", "").encode()
+EMAIL = os.environ.get("PWTOOL_EMAIL", "").encode()
+PID = os.environ.get("PWTOOL_PID", "").encode()
 SALT = b"#30000263f56a71582569bb6cfe69bb6d0ez"
+
+if not (IDENT and PASSWORD):
+    raise SystemExit(
+        "задайте PWTOOL_IDENT и PWTOOL_PASSWORD (учётные данные из "
+        "GameCenter.ini намеренно не хранятся в репозитории)"
+    )
 
 
 def atoms(s):
@@ -93,7 +105,7 @@ def main():
     heads = [bytes.fromhex(s["resp"][:32]) for s in S]
     tails = [bytes.fromhex(s["resp"][32:]) for s in S]
 
-    print("пароль (из GameCenter.ini): %r" % PASSWORD.decode())
+    print("пароль получен из PWTOOL_PASSWORD (в вывод не печатается)")
     print("md5(пароль) = %s" % hashlib.md5(PASSWORD).hexdigest())
     print()
 

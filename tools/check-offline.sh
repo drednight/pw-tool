@@ -74,7 +74,18 @@ fi
 PWTOOL_JSON_SAMPLE="$WORK/json-sample.json"
 export PWTOOL_JSON_SAMPLE
 
-cargo test --offline "$@"
+# В некоторых офлайн-тулчейнах нет rustdoc (например, в урезанном бандле
+# rustc без компонента rust-docs). Тогда doctest-фаза падает не из-за кода,
+# а из-за отсутствующего бинаря: обычные тесты при этом полностью проходят.
+# В таком случае отключаем только doctest-фазу, а всё остальное — как есть.
+CARGO_TEST_ARGS=""
+if ! command -v rustdoc >/dev/null 2>&1; then
+    echo "rustdoc не найден — doctest-фаза отключена, обычные тесты идут как есть" >&2
+    CARGO_TEST_ARGS="--lib --tests"
+fi
+
+# shellcheck disable=SC2086
+cargo test --offline $CARGO_TEST_ARGS "$@"
 
 if [ -f "$PWTOOL_JSON_SAMPLE" ]; then
     python3 "$ROOT/tools/check_json.py" "$PWTOOL_JSON_SAMPLE"
