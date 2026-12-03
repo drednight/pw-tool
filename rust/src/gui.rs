@@ -1039,6 +1039,26 @@ impl App {
     /// Кроме файлов со временем в имени всегда пишется `последний.*` —
     /// чтобы прислать можно было одни и те же файлы, не разбираясь в датах.
     /// Текст снимка попадает в буфер обмена.
+    /// Снимок интерфейса сразу в PDF.
+    ///
+    /// PDF делает внешний скрипт `tools/md_to_pdf.py`: он умеет только
+    /// Markdown, поэтому снимок сначала пишется как `.md`, а потом
+    /// превращается в PDF тем же путём, что и обычные отчёты.
+    fn snapshot_pdf(&mut self, ctx: &egui::Context) {
+        let snap = self.build_snapshot(ctx);
+        let dir = workspace::snapshots();
+        let _ = fs::create_dir_all(&dir);
+        let md = dir.join("последний.md");
+        if fs::write(&md, snap.markdown()).is_err() {
+            self.say("не удалось сохранить снимок интерфейса");
+            return;
+        }
+        match reports::export_pdf(&md) {
+            Ok(p) => self.say(format!("PDF: {}", p.display())),
+            Err(e) => self.say(format!("PDF не сделан: {}", e)),
+        }
+    }
+
     fn take_snapshot(&mut self, ctx: &egui::Context) {
         let snap = self.build_snapshot(ctx);
         let text = snap.text();
@@ -1052,6 +1072,7 @@ impl App {
             ("txt", text.clone()),
             ("json", snap.json()),
             ("html", snap.html()),
+            ("md", snap.markdown()),
         ] {
             let name = format!("последний.{}", ext);
             let path = dir.join(&name);
@@ -2726,11 +2747,22 @@ impl eframe::App for App {
                     if ui
                         .small_button("⤓ инспект")
                         .on_hover_text(
-                            "Снимок состояния окна: текст в буфер обмена и файл в PWtool\\Снимки",
+                            "Снимок состояния окна: текст в буфер обмена и файлы (txt, json, html, md) в PWtool\\Снимки",
                         )
                         .clicked()
                     {
                         self.take_snapshot(&ctx);
+                    }
+                    // Снимок сразу в PDF: снимок пишется и в Markdown, а
+                    // PDF делает внешний скрипт — тот же путь, что у отчётов.
+                    if ui
+                        .small_button("⤓ PDF")
+                        .on_hover_text(
+                            "Снимок интерфейса сразу в PDF (PWtool\\Снимки\\последний.pdf)",
+                        )
+                        .clicked()
+                    {
+                        self.snapshot_pdf(&ctx);
                     }
                     ui.add_space(8.0);
 

@@ -442,6 +442,75 @@ impl Snapshot {
         parts.join(" / ")
     }
 
+    /// Снимок в Markdown — чтобы его можно было отдать в PDF.
+    ///
+    /// PDF делается внешним скриптом `tools/md_to_pdf.py`, который умеет
+    /// только Markdown. Поэтому из снимка делается Markdown-версия, а она
+    /// уже превращается в PDF тем же путём, что и обычные отчёты.
+    pub fn markdown(&self) -> String {
+        let mut s = String::new();
+        let _ = writeln!(s, "# PWtool: снимок интерфейса");
+        let _ = writeln!(s);
+        fn section(
+            s: &mut String,
+            title: &str,
+            pairs: &[(String, String)],
+        ) {
+            let _ = writeln!(s, "## {}", title);
+            let _ = writeln!(s);
+            if !pairs.is_empty() {
+                let _ = writeln!(s, "| что | значение |");
+                let _ = writeln!(s, "|---|---|");
+                for (k, v) in pairs {
+                    let _ = writeln!(s, "| {} | {} |", md_cell(k), md_cell(v));
+                }
+                let _ = writeln!(s);
+            }
+        }
+        section(&mut s, "Окно", &self.window);
+        section(&mut s, "Где мы", &self.place);
+        if !self.grids.is_empty() {
+            let _ = writeln!(s, "## Таблицы");
+            let _ = writeln!(s);
+            for g in &self.grids {
+                let _ = writeln!(s, "### {}", md_cell(&g.title));
+                let _ = writeln!(s);
+                let _ = writeln!(s, "- строк: {} всего, {} показано", g.rows_total, g.rows_shown);
+                let _ = writeln!(
+                    s,
+                    "- высота: область {:.0} px, содержимое {:.0} px, строка {:.0} px",
+                    g.area_h, g.content_h, g.row_h
+                );
+                let _ = writeln!(s, "- фильтр: {}", md_cell(g.filter.trim()));
+                let _ = writeln!(s);
+            }
+        }
+        section(&mut s, "Состояние", &self.notes);
+        if !self.log.is_empty() {
+            let _ = writeln!(s, "## Журнал");
+            let _ = writeln!(s);
+            let _ = writeln!(s, "```");
+            for line in &self.log {
+                let _ = writeln!(s, "{}", line);
+            }
+            let _ = writeln!(s, "```");
+            let _ = writeln!(s);
+        }
+        if !self.code.is_empty() {
+            let _ = writeln!(s, "## Фрагменты интерфейса");
+            let _ = writeln!(s);
+            for (name, body) in &self.code {
+                let _ = writeln!(s, "### {}", md_cell(name));
+                let _ = writeln!(s);
+                let _ = writeln!(s, "```");
+                let _ = writeln!(s, "{}", body);
+                let _ = writeln!(s, "```");
+                let _ = writeln!(s);
+            }
+        }
+        s
+    }
+
     /// Готовый текст снимка — то, что уходит разработчику.
     pub fn text(&self) -> String {
         let mut s = String::new();
@@ -496,6 +565,12 @@ impl Snapshot {
 }
 
 // ---------------------------------------------------------------------------
+/// Значение для таблицы Markdown: `|` и перенос строки внутри ячейки
+/// ломают разметку, поэтому их заменяют.
+fn md_cell(s: &str) -> String {
+    s.replace('|', "\\|").replace('\n', " ")
+}
+
 // Вспомогательное: JSON, HTML и куски исходника.
 //
 // Здесь нет egui — всё проверяется обычными тестами.
@@ -713,6 +788,33 @@ mod tests {
         assert!(text.contains("-- ЖУРНАЛ"));
         assert!(text.contains("1600×900"));
         assert!(text.contains("готово"));
+    }
+
+    #[test]
+    fn markdown_snapshot_can_go_to_pdf() {
+        // PDF делает внешний скрипт, который умеет только Markdown.
+        // Значит, снимок должен быть в Markdown: с заголовками, таблицей
+        // и без символов, ломающих разметку.
+        let mut s = Snapshot::new();
+        s.put("окно", "1600×900");
+        s.place("раздел", "Разборы");
+        s.note("прав", "есть");
+        s.grids.push(grid());
+        s.log.push("готово".into());
+        let md = s.markdown();
+        assert!(md.contains("# PWtool: снимок интерфейса"));
+        assert!(md.contains("## Окно"));
+        assert!(md.contains("## Где мы"));
+        assert!(md.contains("## Таблицы"));
+        assert!(md.contains("## Состояние"));
+        assert!(md.contains("## Журнал"));
+        assert!(md.contains("| что | значение |"));
+        assert!(md.contains("1600×900"));
+        assert!(md.contains("готово"));
+        // Вертикальная черта в значении не должна ломать таблицу.
+        s.note("путь", "a|b");
+        let md = s.markdown();
+        assert!(md.contains("a\\|b"), "вертикальная черта экранирована");
     }
 
     #[test]

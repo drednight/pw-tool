@@ -47,7 +47,7 @@
                              истины: истина в pwtool.db)
     История гильдии\      <- выгрузки FactionHistoryData
     Разбор боя\           <- все разборы с меткой времени: *.md, *.csv, *.pdf
-    Снимки\               <- снимки/отчёты
+    Снимки\               <- снимки интерфейса: *.txt, *.json, *.html, *.md, *.pdf
     skills\skills.db      <- база навыков из configs.pck (названия, иконки .sgc)
     skills\skill_names*.csv <- подписи навыков для разбора боя (источник и статус)
   examples\                <- образцы для тестов и примеров запуска
@@ -426,7 +426,7 @@ crates.io. Чтобы ошибка в нём не ждала сборки `.exe`
 теми же сигнатурами — и четыре проверки, которые идут на любой машине:
 
 ```
-sh tools/check-offline.sh        # логика без egui: 187 тестов + проверка JSON
+sh tools/check-offline.sh        # логика без egui: 188 тестов + проверка JSON
 sh tools/check-gui-types.sh      # типы интерфейса против заглушки egui 0.37
 sh tools/check-egui-api.sh       # вызовы egui против настоящих исходников 0.37
 sh tools/check-win-types.sh      # код за #[cfg(windows)] против заглушки windows-sys
