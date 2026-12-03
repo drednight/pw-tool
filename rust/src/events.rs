@@ -89,9 +89,15 @@ pub fn build(dir: &Path) -> Vec<Event> {
         }
     }
 
-    // Чат.
-    let chat_csv = dir.join("Разборы").join("чат_весь.csv");
-    if chat_csv.is_file() {
+    // Чат. Файл извлекается в папку записи (`чат_весь.csv` рядом с
+    // `s2c.bin`); старый путь `Разборы\чат_весь.csv` тоже проверяем.
+    for chat_csv in [
+        dir.join(crate::chatextract::FILE_NAME),
+        dir.join("Разборы").join(crate::chatextract::FILE_NAME),
+    ] {
+        if !chat_csv.is_file() {
+            continue;
+        }
         if let Ok(log) = crate::chat::Log::load(&chat_csv) {
             for m in &log.messages {
                 out.push(Event {
@@ -103,6 +109,7 @@ pub fn build(dir: &Path) -> Vec<Event> {
                 });
             }
         }
+        break;
     }
 
     // Потерянные участки: их видно в потоке, и в ленте они тоже нужны —

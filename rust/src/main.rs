@@ -5,6 +5,8 @@ mod base;
 mod batch;
 mod characters;
 mod chat;
+mod chatwire;
+mod chatextract;
 mod clientlogs;
 mod crypto;
 mod compare;
@@ -191,6 +193,8 @@ fn help() {
   pwtool base fact <вид> <ключ>    показать, из чего сложился факт
   pwtool traffic <папка> [out.csv]  история гильдии прямо в s2c.bin -> CSV
   pwtool damage <папка> [out.csv]   разбор боя по s2c.bin -> CSV
+  pwtool chat <папка> [out.csv]     извлечь чат из s2c.bin -> CSV (чат_весь.csv)
+  pwtool coverage <папка>           пересчитать покрытие разбора записи
   pwtool opcodes <папка>            типы GNET-пакетов и привязка маркеров урона
                                     к конкретным пакетам -> dump\opcodes.*, events.csv
   pwtool reports                   все разборы в PWtool\ одним списком
@@ -343,6 +347,21 @@ fn console(a: &[String]) -> Result<(), String> {
                     );
                 }
             }
+        }
+        Some("coverage") => {
+            let dir = PathBuf::from(a.get(1).map(|s| s.as_str()).unwrap_or("."));
+            let cov = sessions::coverage_in(&dir)
+                .ok_or_else(|| format!("в папке {} нет s2c.bin", dir.display()))?;
+            let (md, csv) = sessions::save_coverage(&dir, &cov)?;
+            println!(
+                "разобрано {:.1}% байт: известные {:.1}%, неизвестные {:.1}%, потеряно {:.1}%",
+                cov.parsed_percent(),
+                cov.known_percent(),
+                cov.unknown_percent(),
+                cov.lost_percent()
+            );
+            println!("{}", md.display());
+            println!("{}", csv.display());
         }
         Some("opcodes") => {
             let dir = PathBuf::from(a.get(1).map(|s| s.as_str()).unwrap_or("."));
@@ -701,6 +720,40 @@ fn console(a: &[String]) -> Result<(), String> {
                     println!("сохранено: {}", f.display());
                 }
             }
+        }
+        Some("chat") => {
+            let dir = PathBuf::from(a.get(1).map(|s| s.as_str()).unwrap_or("result"));
+            let s2c = dir.join("s2c.bin");
+            let bytes = fs::read(&s2c).map_err(|e| format!("{}: {}", s2c.display(), e))?;
+            let lines = chatextract::lines_of(&bytes);
+            if lines.is_empty() {
+                println!("чат не найден: в потоке нет распознанных реплик");
+                return Ok(());
+            }
+            let time_map = chatextract::load_time_map(&dir.join("s2c_time.csv"));
+            let csv = chatextract::to_csv(&lines, &time_map);
+            let out = match a.get(2) {
+                Some(p) => PathBuf::from(p),
+                None => dir.join(chatextract::FILE_NAME),
+            };
+            if let Some(parent) = out.parent() {
+                if !parent.as_os_str().is_empty() {
+                    let _ = fs::create_dir_all(parent);
+                }
+            }
+            fs::write(&out, csv).map_err(|e| format!("{}: {}", out.display(), e))?;
+            let mut by_kind = std::collections::BTreeMap::new();
+            for l in &lines {
+                *by_kind.entry(l.kind).or_insert(0usize) += 1;
+            }
+            println!("реплик: {}", lines.len());
+            for (k, v) in by_kind {
+                println!("  тип {}: {}", k, v);
+            }
+            let authors: std::collections::BTreeSet<&str> =
+                lines.iter().map(|l| l.author.as_str()).filter(|a| !a.is_empty()).collect();
+            println!("авторов: {}", authors.len());
+            println!("{}", out.display());
         }
         Some("damage") => {
             let dir = PathBuf::from(a.get(1).map(|s| s.as_str()).unwrap_or("result"));

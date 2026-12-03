@@ -21,7 +21,7 @@ mkdir -p "$WORK/src" "$WORK/tests"
 # Список модулей без egui: их можно собрать на любой платформе.
 MODULES="crypto net time keys mppc gnet csv fmt characters sqlite base monsters \
 skill_names timeline damage dictfit dump inspect gridlogic tables db integrity recover \
-sessions actions workspace batch compare events export selftest chat setup reports \
+sessions actions workspace batch compare events export selftest chat chatwire chatextract setup reports \
 sidebyside"
 
 {

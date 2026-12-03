@@ -762,9 +762,13 @@ impl App {
         app.client_grid.prefs.height = 420.0;
         app.report_grid.load_layout(&layout, "grid_reports");
         app.report_grid.prefs.height = 380.0;
-        if chat::default_path().exists() {
-            let path = chat::default_path();
-            app.load_chat(&path);
+        // Чат грузится из записей: файл `чат_весь.csv` извлекается рядом
+        // с `s2c.bin`. Старый путь из «Разбора боя» тоже учитывается.
+        for candidate in [chat::default_path(), chat::find_in_sessions()] {
+            if candidate.exists() {
+                app.load_chat(&candidate);
+                break;
+            }
         }
         app.start_monitor();
         app
@@ -6866,6 +6870,9 @@ impl App {
                 }
                 if ui.button("из Разбора боя").clicked() {
                     self.chat_path = chat::default_path().to_string_lossy().into_owned();
+                }
+                if ui.button("из записей").clicked() {
+                    self.chat_path = chat::find_in_sessions().to_string_lossy().into_owned();
                 }
                 let b = egui::Button::new(
                     RichText::new("Загрузить").strong().color(theme::ON_COLOR),

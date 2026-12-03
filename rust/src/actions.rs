@@ -793,6 +793,15 @@ pub fn post_process(dir: &Path) -> PostResult {
                         Err(e) => res.lines.push(format!("покрытие: {}", e)),
                     }
                 }
+                // 3б) чат: `чат_весь.csv` рядом с потоком.
+                let chat_lines = crate::chatextract::extract_to_csv(&dir.join(crate::sessions::S2C));
+                if chat_lines > 0 {
+                    res.lines.push(format!(
+                        "чат: {} реплик ({})",
+                        chat_lines,
+                        dir.join(crate::chatextract::FILE_NAME).display()
+                    ));
+                }
                 // 4) сводка по записи.
                 write_session_report(dir, &dec, seen, count);
                 // 5) общая база: персонажи и гильдии из таблиц, боевые факты

@@ -59,6 +59,21 @@ pub fn default_path() -> PathBuf {
     workspace::damage_out().join("чат_весь.csv")
 }
 
+/// Найти `чат_весь.csv` в записях: новейшая запись с разобранным чатом.
+///
+/// Файл извлекается в папку записи рядом с `s2c.bin`, поэтому искать надо
+/// именно там. Если записей с чатом нет — возвращается путь по умолчанию,
+/// чтобы поле в интерфейсе всё равно было заполнено осмысленным путём.
+pub fn find_in_sessions() -> PathBuf {
+    for s in crate::sessions::list() {
+        let p = s.dir.join(crate::chatextract::FILE_NAME);
+        if p.is_file() {
+            return p;
+        }
+    }
+    default_path()
+}
+
 /// Разделитель «;» с кавычками, как в остальных CSV проекта.
 fn split_row(line: &str) -> Vec<String> {
     let mut out = Vec::new();
