@@ -68,7 +68,7 @@ def _syntax():
     if not have("tree_sitter"):
         raise RuntimeError("tree-sitter не установлен — pip install tree_sitter tree_sitter_rust")
     out = run([sys.executable, str(TOOLS / "check_syntax.py"), str(ROOT / "rust" / "src")])
-    out += run([sys.executable, str(TOOLS / "check_syntax.py"), str(ROOT / "rust" / "setup" / "src")])
+    out += run([sys.executable, str(TOOLS / "check_syntax.py"), str(ROOT / "rust" / "pwcap" / "src")])
     if "ошиб" in out.lower():
         raise RuntimeError(out[:400])
 
@@ -76,7 +76,7 @@ def _syntax():
 @step("ссылки между модулями Rust")
 def _refs():
     out = run([sys.executable, str(TOOLS / "check_rust_refs.py"), str(ROOT / "rust" / "src")])
-    out += run([sys.executable, str(TOOLS / "check_rust_refs.py"), str(ROOT / "rust" / "setup" / "src")])
+    out += run([sys.executable, str(TOOLS / "check_rust_refs.py"), str(ROOT / "rust" / "pwcap" / "src")])
     if "ПРОБЛЕМ" in out:
         raise RuntimeError(out[:600])
 
