@@ -750,30 +750,35 @@ impl App {
                     }
                 }
             }
-            if slot.done && slot.stop.is_some() {
-                // Запись трафика закончилась — снимаем её флаг остановки.
-                self.stop = None;
-            }
             if !slot.closed {
                 keep.push(slot);
             }
         }
         self.jobs = keep;
+        let had_events = !events.is_empty();
         for job in events {
             self.handle_job(job);
         }
-        if events.is_empty() {
+        if !had_events {
             ctx.request_repaint_after(Duration::from_millis(120));
         }
         // «Занято» — значит жива хоть одна фоновая задача. Итог одной задачи
         // не должен снимать занятость другой.
         self.busy = self.jobs.iter().any(|s| !s.done);
+        // Флаг остановки берём из живых задач, а не храним отдельно:
+        // ошибка посторонней задачи не должна убирать кнопку «Остановить»
+        // у идущей записи трафика.
+        self.stop = self
+            .jobs
+            .iter()
+            .filter(|s| !s.done)
+            .filter_map(|s| s.stop.clone())
+            .next();
     }
 
     fn handle_job(&mut self, job: Job) {
         match job {
             Job::Capture { summary, dir } => {
-                self.stop = None;
                 self.busy = false;
                 let live = &summary.live;
                 let verdict = if live.syn > 0 {
@@ -1308,7 +1313,6 @@ impl App {
             }
             Job::Error(e) => {
                 self.busy = false;
-                self.stop = None;
                 self.say(format!("ошибка: {}", e));
             }
         }

@@ -1,0 +1,10 @@
+[package]
+name = "windows-sys"
+version = "0.61.2"
+edition = "2021"
+description = "Заглушка windows-sys для проверки типов без crates.io"
+
+[workspace]
+
+[lib]
+path = "src/lib.rs"

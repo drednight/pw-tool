@@ -1,0 +1,13 @@
+[package]
+name = "probe-check"
+version = "0.1.0"
+edition = "2021"
+description = "Проверка типов для rust/src/probe.rs без egui и crates.io"
+
+[workspace]
+
+[dependencies]
+windows-sys = { path = "../windows-sys-stub" }
+
+[lib]
+path = "src/lib.rs"
