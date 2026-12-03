@@ -430,7 +430,7 @@ crates.io. Чтобы ошибка в нём не ждала сборки `.exe`
 теми же сигнатурами — и четыре проверки, которые идут на любой машине:
 
 ```
-sh tools/check-offline.sh        # логика без egui: 197 тестов + проверка JSON
+sh tools/check-offline.sh        # логика без egui: 198 тестов + проверка JSON
 sh tools/check-gui-types.sh      # типы интерфейса против заглушки egui 0.37
 sh tools/check-egui-api.sh       # вызовы egui против настоящих исходников 0.37
 sh tools/check-win-types.sh      # код за #[cfg(windows)] против заглушки windows-sys
@@ -444,6 +444,17 @@ python3 tools/gui-check/extract.py && (cd tools/gui-check && cargo run)
 | `check-egui-api.sh` | расхождения с настоящим egui 0.37: имя метода **и число аргументов** |
 | `check-win-types.sh` | ошибки в Windows-только коде: трей, одиночный экземпляр, консоль, короткие пути |
 | `tools/gui-check` | гонку фоновых задач интерфейса (код вырезается из `gui.rs` как есть) |
+
+На Windows есть ещё одна проверка — живая, на настоящей машине:
+
+```
+tools\win-live-check.cmd
+```
+
+Она собирает release и dev, запускает `pwtool check`, ищет в записях
+`live.log` с пойманным токеном `0x451` (вход на игровой сервер),
+проверяет базу и снимок окна. Всё, что видно только глазами (вёрстка
+относительно `docs\mockup.html`, попадание курсора), остаётся на человека.
 
 Подробности — в `tools/gui-stub/README.md` и `tools/win-check/README.md`.
 

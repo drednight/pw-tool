@@ -597,6 +597,19 @@ fn console(a: &[String]) -> Result<(), String> {
             );
             println!("  папка программы: {}", actions::app_dir().display());
             println!("  папка PWtool:    {}", workspace::root_text());
+            // Пойман ли вход на игровой сервер (токен 0x451). Он открывается
+            // при переходах между картами, поэтому запись без переходов его
+            // не содержит — и это не поломка.
+            let rec = workspace::recordings();
+            let caught = setup::token_caught(&rec);
+            println!(
+                "  токен 0x451 (вход на игровой сервер): {}",
+                if caught {
+                    "пойман"
+                } else {
+                    "не пойман — сделайте запись с переходом между картами"
+                }
+            );
             let p = probe::self_check();
             println!(
                 "  probe: пресет {} · цепочки игроков {} / мобов {} · счётчик {}",

@@ -16,7 +16,11 @@
   7. офлайн-тесты логики (нужен cargo);
   8. типы интерфейса против заглушки egui 0.37 (нужен cargo);
   9. гонка фоновых задач интерфейса (нужен cargo);
- 10. Windows-только код против заглушки windows-sys (нужен cargo).
+ 10. Windows-только код против заглушки windows-sys (нужен cargo);
+ 11. макет интерфейса: палитра из theme.rs, меню и вкладки — из gui.rs,
+     шаги мастера — из setup.rs;
+ 12. живая проверка Windows согласована с программой: те же метка токена
+     и имена снимков.
 """
 
 import csv
@@ -166,6 +170,45 @@ def _py():
 
     if not compileall.compile_dir(str(TOOLS), quiet=1, force=True):
         raise RuntimeError("есть файл с синтаксической ошибкой")
+
+
+@step("живая проверка Windows согласована с программой")
+def _live():
+    """Скрипт живой проверки должен знать те же строки, что и программа.
+
+    Иначе он будет проверять то, чего в программе уже нет: метка токена
+    переехала, снимок стал называться иначе — и проверка молча врала бы.
+    """
+    import re
+
+    live = TOOLS / "win-live-check.py"
+    if not live.exists():
+        raise RuntimeError("нет tools/win-live-check.py")
+    text = live.read_text(encoding="utf-8")
+
+    setup = (ROOT / "rust" / "src" / "setup.rs").read_text(encoding="utf-8")
+    m = re.search(r'pub const TOKEN_MARK: &str = "([^"]+)"', setup)
+    if not m:
+        raise RuntimeError("в setup.rs нет TOKEN_MARK")
+    if m.group(1) not in text:
+        raise RuntimeError(
+            f"метка токена в программе — «{m.group(1)}», а в живой проверке другой"
+        )
+
+    gui = (ROOT / "rust" / "src" / "gui.rs").read_text(encoding="utf-8")
+    for name in ("последний.md", "последний.txt", "последний.json"):
+        if name not in text:
+            raise RuntimeError(f"в живой проверке нет снимка {name}")
+    # В программе имя собирается из расширения: `последний.{ext}`.
+    for ext in ("md", "txt", "json"):
+        if f'("{ext}"' not in gui:
+            raise RuntimeError(f"в gui.rs нет снимка с расширением {ext}")
+
+    cmd = TOOLS / "win-live-check.cmd"
+    if not cmd.exists():
+        raise RuntimeError("нет tools/win-live-check.cmd")
+    if "win-live-check.py" not in cmd.read_text(encoding="utf-8"):
+        raise RuntimeError("win-live-check.cmd не вызывает win-live-check.py")
 
 
 @step("PDF из Markdown (tools/md_to_pdf.py)")
@@ -397,6 +440,7 @@ def main():
     _py()
     _pdf()
     _icon()
+    _live()
     _offline()
     _gui_types()
     _gui_jobs()

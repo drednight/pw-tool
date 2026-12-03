@@ -294,6 +294,18 @@ pub fn keep_selection(
     next.iter().position(|r| r == row)
 }
 
+/// Ключ объекта по выделенной строке.
+///
+/// Индекс выделения — это номер строки в исходной таблице, до фильтра и
+/// сортировки: таблица показывает строки в отфильтрованном и отсортированном
+/// порядке, но нумерует их по-прежнему. Поэтому ключ объекта ищется по тому
+/// же номеру, и «история объекта» открывает именно ту строку, которую
+/// видно на экране.
+pub fn selected_key<T: Clone>(keys: &[T], selected: Option<usize>) -> Option<T> {
+    let i = selected?;
+    keys.get(i).cloned()
+}
+
 /// Собрать план показа таблицы.
 pub fn plan(
     rows: &[Vec<String>],
@@ -485,6 +497,38 @@ mod tests {
         let prev = vec![vec!["a".to_string()]];
         let next = vec![vec!["a2".to_string()]];
         assert_eq!(keep_selection(&prev, Some(0), &next), None);
+    }
+
+    #[test]
+    fn drill_down_keeps_the_object_after_filter_and_sort() {
+        let rows = vec![
+            vec!["Альфа".to_string(), "30".to_string()],
+            vec!["Бета".to_string(), "10".to_string()],
+            vec!["Гамма".to_string(), "20".to_string()],
+        ];
+        // Ключи идут в том же порядке, что и строки.
+        let keys = vec!["альфа", "бета", "гамма"];
+        let prefs = prefs_with(2);
+        let numeric = vec![false, true];
+
+        // Без сортировки порядок исходный.
+        let p = plan(&rows, &prefs, "", None, false, &numeric, false);
+        assert_eq!(p.rows, vec![0, 1, 2]);
+
+        // Сортировка по числу меняет видимый порядок, но номера строк —
+        // те же исходные, по ним и ищется ключ.
+        let p = plan(&rows, &prefs, "", Some(1), false, &numeric, false);
+        assert_eq!(p.rows, vec![1, 2, 0]);
+        assert_eq!(selected_key(&keys, Some(p.rows[0])), Some("бета"));
+        assert_eq!(selected_key(&keys, Some(p.rows[2])), Some("альфа"));
+
+        // Фильтр оставляет одну строку — ключ тот же.
+        let p = plan(&rows, &prefs, "гамма", Some(1), false, &numeric, false);
+        assert_eq!(p.rows, vec![2]);
+        assert_eq!(selected_key(&keys, Some(p.rows[0])), Some("гамма"));
+
+        // Нет выделения — нет и ключа.
+        assert_eq!(selected_key(&keys, None), None);
     }
 
     #[test]

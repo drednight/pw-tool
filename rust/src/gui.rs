@@ -7344,10 +7344,8 @@ impl App {
             // Выделение — это индекс исходной строки (до фильтра и
             // сортировки), и `base_keys` записан в том же порядке,
             // поэтому ключ достаётся верно при любом виде таблицы.
-            let picked = self
-                .base_grid
-                .selected
-                .and_then(|i| self.base_keys.get(i).cloned());
+            let picked =
+                crate::gridlogic::selected_key(&self.base_keys, self.base_grid.selected);
             if let Some((entity, key)) = picked {
                 let hist = self
                     .base_store
