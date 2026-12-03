@@ -203,6 +203,8 @@ pub fn dump_stream(
     types: &mut BTreeMap<String, BTreeMap<u32, usize>>,
     markers_csv: &mut String,
     ticks_csv: &mut String,
+    objects_csv: &mut String,
+    attrs_csv: &mut String,
 ) {
     for (stream, buf) in [("s2c", s2c), ("c2s", c2s)] {
         let scan = gnet::scan(buf);
@@ -271,6 +273,85 @@ pub fn dump_stream(
                 ));
             }
         }
+        // Таблицы пар и списки объектов (типы 6319, 6313, 6320, 6322, 6311).
+        for p in &scan.packets {
+            let body = &buf[p.body..p.body + p.len];
+            match p.kind {
+                crate::objtab::T_CLIENT_TABLE => {
+                    if let Some(pairs) = crate::objtab::parse_client_table(body) {
+                        for (i, pr) in pairs.iter().enumerate() {
+                            objects_csv.push_str(&format!(
+                                "{};{};{};пара;{};{};{};;;;\n",
+                                csv(stream_name),
+                                stream,
+                                p.offset,
+                                i,
+                                pr.id,
+                                pr.value
+                            ));
+                        }
+                    }
+                }
+                crate::objtab::T_SERVER_TABLE => {
+                    if let Some(pairs) = crate::objtab::parse_server_table(body, None) {
+                        for (i, pr) in pairs.iter().enumerate() {
+                            objects_csv.push_str(&format!(
+                                "{};{};{};пара;{};{};{};;;;\n",
+                                csv(stream_name),
+                                stream,
+                                p.offset,
+                                i,
+                                pr.id,
+                                pr.value
+                            ));
+                        }
+                    }
+                }
+                crate::objtab::T_OBJECT_LIST
+                | crate::objtab::T_OBJECT_MARK
+                | crate::objtab::T_OBJECT_SCENE => {
+                    let entries = if p.kind == crate::objtab::T_OBJECT_SCENE {
+                        crate::objtab::parse_object_scene(body)
+                    } else {
+                        crate::objtab::parse_object_list(body)
+                    };
+                    if let Some(entries) = entries {
+                        for (i, e) in entries.iter().enumerate() {
+                            objects_csv.push_str(&format!(
+                                "{};{};{};объект;{};{};{};{};{};{}\n",
+                                csv(stream_name),
+                                stream,
+                                p.offset,
+                                i,
+                                e.id,
+                                e.value,
+                                e.object_id,
+                                e.field12,
+                                e.mark
+                            ));
+                        }
+                    }
+                }
+                851 => {
+                    if let Some(crate::fixed::Content::Attributes { items, .. }) =
+                        crate::fixed::parse(851, body, None)
+                    {
+                        for a in items.iter() {
+                            attrs_csv.push_str(&format!(
+                                "{};{};{};{};{};{}\n",
+                                csv(stream_name),
+                                stream,
+                                p.offset,
+                                a.index,
+                                a.kind,
+                                a.value
+                            ));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         let _ = out;
     }
 }
@@ -286,6 +367,9 @@ pub fn dump(dir: &Path, s2c: &[u8], c2s: &[u8]) -> Result<std::path::PathBuf, St
     let mut types: BTreeMap<String, BTreeMap<u32, usize>> = BTreeMap::new();
     let mut markers_csv = String::from("connection;stream;marker;offset;head_hex\n");
     let mut ticks_csv = String::from("connection;stream;offset;records;tick;tick_unwrapped;mark;middle\n");
+    let mut objects_csv =
+        String::from("connection;stream;offset;kind;index;id;value;object_id;field12;mark\n");
+    let mut attrs_csv = String::from("connection;stream;offset;index;kind;value\n");
 
     // основная сессия
     let mut sink = String::new();
@@ -298,6 +382,8 @@ pub fn dump(dir: &Path, s2c: &[u8], c2s: &[u8]) -> Result<std::path::PathBuf, St
         &mut types,
         &mut markers_csv,
         &mut ticks_csv,
+        &mut objects_csv,
+        &mut attrs_csv,
     );
 
     // каждое соединение
@@ -324,6 +410,8 @@ pub fn dump(dir: &Path, s2c: &[u8], c2s: &[u8]) -> Result<std::path::PathBuf, St
                 &mut types,
                 &mut markers_csv,
                 &mut ticks_csv,
+                &mut objects_csv,
+                &mut attrs_csv,
             );
         }
     }
@@ -331,6 +419,8 @@ pub fn dump(dir: &Path, s2c: &[u8], c2s: &[u8]) -> Result<std::path::PathBuf, St
     fs::write(out.join("gnet_packets.csv"), packets_csv).map_err(|e| e.to_string())?;
     fs::write(out.join("markers.csv"), markers_csv).map_err(|e| e.to_string())?;
     fs::write(out.join("ticks.csv"), ticks_csv).map_err(|e| e.to_string())?;
+    fs::write(out.join("objects.csv"), objects_csv).map_err(|e| e.to_string())?;
+    fs::write(out.join("attrs.csv"), attrs_csv).map_err(|e| e.to_string())?;
 
     let mut types_csv = String::from("connection;stream;type;count;known;name\n");
     for (key, map) in &types {
@@ -483,6 +573,10 @@ s2c.bin={S2C} байт, c2s.bin={C2S} байт.
 - `gnet_types.csv` — гистограмма типов
 - `markers.csv` — все вхождения известных маркеров
 - `ticks.csv` — счётчик времени сервера по каждому пакету типа 3118
+- `objects.csv` — разобранные таблицы пар и списки объектов (типы 6319, 6313,
+  6320, 6322, 6311): по строке на пару или на объект, с полями id, value,
+  object_id, field12, mark
+- `attrs.csv` — записи списка типа 851 (по строке на запись: номер, вид, значение)
 - `strings_utf16.txt`, `strings_ascii.txt` — строки со смещениями
 
 ## Что НЕ разобрано (честно)
@@ -506,3 +600,145 @@ CSV (`;`, UTF-8 BOM, как `clan.csv`), смещения `offset`, стабил
 (`role_id`, `ID` гильдии, `0x…` объектов, `ident`, `session 092c7981…`).
 Пришли найденные `head_hex`/фрагменты `s2c.bin` — разберём и занесём.
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    /// Корень репозитория: переменная нужна проверяющему крейту, который
+    /// собирает эти же файлы из другого места.
+    fn repo_root() -> PathBuf {
+        if let Ok(dir) = std::env::var("PWTOOL_REPO") {
+            return PathBuf::from(dir);
+        }
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_default()
+    }
+
+    fn capture(rel: &str) -> Option<Vec<u8>> {
+        let path = repo_root().join(rel);
+        if !path.exists() {
+            return None;
+        }
+        fs::read(path).ok()
+    }
+
+    /// Прогнать разбор главной записи и вернуть собранные таблицы.
+    ///
+    /// Заголовки добавляются здесь же — как это делает `dump`, — чтобы
+    /// содержимое совпадало с файлом на диске.
+    fn run(s2c: &[u8], c2s: &[u8]) -> (String, String) {
+        let mut packets = String::new();
+        let mut types: BTreeMap<String, BTreeMap<u32, usize>> = BTreeMap::new();
+        let mut markers = String::new();
+        let mut ticks = String::new();
+        let mut objects =
+            String::from("connection;stream;offset;kind;index;id;value;object_id;field12;mark\n");
+        let mut attrs = String::from("connection;stream;offset;index;kind;value\n");
+        let mut sink = String::new();
+        dump_stream(
+            s2c,
+            c2s,
+            "main",
+            &mut sink,
+            &mut packets,
+            &mut types,
+            &mut markers,
+            &mut ticks,
+            &mut objects,
+            &mut attrs,
+        );
+        (objects, attrs)
+    }
+
+    /// Настоящая запись: 125 объектов и 150 пар — ровно столько, сколько
+    /// даёт независимый подсчёт по сырым байтам.
+    #[test]
+    fn real_capture_object_table_is_complete() {
+        let (Some(s2c), Some(c2s)) = (
+            capture("PWtool/Записи/2026-12-03_16-18-06/s2c.bin"),
+            capture("PWtool/Записи/2026-12-03_16-18-06/c2s.bin"),
+        ) else {
+            return;
+        };
+        let (objects, attrs) = run(&s2c, &c2s);
+        let rows: Vec<&str> = objects.lines().skip(1).filter(|l| !l.is_empty()).collect();
+        let objs = rows.iter().filter(|l| l.contains(";объект;")).count();
+        let pairs = rows.iter().filter(|l| l.contains(";пара;")).count();
+        assert_eq!(objs, 125, "объектов в objects.csv: {}", objs);
+        assert_eq!(pairs, 150, "пар в objects.csv: {}", pairs);
+        // Записи списка 851: 52 на пакет.
+        let arows: Vec<&str> = attrs.lines().skip(1).filter(|l| !l.is_empty()).collect();
+        assert_eq!(arows.len(), 52, "записей в attrs.csv: {}", arows.len());
+    }
+
+    /// Настоящая запись: пары из ответа 6313 — это запрос 6319 наоборот.
+    /// Проверяем прямо на собранных таблицах.
+    #[test]
+    fn real_capture_reply_is_reversed_request() {
+        let (Some(s2c), Some(c2s)) = (
+            capture("PWtool/Записи/2026-12-03_16-18-06/s2c.bin"),
+            capture("PWtool/Записи/2026-12-03_16-18-06/c2s.bin"),
+        ) else {
+            return;
+        };
+        let requests: Vec<Vec<crate::objtab::Pair>> = crate::gnet::scan(&c2s)
+            .packets
+            .iter()
+            .filter(|p| p.kind == crate::objtab::T_CLIENT_TABLE)
+            .map(|p| {
+                crate::objtab::parse_client_table(&c2s[p.body..p.body + p.len])
+                    .expect("запрос должен разбираться")
+            })
+            .collect();
+        let replies: Vec<Vec<crate::objtab::Pair>> = crate::gnet::scan(&s2c)
+            .packets
+            .iter()
+            .filter(|p| p.kind == crate::objtab::T_SERVER_TABLE)
+            .map(|p| {
+                crate::objtab::parse_server_table(&s2c[p.body..p.body + p.len], None)
+                    .expect("ответ должен разбираться")
+            })
+            .collect();
+        assert_eq!(requests.len(), replies.len());
+        for (req, rep) in requests.iter().zip(replies.iter()) {
+            assert!(
+                crate::objtab::reply_is_reversed_request(rep, req),
+                "хвост ответа должен быть развёрнутым запросом"
+            );
+        }
+        // Во втором обмене сервер добавил 22 строки сверху.
+        assert_eq!(replies[1].len() - requests[1].len(), 22);
+    }
+
+    /// Настоящая запись: идентификаторы объектов в списках начинаются с 0x6b
+    /// (кроме одной записи типа 6311 — у неё он нулевой).
+    #[test]
+    fn real_capture_object_ids_share_prefix() {
+        let Some(s2c) = capture("PWtool/Записи/2026-12-03_16-18-06/s2c.bin") else {
+            return;
+        };
+        let (objects, _) = run(&s2c, &[]);
+        let mut with_prefix = 0usize;
+        let mut zero = 0usize;
+        for line in objects.lines().skip(1) {
+            if !line.contains(";объект;") {
+                continue;
+            }
+            let cols: Vec<&str> = line.split(';').collect();
+            let oid: u32 = cols[7].parse().expect("object_id");
+            if oid >> 24 == 0x6b {
+                with_prefix += 1;
+            }
+            if oid == 0 {
+                zero += 1;
+            }
+        }
+        assert_eq!(with_prefix, 124, "с префиксом 6b: {}", with_prefix);
+        assert_eq!(zero, 1, "с нулевым идентификатором: {}", zero);
+    }
+}
