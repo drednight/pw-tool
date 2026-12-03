@@ -117,10 +117,11 @@ impl Session {
     /// длину открытой части — и подбор сдвига никогда не сойдётся.
     pub fn encrypted_server_stream(&self) -> Vec<u8> {
         let sv = self.server_chunks();
-        let start = enc_server_start(&sv);
+        let buf: Vec<u8> = sv.iter().flat_map(|(_, d, _)| d.iter().copied()).collect();
+        let prefix = server_plain_prefix(&buf);
         let mut out = Vec::new();
-        for (_, data, _) in &sv[start..] {
-            out.extend_from_slice(data);
+        for (_, d, _) in encrypted_chunks(&sv, prefix) {
+            out.extend_from_slice(&d);
         }
         out
     }
@@ -131,10 +132,11 @@ impl Session {
     /// `0x451`) не зашифрована, RC4 начинается со следующей.
     pub fn encrypted_client_stream(&self) -> Vec<u8> {
         let cli = self.client_chunks();
-        let start = enc_client_start(&cli);
+        let buf: Vec<u8> = cli.iter().flat_map(|(_, p)| p.iter().copied()).collect();
+        let prefix = client_plain_prefix(&buf);
         let mut out = Vec::new();
-        for (_, data) in &cli[start..] {
-            out.extend_from_slice(data);
+        for (_, d) in encrypted_client_chunks(&cli, prefix) {
+            out.extend_from_slice(&d);
         }
         out
     }
@@ -209,22 +211,35 @@ impl Session {
         if cli.len() < 2 || sv.len() < 2 {
             return Err(HANDSHAKE.into());
         }
-        let first = &cli[0].1;
-        if first.len() < 13 {
+        // Логин и приветствие могут быть разбиты на несколько TCP-чанков,
+        // поэтому работаем со склеенным потоком, а не с первым чанком.
+        let cli_buf: Vec<u8> = cli.iter().flat_map(|(_, p)| p.iter().copied()).collect();
+        let sv_buf: Vec<u8> = sv.iter().flat_map(|(_, d, _)| d.iter().copied()).collect();
+        let first = &cli_buf;
+        // Логин всегда начинается с `03 41`. Без этой проверки поток,
+        // начатый с середины соединения, ошибочно принимался за логин:
+        // `l_id` брался из случайного байта, а дальше «всё сходилось».
+        if first.len() < 13 || first[0] != 0x03 || first[1] != 0x41 {
             return Err(HANDSHAKE.into());
         }
-        let l1 = first[12] as usize;
-        if 13 + l1 > first.len() || l1 == 0 {
+        // `03 41 <l_ident> <ident> <l_resp> <resp> 02 04 ff ff ff ff`
+        let l_id = first[2] as usize;
+        if l_id == 0 || 3 + l_id >= first.len() {
             return Err(HANDSHAKE.into());
         }
-        let ident = &first[3..12];
-        let resp = &first[13..13 + l1];
-        if sv[1].1.len() < 19 {
+        let l1 = first[3 + l_id] as usize;
+        if l1 == 0 || 4 + l_id + l1 > first.len() {
             return Err(HANDSHAKE.into());
         }
-        // srand лежит в служебной сообщении `02 12 10 <srand>` (conn-style login),
-        // либо в начале зашифрованного потока. Пробуем классический вариант.
-        let srand = &sv[1].1[3..19];
+        let ident = &first[3..3 + l_id];
+        let resp = &first[4 + l_id..4 + l_id + l1];
+        // srand лежит в служебном сообщении `02 12 10 <srand>`: либо сразу
+        // после приветствия `01 3c ...`, либо само по себе (запись началась
+        // с середины соединения, приветствия в ней нет).
+        let Some(soff) = srand_offset(&sv_buf) else {
+            return Err(HANDSHAKE.into());
+        };
+        let srand = &sv_buf[soff + 3..soff + 19];
 
         let mut msg = Vec::with_capacity(resp.len() + srand.len());
         msg.extend_from_slice(resp);
@@ -232,8 +247,8 @@ impl Session {
         let key_c = hmac_md5(ident, &msg);
         let mut c2s = Vec::new();
         let mut rc = Rc4::new(&key_c);
-        for (_, p) in &cli[1..] {
-            c2s.extend_from_slice(&rc.crypt(p));
+        for (_, p) in encrypted_client_chunks(&cli, client_plain_prefix(&cli_buf)) {
+            c2s.extend_from_slice(&rc.crypt(&p));
         }
         if c2s.len() < 19 {
             return Err("короткий расшифрованный клиентский поток".into());
@@ -252,10 +267,10 @@ impl Session {
         // каждый чанк отдельно, после первого разорванного блока поток
         // сбивается — и молча, без сообщения об ошибке.
         let mut dec = mppc::Stream::new();
-        for (_, c, ts) in &sv[2..] {
-            let d = rc.crypt(c);
+        for (_, c, ts) in encrypted_chunks(sv, server_plain_prefix(&sv_buf)) {
+            let d = rc.crypt(&c);
             dec.push(&d);
-            time_map.push((dec.out.len(), *ts));
+            time_map.push((dec.out.len(), ts));
         }
         let s2c = dec.out;
         let blocks = dec.st.blocks;
@@ -316,15 +331,19 @@ impl Session {
         // Где начинается зашифрованный поток сервера:
         // sv[0] = открытый hello(62); дальше возможна открытая `02 12 10 srand`;
         // зашифрованное — после. conn-style login: sv[2]; игровой сервер: sv[1].
-        let enc_srv = enc_server_start(sv);
-        let srv_enc = &sv[enc_srv..];
+        // Открытая часть считается в БАЙТАХ, а не чанками: приветствие и
+        // `02 12 10` могут лежать в одном TCP-чанке с зашифрованными данными.
+        let sv_buf: Vec<u8> = sv.iter().flat_map(|(_, d, _)| d.iter().copied()).collect();
+        let srv_enc = encrypted_chunks(sv, server_plain_prefix(&sv_buf));
         let Some((srv_base, _, _)) = srv_enc.first() else {
             return Err("нет зашифрованных данных от сервера".into());
         };
 
         // Клиентский зашифрованный поток начинается после открытой первой посылки.
-        let enc_cli = enc_client_start(&cli);
-        let cli_enc = &cli[enc_cli..];
+        // Клиентский зашифрованный поток начинается после открытой посылки:
+        // логина `03 41...` или токена `0x451`.
+        let cli_buf: Vec<u8> = cli.iter().flat_map(|(_, p)| p.iter().copied()).collect();
+        let cli_enc = encrypted_client_chunks(&cli, client_plain_prefix(&cli_buf));
         let Some((cli_base, _)) = cli_enc.first() else {
             return Err("нет зашифрованных данных от клиента".into());
         };
@@ -353,7 +372,7 @@ impl Session {
         // Чанки разбираются ПОДРЯД, одним потоком MPPC: блок может не
         // поместиться в один TCP-чанк, и его хвост переезжает дальше.
         let mut dec = mppc::Stream::new();
-        for (_, c, ts) in srv_enc {
+        for (_, c, ts) in &srv_enc {
             let d = rc.crypt(c);
             dec.push(&d);
             time_map.push((dec.out.len(), *ts));
@@ -385,7 +404,7 @@ impl Session {
         let mut rc = Rc4::new(&key.key_c);
         rc.skip(skip_c);
         let mut c2s = Vec::new();
-        for (_, p) in cli_enc {
+        for (_, p) in &cli_enc {
             c2s.extend_from_slice(&rc.crypt(p));
         }
         let mode = match align {
@@ -475,23 +494,24 @@ enum Align {
 }
 
 /// Индекс первого зашифрованного серверного чанка.
-fn enc_server_start(sv: &[(u32, Vec<u8>, f64)]) -> usize {
-    if sv.is_empty() {
-        return 0;
+fn hello_len(buf: &[u8]) -> Option<usize> {
+    if buf.len() < 26 || buf[0] != 0x01 || buf[1] != 0x3c || buf[2] != 0x10 {
+        return None;
     }
-    let hello = &sv[0].1;
-    let is_hello = hello.len() >= 4 && hello[0] == 1 && hello[1] == 0x3c;
-    if !is_hello {
-        return 0;
+    // 19 байт заголовка (`01 3c 10 | <4 id> | <4 нуля> | <8 random>`)
+    // и 5 байт `00 01 08 08 00`.
+    if buf[19] != 0x00 || buf[20] != 0x01 || buf[21] != 0x08 || buf[22] != 0x08 || buf[23] != 0x00 {
+        return None;
     }
-    if sv.len() >= 2 {
-        let s = &sv[1].1;
-        // открытая служебная `02 12 10 <srand16>`
-        if s.len() >= 4 && s[0] == 2 && s[2] == 0x10 {
-            return 2;
-        }
+    // Дальше ASCII-строка (соль сервера, начинается с `#`), потом `00 00`.
+    let mut end = 24;
+    while end < buf.len() && buf[end] >= 0x20 && buf[end] < 0x7f {
+        end += 1;
     }
-    1
+    if end < 32 || end + 2 > buf.len() || buf[end] != 0x00 || buf[end + 1] != 0x00 {
+        return None;
+    }
+    Some(end + 2)
 }
 
 /// Индекс первого зашифрованного клиентского чанка.
@@ -499,15 +519,83 @@ fn enc_server_start(sv: &[(u32, Vec<u8>, f64)]) -> usize {
 /// Если первая посылка открытая — её не считаем: рукопожатие `03 41...` /
 /// `02...` (login) либо токен `0x451` (игровой сервер). Если запись начата
 /// посреди соединения, первый чанк уже зашифрован → 0.
-fn enc_client_start(cli: &[(u32, Vec<u8>)]) -> usize {
-    let Some((_, f)) = cli.first() else { return 0 };
-    let plaintext_token = f.len() >= 2 && f[0] == 0x84 && f[1] == 0x51; // `0x451` игровой сервер
-    let plaintext_handshake = !f.is_empty() && (f[0] == 0x03 || f[0] == 0x02); // login `03 41` / `02`
-    if plaintext_token || plaintext_handshake {
-        1
-    } else {
-        0
+fn client_plain_prefix(buf: &[u8]) -> usize {
+    if buf.len() >= 3 && buf[0] == 0x84 && buf[1] == 0x51 {
+        return 3 + buf[2] as usize;
     }
+    if buf.len() >= 4 && buf[0] == 0x03 && buf[1] == 0x41 {
+        let l_id = buf[2] as usize;
+        let l_resp_at = 3 + l_id;
+        if buf.len() > l_resp_at {
+            let end = l_resp_at + 1 + buf[l_resp_at] as usize;
+            // После `resp` клиент шлёт служебный пакет `02 04 ff ff ff ff`
+            // (тип 2, длина 4) — он открытый. Проверяем его целиком: если
+            // хвоста нет, зашифрованная часть начинается сразу после `resp`.
+            if buf.len() >= end + 6
+                && buf[end] == 0x02
+                && buf[end + 1] == 0x04
+                && buf[end + 2..end + 6] == [0xff; 4]
+            {
+                return end + 6;
+            }
+            return end;
+        }
+    }
+    0
+}
+
+fn server_plain_prefix(buf: &[u8]) -> usize {
+    let mut n = hello_len(buf).unwrap_or(0);
+    if buf.len() >= n + 20 && buf[n] == 0x02 && buf[n + 1] == 0x12 && buf[n + 2] == 0x10 {
+        n += 20;
+    }
+    n
+}
+
+fn srand_offset(buf: &[u8]) -> Option<usize> {
+    let base = hello_len(buf).unwrap_or(0);
+    if buf.len() >= base + 20 && buf[base] == 0x02 && buf[base + 1] == 0x12 && buf[base + 2] == 0x10 {
+        Some(base)
+    } else {
+        None
+    }
+}
+
+fn encrypted_chunks(
+    chunks: &[(u32, Vec<u8>, f64)],
+    prefix: usize,
+) -> Vec<(u32, Vec<u8>, f64)> {
+    let mut out = Vec::new();
+    let mut left = prefix;
+    for (seq, d, ts) in chunks {
+        if left >= d.len() {
+            left -= d.len();
+            continue;
+        }
+        let s = left;
+        left = 0;
+        let mut nd = d.clone();
+        nd.drain(..s);
+        out.push((seq.wrapping_add(s as u32), nd, *ts));
+    }
+    out
+}
+
+fn encrypted_client_chunks(chunks: &[(u32, Vec<u8>)], prefix: usize) -> Vec<(u32, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut left = prefix;
+    for (seq, d) in chunks {
+        if left >= d.len() {
+            left -= d.len();
+            continue;
+        }
+        let s = left;
+        left = 0;
+        let mut nd = d.clone();
+        nd.drain(..s);
+        out.push((seq.wrapping_add(s as u32), nd));
+    }
+    out
 }
 
 fn hex(b: &[u8]) -> String {
@@ -1032,6 +1120,165 @@ mod tests {
         let p = verify(&buf);
         assert_eq!(p.magic, 0);
         assert!(!p.is_real());
+    }
+
+    // ---------------------------------------------------------------- открытая часть
+
+    /// Приветствие сервера из реальной записи (62 байта).
+    fn hello() -> Vec<u8> {
+        let mut v = vec![0x01, 0x3c, 0x10];
+        v.extend_from_slice(&[0x2d, 0x00, 0x00, 0xc0]);
+        v.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
+        v.extend_from_slice(&[0x87, 0xba, 0xfc, 0x76, 0x2c, 0xae, 0x72, 0xa7]);
+        v.extend_from_slice(&[0x00, 0x01, 0x08, 0x08, 0x00]);
+        v.extend_from_slice(b"#30000263f56a71582569bb6cfe69bb6d0ez");
+        v.extend_from_slice(&[0x00, 0x00]);
+        v
+    }
+
+    #[test]
+    fn hello_is_62_bytes() {
+        let h = hello();
+        assert_eq!(h.len(), 62);
+        assert_eq!(hello_len(&h), Some(62));
+        // Обрезанное приветствие не опознаётся.
+        assert_eq!(hello_len(&h[..40]), None);
+    }
+
+    #[test]
+    fn server_prefix_counts_hello_and_srand() {
+        // Только приветствие — зашифрованная часть с него.
+        let mut buf = hello();
+        buf.extend_from_slice(&[0xAA; 10]);
+        assert_eq!(server_plain_prefix(&buf), 62);
+
+        // Приветствие + служебное `02 12 10 <srand16> <x>`.
+        let mut buf = hello();
+        buf.extend_from_slice(&[0x02, 0x12, 0x10]);
+        buf.extend_from_slice(&[0x11; 16]);
+        buf.push(0x25);
+        buf.extend_from_slice(&[0xAA; 10]);
+        assert_eq!(server_plain_prefix(&buf), 82);
+        assert_eq!(srand_offset(&buf), Some(62));
+
+        // Запись началась с середины соединения: приветствия нет.
+        let mut buf = vec![0x02, 0x12, 0x10];
+        buf.extend_from_slice(&[0x11; 16]);
+        buf.push(0x25);
+        buf.extend_from_slice(&[0xAA; 10]);
+        assert_eq!(server_plain_prefix(&buf), 20);
+        assert_eq!(srand_offset(&buf), Some(0));
+    }
+
+    #[test]
+    fn client_prefix_understands_token_and_login() {
+        // Токен `0x451`: `84 51 <len> <len байт>`.
+        let mut buf = vec![0x84, 0x51, 0x2e];
+        buf.extend_from_slice(&[0x00; 46]);
+        buf.extend_from_slice(&[0xAA; 10]);
+        assert_eq!(client_plain_prefix(&buf), 49);
+
+        // Классический логин: 67 байт.
+        let mut buf = vec![0x03, 0x41, 0x09];
+        buf.extend_from_slice(b"153909633");
+        buf.push(0x30);
+        buf.extend_from_slice(b"0123456789abcdef0123456789abcdef0123456789abcdef");
+        buf.extend_from_slice(&[0x02, 0x04, 0xff, 0xff, 0xff, 0xff]);
+        buf.extend_from_slice(&[0xAA; 10]);
+        assert_eq!(client_plain_prefix(&buf), 67);
+
+        // Начало с середины соединения — открытой части нет.
+        assert_eq!(client_plain_prefix(&[0xaf, 0xdc, 0xe3, 0x7b]), 0);
+
+        // Без служебного хвоста `02 04 ff ff ff ff` открытая часть обрывается
+        // сразу после `resp`.
+        let mut buf = vec![0x03, 0x41, 0x09];
+        buf.extend_from_slice(b"153909633");
+        buf.push(0x30);
+        buf.extend_from_slice(b"0123456789abcdef0123456789abcdef0123456789abcdef");
+        assert_eq!(client_plain_prefix(&buf), 61);
+        buf.extend_from_slice(&[0x02, 0x04, 0xff, 0xff, 0xff, 0xff]);
+        assert_eq!(client_plain_prefix(&buf), 67);
+        // Неправильный хвост хвостом не считается.
+        buf[61] = 0x03;
+        assert_eq!(client_plain_prefix(&buf), 61);
+    }
+
+    #[test]
+    fn encrypted_chunks_cut_the_plain_part_bytewise() {
+        // Открытая часть заканчивается ПОСЕРЕДИНЕ чанка — так бывает, когда
+        // заголовок и зашифрованные данные попали в один TCP-сегмент.
+        let chunks: Vec<(u32, Vec<u8>, f64)> = vec![
+            (100, vec![0x01, 0x02, 0x03, 0x04, 0x05], 1.0),
+            (105, vec![0x06, 0x07], 2.0),
+        ];
+        let enc = encrypted_chunks(&chunks, 3);
+        assert_eq!(enc.len(), 2);
+        assert_eq!(enc[0].0, 103);
+        assert_eq!(enc[0].1, vec![0x04, 0x05]);
+        assert_eq!(enc[1].0, 105);
+        assert_eq!(enc[1].1, vec![0x06, 0x07]);
+
+        let cli: Vec<(u32, Vec<u8>)> = vec![
+            (10, vec![0xAA; 49]),
+            (59, vec![0xBB, 0xCC]),
+        ];
+        let enc = encrypted_client_chunks(&cli, 49);
+        assert_eq!(enc.len(), 1);
+        assert_eq!(enc[0].0, 59);
+        assert_eq!(enc[0].1, vec![0xBB, 0xCC]);
+    }
+
+    #[test]
+    fn session_skips_open_token_header() {
+        // Режим `0x451`: 49 байт открытого заголовка, дальше зашифрованное.
+        let conn = ConnKey {
+            src: 0x0a000001,
+            sport: 1234,
+            dst: 0x5cf40064,
+            dport: 29000,
+        };
+        let mut s = Session::new(conn);
+        let mut hdr = vec![0x84, 0x51, 0x2e];
+        hdr.extend_from_slice(&[0x00; 46]);
+        s.feed(TcpSeg {
+            conn,
+            to_server: true,
+            seq: 1,
+            psh: true,
+            syn: false,
+            payload: hdr,
+        });
+        s.feed(TcpSeg {
+            conn,
+            to_server: true,
+            seq: 50,
+            psh: true,
+            syn: false,
+            payload: vec![0xAA; 10],
+        });
+        assert_eq!(s.encrypted_client_stream(), vec![0xAA; 10]);
+
+        // Сервер: 62 байта приветствия, дальше зашифрованное.
+        let mut s = Session::new(conn);
+        let h = hello();
+        s.feed(TcpSeg {
+            conn,
+            to_server: false,
+            seq: 1,
+            psh: true,
+            syn: false,
+            payload: h,
+        });
+        s.feed(TcpSeg {
+            conn,
+            to_server: false,
+            seq: 63,
+            psh: true,
+            syn: false,
+            payload: vec![0xCC; 4],
+        });
+        assert_eq!(s.encrypted_server_stream(), vec![0xCC; 4]);
     }
 
     #[test]
