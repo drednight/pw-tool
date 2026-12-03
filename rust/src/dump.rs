@@ -7,7 +7,7 @@
 //
 // По итогам разбора КАЖДОЙ папки сессии создаётся `<сессия>\dump\`:
 //   s2c.bin, c2s.bin            — копии сырого расшифрованного потока
-//   gnet_packets.csv            — все разобранные GNET-пакеты (stream,offset,type,len,known,head_hex)
+//   gnet_packets.csv            — все разобранные GNET-пакеты (stream,offset,type,len,known,head_hex,name)
 //   gnet_types.csv              — гистограмма типов по потоку
 //   markers.csv                 — все вхождения известных маркеров
 //   strings_utf16.txt           — все UTF-16LE строки со смещениями
@@ -47,6 +47,30 @@ pub(crate) fn known_type(t: u32) -> bool {
         240 | 244 | 850 | 924 | 926 | 928 | 951 | 4804 | 4814 | 4817 | 5001 | 5399 |
         5898 | 6194 | 8301 | 4200 | 4434 | 5621 | 6108 | 6213 | 30513
     )
+}
+
+/// Имя типа GNET, если смысл подтверждён разбором.
+///
+/// Имена даны только там, где содержание пакета разобрано и проверено на
+/// настоящих записях (тип 92 — проверен полностью: 434 пакета из 434) или
+/// где смысл известен из исходников эмулятора. Остальные типы остаются
+/// безымянными: выдумывать смысл нельзя, лучше пусто.
+pub(crate) fn type_name(t: u32) -> Option<&'static str> {
+    Some(match t {
+        0 => "мир: данные сущностей",
+        1 => "приветствие сервера",
+        2 => "обмен ключами",
+        3 => "вход: ident и resp",
+        4 => "объявление онлайн",
+        5 => "ошибка входа",
+        34 => "урон и навыки",
+        92 => "персонажи в кадре",
+        83 | 105 | 108 | 207 | 6181 | 6401 => "сущность: подтип",
+        4503 => "кланы",
+        4815 => "гильдии",
+        0x451 => "токен: вход на игровой сервер",
+        _ => return None,
+    })
 }
 
 pub(crate) fn find_all(d: &[u8], needle: &[u8]) -> Vec<usize> {
@@ -158,14 +182,15 @@ pub fn dump_stream(
         for p in &scan.packets {
             let known = if known_type(p.kind) { 1 } else { 0 };
             packets_csv.push_str(&format!(
-                "{};{};{};{};{};{};{}\n",
+                "{};{};{};{};{};{};{};{}\n",
                 csv(stream_name),
                 stream,
                 p.offset,
                 p.kind,
                 p.len,
                 known,
-                hex_head(&buf[p.body..p.body + p.len], 16)
+                hex_head(&buf[p.body..p.body + p.len], 16),
+                csv(type_name(p.kind).unwrap_or(""))
             ));
         }
         // Потерянные участки: где парсер потерял синхронизацию и сколько байт.
@@ -201,7 +226,8 @@ pub fn dump(dir: &Path, s2c: &[u8], c2s: &[u8]) -> Result<std::path::PathBuf, St
     fs::write(out.join("s2c.bin"), s2c).map_err(|e| e.to_string())?;
     fs::write(out.join("c2s.bin"), c2s).map_err(|e| e.to_string())?;
 
-    let mut packets_csv = String::from("connection;stream;offset;type;len;known;head_hex\n");
+    let mut packets_csv =
+        String::from("connection;stream;offset;type;len;known;head_hex;name\n");
     let mut types: BTreeMap<String, BTreeMap<u32, usize>> = BTreeMap::new();
     let mut markers_csv = String::from("connection;stream;marker;offset;head_hex\n");
 
@@ -247,19 +273,20 @@ pub fn dump(dir: &Path, s2c: &[u8], c2s: &[u8]) -> Result<std::path::PathBuf, St
     fs::write(out.join("gnet_packets.csv"), packets_csv).map_err(|e| e.to_string())?;
     fs::write(out.join("markers.csv"), markers_csv).map_err(|e| e.to_string())?;
 
-    let mut types_csv = String::from("connection;stream;type;count;known\n");
+    let mut types_csv = String::from("connection;stream;type;count;known;name\n");
     for (key, map) in &types {
         let (conn, stream) = key.split_once('|').unwrap_or((key.as_str(), ""));
         let mut v: Vec<_> = map.iter().collect();
         v.sort_by(|a, b| b.1.cmp(a.1));
         for (t, n) in v {
             types_csv.push_str(&format!(
-                "{};{};{};{};{}\n",
+                "{};{};{};{};{};{}\n",
                 csv(conn),
                 stream,
                 t,
                 n,
-                if known_type(*t) { 1 } else { 0 }
+                if known_type(*t) { 1 } else { 0 },
+                csv(type_name(*t).unwrap_or(""))
             ));
         }
     }
@@ -390,7 +417,7 @@ s2c.bin={S2C} байт, c2s.bin={C2S} байт.
 
 ## Что сохранено ДЛЯ ДАЛЬНЕЙШЕГО РАЗБОРА (ничего не выброшено)
 - `s2c.bin`, `c2s.bin` — сырой расшифрованный поток; `connections\` — каждое соединение
-- `gnet_packets.csv` — все разобранные GNET-пакеты (stream,offset,type,len,known,head_hex)
+- `gnet_packets.csv` — все разобранные GNET-пакеты (stream,offset,type,len,known,head_hex,name)
 - `gnet_types.csv` — гистограмма типов
 - `markers.csv` — все вхождения известных маркеров
 - `strings_utf16.txt`, `strings_ascii.txt` — строки со смещениями

@@ -22,7 +22,7 @@ s2c.bin=368657 байт, c2s.bin=4636 байт.
 
 ## Что сохранено ДЛЯ ДАЛЬНЕЙШЕГО РАЗБОРА (ничего не выброшено)
 - `s2c.bin`, `c2s.bin` — сырой расшифрованный поток; `connections\` — каждое соединение
-- `gnet_packets.csv` — все разобранные GNET-пакеты (stream,offset,type,len,known,head_hex)
+- `gnet_packets.csv` — все разобранные GNET-пакеты (stream,offset,type,len,known,head_hex,name)
 - `gnet_types.csv` — гистограмма типов
 - `markers.csv` — все вхождения известных маркеров
 - `strings_utf16.txt`, `strings_ascii.txt` — строки со смещениями
