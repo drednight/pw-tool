@@ -330,6 +330,94 @@ fn recover_rejects_random_data() {
     assert!(crate::recover::find_server_skip(&key, &buf, 0).is_none());
 }
 
+/// Хвост записи гильда (пакет типа 4815) на настоящей записи.
+///
+/// Хвост — 15 байт в конце записи. Раскладка проверена на 101 гильде из
+/// `examples/session/s2c.bin`:
+///
+/// * `хвост[0]` — всегда `02` (что это, не выяснено);
+/// * `хвост[2]` — число участников;
+/// * `хвост[5..7]` — «Фонд» (смысл не выяснен);
+/// * `хвост[7..11]` — ранг гильда (0, 1 или 2), постоянен для гильда;
+/// * `хвост[11..15]` — идентификатор мастера.
+///
+/// Проверка нужна, чтобы правка таблицы не сломала разбор молча: если
+/// раскладка изменится, тест это заметит.
+#[test]
+fn guild_tail_layout_is_stable() {
+    let path = example("session/s2c.bin");
+    if !exists(&path) {
+        return;
+    }
+    let data = std::fs::read(&path).expect("s2c.bin");
+    let mut tails: Vec<Vec<u8>> = Vec::new();
+    let mut p = 0usize;
+    while p < data.len() {
+        let Some((kind, q)) = crate::gnet::cuint(&data, p) else {
+            break;
+        };
+        let Some((len, q2)) = crate::gnet::cuint(&data, q) else {
+            break;
+        };
+        let body_end = q2 + len as usize;
+        if body_end > data.len() {
+            break;
+        }
+        if kind == 4815 {
+            let body = &data[q2..body_end];
+            if body.len() >= 15 {
+                tails.push(body[body.len() - 15..].to_vec());
+            }
+        }
+        p = body_end;
+    }
+    assert!(!tails.is_empty(), "в записи должны быть пакеты типа 4815");
+    for t in &tails {
+        assert_eq!(t[0], 2, "хвост[0] всегда 02, а не {:#x}", t[0]);
+        assert!(
+            (1..=250).contains(&t[2]),
+            "число участников вне диапазона: {}",
+            t[2]
+        );
+        let rank = u32::from_be_bytes([t[7], t[8], t[9], t[10]]);
+        assert!(rank <= 2, "ранг должен быть 0, 1 или 2, а не {}", rank);
+    }
+    // Фонд — u16 в хвосте[5..7]: он всегда помещается в 16 бит.
+    for t in &tails {
+        let fund = u16::from_be_bytes([t[5], t[6]]);
+        assert!(fund > 0, "фонд не должен быть нулевым");
+    }
+    // Число участников и фонд независимы: если бы фонд был производной от
+    // числа участников, корреляция была бы близка к единице.
+    let members: Vec<f64> = tails.iter().map(|t| f64::from(t[2])).collect();
+    let funds: Vec<f64> = tails
+        .iter()
+        .map(|t| f64::from(u16::from_be_bytes([t[5], t[6]])))
+        .collect();
+    let n = members.len() as f64;
+    let mx = members.iter().sum::<f64>() / n;
+    let my = funds.iter().sum::<f64>() / n;
+    let mut num = 0.0;
+    let mut dx = 0.0;
+    let mut dy = 0.0;
+    for (x, y) in members.iter().zip(funds.iter()) {
+        num += (x - mx) * (y - my);
+        dx += (x - mx) * (x - mx);
+        dy += (y - my) * (y - my);
+    }
+    let corr = if dx > 0.0 && dy > 0.0 {
+        num / (dx * dy).sqrt()
+    } else {
+        0.0
+    };
+    assert!(
+        corr.abs() < 0.9,
+        "фонд слишком сильно связан с числом участников (корреляция {:.2}) — \
+         это другая величина, а не производная от неё",
+        corr
+    );
+}
+
 #[test]
 fn search_across_sessions_groups_results() {
     let base = example(".");
