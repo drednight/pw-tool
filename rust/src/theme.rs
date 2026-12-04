@@ -164,6 +164,8 @@ pub fn level_color(fraction: f32) -> Color32 {
 
 /// Применить тему к окну: цвета виджетов, шрифты, отступы.
 pub fn install(ctx: &egui::Context) {
+    install_symbol_font(ctx);
+
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG;
     visuals.window_fill = CARD;
@@ -222,6 +224,39 @@ pub fn install(ctx: &egui::Context) {
         s.spacing.interact_size.y = 22.0;
     });
 }
+
+#[cfg(windows)]
+/// Добавить системный шрифт символов как запасной.
+///
+/// Встроенные шрифты egui не содержат значков разделов (◈, ▦, ⚔) и стрелок —
+/// они выходили квадратами. Segoe UI Symbol есть на любой Windows, поэтому
+/// берём его из системы, а не тащим в сборку.
+fn install_symbol_font(ctx: &egui::Context) {
+    let Ok(windir) = std::env::var("WINDIR") else {
+        return;
+    };
+    let path = std::path::PathBuf::from(windir)
+        .join("Fonts")
+        .join("seguisym.ttf");
+    let Ok(bytes) = std::fs::read(path) else {
+        return;
+    };
+    let mut fonts = egui::FontDefinitions::default();
+    let name = "seguisym".to_owned();
+    fonts.font_data.insert(
+        name.clone(),
+        std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+    );
+    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+        if let Some(list) = fonts.families.get_mut(&family) {
+            list.push(name.clone());
+        }
+    }
+    ctx.set_fonts(fonts);
+}
+
+#[cfg(not(windows))]
+fn install_symbol_font(_ctx: &egui::Context) {}
 
 #[cfg(test)]
 mod tests {

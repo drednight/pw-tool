@@ -1,4 +1,8 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+// Часть разборщиков вызывается только из CLI или тестов, поэтому бинарник
+// видит их как неиспользуемые. Это не ошибка сборки, но предупреждения
+// мешают читать вывод — держим его чистым.
+#![allow(dead_code)]
 
 mod actions;
 mod base;
@@ -19,6 +23,7 @@ mod dump;
 mod events;
 mod export;
 mod faction;
+mod fileview;
 mod fmt;
 mod gnet;
 mod gridlogic;

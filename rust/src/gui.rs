@@ -37,6 +37,7 @@ use theme::{
     FS_HUGE,
     FS_ICON,
     FS_MICRO,
+    FS_SMALL,
     FS_TINY,
     FS_TITLE,
     FS_VALUE,
@@ -145,6 +146,8 @@ const NAV_GROUPS: &[(&str, &[NavItem])] = &[
 enum AnalysisView {
     /// Сводка по записи: что расшифровано, какой процент разобран.
     Summary,
+    /// Все файлы записи в одном окне: текст, таблицы и hex.
+    Files,
     /// Таблицы, собранные из этой записи.
     Tables,
     /// Разбор боя по этой записи.
@@ -186,6 +189,7 @@ impl AnalysisView {
     fn title(self) -> &'static str {
         match self {
             AnalysisView::Summary => "Сводка",
+            AnalysisView::Files => "Файлы",
             AnalysisView::Tables => "Таблицы",
             AnalysisView::Damage => "Бой",
             AnalysisView::Chat => "Чат",
@@ -202,6 +206,7 @@ impl AnalysisView {
     fn icon(self) -> &'static str {
         match self {
             AnalysisView::Summary => "◈",
+            AnalysisView::Files => "▤",
             AnalysisView::Tables => "▦",
             AnalysisView::Damage => "⚔",
             AnalysisView::Chat => "☷",
@@ -213,6 +218,57 @@ impl AnalysisView {
             AnalysisView::Compare => "⇄",
             AnalysisView::Search => "⌕",
         }
+    }
+}
+
+/// Все файлы папки записи, включая вложенные: `таблицы\`, `разборы\`, `dump\`.
+/// Пути возвращаются относительно папки записи — так список читается.
+fn session_files(dir: &Path) -> Vec<(String, PathBuf, u64)> {
+    let mut out = Vec::new();
+    let mut stack = vec![(dir.to_path_buf(), String::new())];
+    while let Some((path, prefix)) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&path) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let rel = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{}\\{}", prefix, name)
+            };
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                if name == "__pycache__" || name.starts_with('.') {
+                    continue;
+                }
+                stack.push((entry.path(), rel));
+            } else if meta.is_file() {
+                out.push((rel, entry.path(), meta.len()));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// Значок файла по расширению: одинаковые типы выглядят одинаково.
+fn file_icon(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "csv" => "▦",
+        "md" | "txt" | "log" | "json" => "▤",
+        "pcap" | "pcapng" => "◈",
+        "bin" => "⚙",
+        "pdf" => "▧",
+        _ => "·",
     }
 }
 
@@ -556,6 +612,11 @@ struct App {
     /// Открытый файл вместе с загруженным содержимым (или ошибкой чтения).
     report_preview: Option<(PathBuf, Result<reports::Preview, String>)>,
     report_grid: datagrid::DataGrid,
+    /// Просмотр любых файлов записи в одном окне.
+    file_filter: String,
+    file_sel: Option<PathBuf>,
+    file_preview: Option<(PathBuf, Result<crate::fileview::Content, String>)>,
+    file_grid: datagrid::DataGrid,
     // снимок памяти клиента игры (только чтение)
     probe_process: String,
     probe_note: String,
@@ -729,6 +790,10 @@ impl App {
             report_kind: "все".into(),
             report_preview: None,
             report_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
+            file_filter: String::new(),
+            file_sel: None,
+            file_preview: None,
+            file_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
             probe_process: "elementclient.exe".into(),
             probe_note: String::new(),
             grid_settings: false,
@@ -762,6 +827,8 @@ impl App {
         app.client_grid.prefs.height = 420.0;
         app.report_grid.load_layout(&layout, "grid_reports");
         app.report_grid.prefs.height = 380.0;
+        app.file_grid.load_layout(&layout, "grid_files");
+        app.file_grid.prefs.height = 460.0;
         // Чат грузится из записей: файл `чат_весь.csv` извлекается рядом
         // с `s2c.bin`. Старый путь из «Разбора боя» тоже учитывается.
         for candidate in [chat::default_path(), chat::find_in_sessions()] {
@@ -900,6 +967,7 @@ impl App {
             Tab::Analyze => "analyze_ui",
             Tab::Analysis => match self.analysis_view {
                 AnalysisView::Summary => "analysis_summary",
+                AnalysisView::Files => "analysis_files",
                 AnalysisView::Tables => "analysis_tables",
                 AnalysisView::Damage => "analysis_damage",
                 AnalysisView::Chat => "analysis_chat",
@@ -2769,218 +2837,180 @@ impl eframe::App for App {
                         self.snapshot_pdf(&ctx);
                     }
                     ui.add_space(8.0);
-
-                    // Быстрый переход — короткие ссылки, как в макете.
-                    // В right_to_left их нужно перечислять в обратном
-                    // порядке, иначе они выйдут перевёрнутыми.
-                    for (title, tab) in [
-                        ("База", Tab::Base),
-                        ("Логи", Tab::ClientLogs),
-                        ("Разборы", Tab::Analysis),
-                        ("Расшифровка", Tab::Analyze),
-                        ("Захват", Tab::Capture),
-                    ] {
-                        let active = self.tab == tab;
-                        let b = egui::Button::new(
-                            RichText::new(title)
-                                .small()
-                                .color(if active { ACCENT } else { MUTED }),
-                        )
-                        .fill(if active { tint(ACCENT, 34) } else { TILE })
-                        .stroke(Stroke::new(
-                            1.0,
-                            if active { tint(ACCENT, 120) } else { CARD_BORDER },
-                        ))
-                        .corner_radius(R_CTRL);
-                        if ui.add(b).clicked() {
-                            self.tab = tab;
-                        }
-                    }
-                    if !compact {
-                        ui.label(RichText::new("быстрый переход:").small().color(FAINT));
-                    }
                 });
             });
         });
 
-        // Боковая панель: обзор, путь из 6 шагов и состояние окружения.
-        //
-        // Панель можно свернуть: тогда таблицы и отчёты получают всю
-        // ширину окна, а пункты остаются значками с подсказкой.
+        // Боковая панель: разделы. Свёрнутая — только значки, чтобы
+        // таблицы и просмотр файлов получали всю ширину окна.
         let nav_w = if self.nav_collapsed {
-            52.0
+            58.0
         } else if compact {
-            196.0
+            210.0
         } else {
-            228.0
+            238.0
         };
         egui::Panel::left("nav")
-            .frame(egui::Frame::new().fill(NAV).inner_margin(0.0))
+            .frame(
+                egui::Frame::new()
+                    .fill(NAV)
+                    .inner_margin(egui::Margin::symmetric(8, 8)),
+            )
             .exact_size(nav_w)
             .show(ui, |ui| {
-            // Панель прокручивается: в невысоком окне пункты и состояние
-            // не помещались и просто обрезались.
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-            // В просторном окне пункт показывает подсказку, в узком — нет.
-            let btn_h = if self.nav_collapsed || compact { 34.0 } else { 44.0 };
-            let item_w = nav_w - 16.0;
-            ui.add_space(4.0);
-
-            // Свернуть / развернуть меню.
-            if self.nav_collapsed {
-                if ui
-                    .small_button("»")
-                    .on_hover_text("Развернуть меню")
-                    .clicked()
-                {
-                    self.nav_collapsed = false;
-                }
-            } else if ui
-                .small_button("«  свернуть")
-                .on_hover_text("Свернуть меню — таблицы станут шире")
-                .clicked()
-            {
-                self.nav_collapsed = true;
-            }
-            ui.add_space(6.0);
-
-            // Пункты берутся из одного списка (nav_groups) — иначе меню
-            // и снимок интерфейса рано или поздно разойдутся.
-            for (gi, (group, items)) in Self::nav_groups().iter().enumerate() {
-                if gi > 0 {
-                    ui.add_space(10.0);
-                }
-                Self::nav_group_if(ui, group, self.nav_collapsed);
-                for it in items.iter() {
-                    if Self::nav_item(
-                        ui,
-                        it.icon,
-                        it.title,
-                        it.hint,
-                        self.tab == it.tab,
-                        item_w,
-                        btn_h,
-                        it.color,
-                    ) {
-                        self.tab = it.tab;
+                ui.horizontal(|ui| {
+                    if self.nav_collapsed {
+                        if ui
+                            .small_button("»")
+                            .on_hover_text("Развернуть меню")
+                            .clicked()
+                        {
+                            self.nav_collapsed = false;
+                        }
+                    } else {
+                        ui.label(RichText::new("РАЗДЕЛЫ").size(FS_MICRO).color(FAINT));
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if ui
+                                    .small_button("«")
+                                    .on_hover_text("Свернуть меню — таблицы станут шире")
+                                    .clicked()
+                                {
+                                    self.nav_collapsed = true;
+                                }
+                            },
+                        );
                     }
-                }
-            }
-
-            ui.add_space(14.0);
-            ui.separator();
-            ui.add_space(8.0);
-            // В свёрнутом виде состояние не помещается — оно и в шапке.
-            if !self.nav_collapsed {
-                Self::nav_group(ui, "СОСТОЯНИЕ");
-                let admin = self.pcap.admin;
-                let adapters = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
-                Self::status_row(
-                    ui,
-                    "права администратора",
-                    if admin { "есть" } else { "нет" },
-                    if admin { GOOD } else { WARN },
-                );
-                Self::status_row(
-                    ui,
-                    "адаптеры",
-                    &adapters.to_string(),
-                    if adapters > 0 { GOOD } else { WARN },
-                );
-                Self::status_row(
-                    ui,
-                    "Ключи\\keys.txt",
-                    if crate::keys::path().exists() {
-                        "есть"
-                    } else {
-                        "создастся"
-                    },
-                    if crate::keys::path().exists() {
-                        GOOD
-                    } else {
-                        MUTED
-                    },
-                );
-            }
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(6.0);
-            ui.label(RichText::new("Совет").strong().color(ACCENT));
-            ui.label(
-                RichText::new(
-                    "Первый раз — запись до входа в игру. Потом ключ из keys.txt и перезаходить не нужно.",
-                )
-                .small()
-                .color(MUTED),
-            );
                 });
-        });
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("nav_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let item_w = ui.available_width();
+                        // Пункты берутся из одного списка (nav_groups) — иначе
+                        // меню и снимок интерфейса рано или поздно разойдутся.
+                        for (gi, (group, items)) in Self::nav_groups().iter().enumerate() {
+                            if gi > 0 {
+                                ui.add_space(12.0);
+                            }
+                            Self::nav_group_if(ui, group, self.nav_collapsed);
+                            for it in items.iter() {
+                                if Self::nav_item(
+                                    ui,
+                                    it.icon,
+                                    it.title,
+                                    it.hint,
+                                    self.tab == it.tab,
+                                    item_w,
+                                    38.0,
+                                    it.color,
+                                ) {
+                                    self.tab = it.tab;
+                                }
+                            }
+                        }
+
+                        // Состояние — коротко, без длинных подсказок.
+                        if !self.nav_collapsed {
+                            ui.add_space(14.0);
+                            ui.separator();
+                            ui.add_space(8.0);
+                            Self::nav_group(ui, "СОСТОЯНИЕ");
+                            let admin = self.pcap.admin;
+                            let adapters =
+                                self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
+                            Self::status_row(
+                                ui,
+                                "администратор",
+                                if admin { "есть" } else { "нет" },
+                                if admin { GOOD } else { WARN },
+                            );
+                            Self::status_row(
+                                ui,
+                                "адаптеры",
+                                &adapters.to_string(),
+                                if adapters > 0 { GOOD } else { WARN },
+                            );
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new(format!(
+                                    "PWtool {}",
+                                    env!("CARGO_PKG_VERSION")
+                                ))
+                                .size(FS_TINY)
+                                .color(FAINT),
+                            );
+                        }
+                    });
+            });
 
         egui::Panel::bottom("status")
             .frame(
                 egui::Frame::new()
                     .fill(NAV)
-                    .inner_margin(egui::Margin::symmetric(14, 5)),
+                    .inner_margin(egui::Margin::symmetric(14, 3)),
             )
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let (dot, _) = ui.allocate_exact_size(Vec2::new(9.0, 9.0), egui::Sense::hover());
-                    ui.painter().circle_filled(dot.center(), 4.0, if self.busy { WARN } else { GOOD });
+                    let (dot, _) =
+                        ui.allocate_exact_size(Vec2::new(9.0, 9.0), egui::Sense::hover());
+                    ui.painter().circle_filled(
+                        dot.center(),
+                        4.0,
+                        if self.busy { WARN } else { GOOD },
+                    );
                     let last = self
                         .log
                         .last()
                         .map(String::as_str)
                         .unwrap_or("готов к работе");
-                    ui.label(RichText::new(last).color(HEADING));
-
-                    // Разделитель и время последней записи: видно, что
-                    // программа давно простаивала или только что что-то
-                    // поймала.
-                    let last_rec = self.sessions.last().map(|s| s.title());
-                    if let Some(rec) = last_rec {
-                        ui.add_space(8.0);
-                        let (sep, _) =
-                            ui.allocate_exact_size(Vec2::new(1.0, 14.0), egui::Sense::hover());
-                        ui.painter().rect_filled(sep, 0.0, CARD_BORDER);
-                        ui.add_space(8.0);
-                        ui.label(
-                            RichText::new(format!("Запись: {}", rec)).small().color(MUTED),
-                        );
-                    }
+                    // Длинная строка не должна раздувать полосу: хвост
+                    // скрыт, полный текст — в подсказке.
+                    ui.add(
+                        egui::Label::new(RichText::new(last).color(HEADING))
+                            .truncate(),
+                    )
+                    .on_hover_text(last);
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // Сколько записей и персонажей в базе — сразу видно,
-                        // что база живая и данные не потерялись.
                         ui.label(
                             RichText::new(format!(
-                                "база: {} записей · {} персонажей",
+                                "{} записей · {} персонажей",
                                 self.sessions.len(),
                                 self.database.characters.len()
                             ))
                             .small()
                             .color(FAINT),
                         );
-                        ui.add_space(8.0);
-                        if self.dev_mode {
-                            Self::pill(ui, "разработка", INFO);
-                            ui.add_space(8.0);
+                        ui.add_space(10.0);
+                        if let Some(rec) = self.sessions.last().map(|s| s.title()) {
+                            ui.label(
+                                RichText::new(format!("Запись: {}", rec))
+                                    .small()
+                                    .color(MUTED),
+                            );
+                            ui.add_space(10.0);
                         }
                         Self::pill(
                             ui,
                             if self.busy { "работает" } else { "готов" },
                             if self.busy { WARN } else { GOOD },
                         );
-                        ui.add_space(8.0);
-                        ui.label(
-                            RichText::new("свой pwcap · без Npcap").small().color(FAINT),
-                        );
                     });
                 });
             });
 
         egui::CentralPanel::default().show(ui, |ui| {
+            // Просмотр файлов занимает всю высоту окна: внешняя прокрутка
+            // здесь только мешала бы — у него своя, внутри просмотрщика.
+            if self.tab == Tab::Analysis && self.analysis_view == AnalysisView::Files {
+                ui.add_space(12.0);
+                self.analysis_ui(ui);
+                ui.add_space(12.0);
+                return;
+            }
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
@@ -3154,7 +3184,6 @@ impl App {
         }
         let icon_color = if active { color } else { MUTED };
         let title_color = if active { HEADING } else { TEXT };
-        let hint_color = if active { MUTED } else { FAINT };
         // on_hover_text забирает Response целиком, поэтому клик считаем
         // заранее: после подсказки response уже не использовать.
         let clicked = resp.clicked();
@@ -3172,48 +3201,23 @@ impl App {
             return clicked;
         }
 
-        let text_x = rect.min.x + 33.0;
-        let text_w = (rect.max.x - text_x - 10.0).max(24.0);
-        let two_lines = !hint.is_empty() && height >= 40.0;
-        if two_lines {
-            ui.painter().text(
-                rect.min + Vec2::new(10.0, rect.min.y + 14.0),
-                Align2::LEFT_CENTER,
-                icon,
-                FontId::proportional(FS_ICON),
-                icon_color,
-            );
-            ui.painter().text(
-                egui::pos2(text_x, rect.min.y + 14.0),
-                Align2::LEFT_CENTER,
-                Self::ellipsize(ui, title, FontId::proportional(FS_BODY), text_w),
-                FontId::proportional(FS_BODY),
-                title_color,
-            );
-            ui.painter().text(
-                egui::pos2(text_x, rect.min.y + 30.0),
-                Align2::LEFT_CENTER,
-                Self::ellipsize(ui, hint, FontId::proportional(FS_TINY), text_w),
-                FontId::proportional(FS_TINY),
-                hint_color,
-            );
-        } else {
-            let mid = rect.center().y;
-            ui.painter().text(
-                rect.min + Vec2::new(10.0, mid),
-                Align2::LEFT_CENTER,
-                icon,
-                FontId::proportional(FS_ICON),
-                icon_color,
-            );
-            ui.painter().text(
-                egui::pos2(text_x, mid),
-                Align2::LEFT_CENTER,
-                Self::ellipsize(ui, title, FontId::proportional(FS_BODY), text_w),
-                FontId::proportional(FS_BODY),
-                title_color,
-            );
-        }
+        let mid = rect.center().y;
+        ui.painter().text(
+            egui::pos2(rect.min.x + 12.0, mid),
+            Align2::LEFT_CENTER,
+            icon,
+            FontId::proportional(FS_ICON),
+            icon_color,
+        );
+        let text_x = rect.min.x + 34.0;
+        let text_w = (rect.max.x - text_x - 8.0).max(24.0);
+        ui.painter().text(
+            egui::pos2(text_x, mid),
+            Align2::LEFT_CENTER,
+            Self::ellipsize(ui, title, FontId::proportional(FS_BODY), text_w),
+            FontId::proportional(FS_BODY),
+            title_color,
+        );
         if !hint.is_empty() {
             resp.on_hover_text(hint.to_owned());
         }
@@ -3800,7 +3804,14 @@ impl App {
                     .color(MUTED),
             );
             ui.add_space(6.0);
-            let features: [(&str, &str, &str, Tab, Option<AnalysisView>); 13] = [
+            let features: [(&str, &str, &str, Tab, Option<AnalysisView>); 14] = [
+                (
+                    "▤",
+                    "Все файлы",
+                    "Просмотр s2c.bin, таблиц, отчётов и дампа в одном окне — без обрезания по высоте.",
+                    Tab::Analysis,
+                    Some(AnalysisView::Files),
+                ),
                 (
                     "≋",
                     "Live-захват",
@@ -4210,46 +4221,78 @@ impl App {
             ui.label(
                 RichText::new("Активность адаптеров прямо сейчас (обновляется само):").small(),
             );
-            egui::Grid::new("dev_stats").striped(true).show(ui, |ui| {
-                ui.label(RichText::new("адаптер").small());
-                ui.label(RichText::new("пакетов").small());
-                ui.label(RichText::new("GNET").small());
-                ui.label(RichText::new("SYN").small());
-                ui.label(RichText::new("данных").small());
-                ui.end_row();
-                for (i, d) in self.devices.iter().enumerate() {
-                    let st = self.dev_stats.get(i).cloned().unwrap_or_default();
-                    let mut name = if d.len() > 52 {
-                        format!("{}...", &d[..52])
-                    } else {
-                        d.clone()
-                    };
-                    if !st.error.is_empty() {
-                        name.push_str(" (нет доступа)");
-                    }
-                    let color = if self.dev_idx == Some(i) || self.dev_idx.is_none() {
-                        ACCENT
-                    } else if st.gnet > 0 {
-                        GOOD
-                    } else {
-                        MUTED
-                    };
-                    ui.label(RichText::new(name).small().color(color));
-                    ui.label(RichText::new(st.total.to_string()).small());
-                    ui.label(
-                        RichText::new(st.gnet.to_string())
-                            .small()
-                            .color(if st.gnet > 0 { GOOD } else { MUTED }),
-                    );
-                    ui.label(
-                        RichText::new(st.syn.to_string())
-                            .small()
-                            .color(if st.syn > 0 { GOOD } else { MUTED }),
-                    );
-                    ui.label(RichText::new(format!("{} КБ", st.bytes / 1024)).small());
-                    ui.end_row();
-                }
-            });
+            ui.add_space(4.0);
+            if self.devices.is_empty() {
+                ui.label(
+                    RichText::new("Адаптеры не найдены. Запустите программу от администратора и нажмите «обновить».")
+                        .small()
+                        .color(WARN),
+                );
+            }
+            for (i, d) in self.devices.iter().enumerate() {
+                let st = self.dev_stats.get(i).cloned().unwrap_or_default();
+                let selected = self.dev_idx == Some(i) || self.dev_idx.is_none();
+                egui::Frame::new()
+                    .fill(if selected { tint(ACCENT, 16) } else { TILE })
+                    .corner_radius(R_CTRL)
+                    .inner_margin(egui::Margin::symmetric(10, 7))
+                    .stroke(Stroke::new(
+                        1.0,
+                        if selected { tint(ACCENT, 90) } else { CARD_BORDER },
+                    ))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let (dot, _) = ui.allocate_exact_size(
+                                Vec2::new(8.0, 8.0),
+                                egui::Sense::hover(),
+                            );
+                            ui.painter().circle_filled(
+                                dot.center(),
+                                3.5,
+                                if st.total > 0 { GOOD } else { FAINT },
+                            );
+                            let name = if st.error.is_empty() {
+                                d.clone()
+                            } else {
+                                format!("{} · нет доступа", d)
+                            };
+                            let r = ui.add(
+                                egui::Label::new(
+                                    RichText::new(name)
+                                        .small()
+                                        .color(if selected { HEADING } else { TEXT }),
+                                )
+                                .truncate(),
+                            );
+                            r.on_hover_text(d);
+                        });
+                        ui.add_space(2.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for (caption, value, color) in [
+                                ("пакетов", st.total, MUTED),
+                                (
+                                    "GNET",
+                                    st.gnet,
+                                    if st.gnet > 0 { GOOD } else { FAINT },
+                                ),
+                                ("SYN", st.syn, if st.syn > 0 { GOOD } else { FAINT }),
+                            ] {
+                                ui.label(
+                                    RichText::new(format!("{} {}", caption, value))
+                                        .size(FS_TINY)
+                                        .color(color),
+                                );
+                                ui.add_space(8.0);
+                            }
+                            ui.label(
+                                RichText::new(format!("{} КБ", st.bytes / 1024))
+                                    .size(FS_TINY)
+                                    .color(MUTED),
+                            );
+                        });
+                    });
+                ui.add_space(4.0);
+            }
         });
 
         // ── Куда пишем ───────────────────────────────────────────────────
@@ -4260,27 +4303,40 @@ impl App {
                     .color(MUTED),
             );
             ui.add_space(6.0);
-            egui::Grid::new("layout")
-                .striped(true)
-                .spacing([16.0, 3.0])
-                .show(ui, |ui| {
-                    let rows: [(&str, &str); 9] = [
-                        ("запись.pcap", "исходный трафик (порт 29000)"),
-                        ("live.log", "журнал захвата и расшифровки"),
-                        ("session.txt", "ключи сеанса и статистика"),
-                        ("s2c.bin / c2s.bin", "расшифрованные потоки"),
-                        ("connections\\", "каждое соединение отдельно"),
-                        ("таблицы\\", "CSV, собранные из этих потоков"),
-                        ("разборы\\", "отчёты по этой записи"),
-                        ("dump\\", "полный дамп без потерь"),
-                        ("покрытие.md", "что разобрано, а что осталось неизвестным"),
-                    ];
-                    for (f, d) in rows {
-                        ui.label(RichText::new(f).small().color(ACCENT));
-                        ui.label(RichText::new(d).small().color(MUTED));
-                        ui.end_row();
-                    }
-                });
+            let rows: [(&str, &str); 9] = [
+                ("запись.pcap", "исходный трафик (порт 29000)"),
+                ("live.log", "журнал захвата и расшифровки"),
+                ("session.txt", "ключи сеанса и статистика"),
+                ("s2c.bin / c2s.bin", "расшифрованные потоки"),
+                ("connections\\", "каждое соединение отдельно"),
+                ("таблицы\\", "CSV, собранные из этих потоков"),
+                ("разборы\\", "отчёты по этой записи"),
+                ("dump\\", "полный дамп без потерь"),
+                ("покрытие.md", "что разобрано, а что осталось неизвестным"),
+            ];
+            for (i, (f, d)) in rows.iter().enumerate() {
+                let fill = if i % 2 == 0 { TILE } else { Color32::TRANSPARENT };
+                egui::Frame::new()
+                    .fill(fill)
+                    .corner_radius(R_CTRL)
+                    .inner_margin(egui::Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal_top(|ui| {
+                            let first = 170.0_f32.min(ui.available_width() * 0.42);
+                            ui.add_sized(
+                                [first, 18.0],
+                                egui::Label::new(
+                                    RichText::new(*f).small().monospace().color(ACCENT),
+                                )
+                                .truncate(),
+                            );
+                            ui.add(
+                                egui::Label::new(RichText::new(*d).small().color(MUTED))
+                                    .wrap(),
+                            );
+                        });
+                    });
+            }
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.button("открыть папку PWtool").clicked() {
@@ -4410,7 +4466,7 @@ impl App {
         });
 
         // ── Окружение ────────────────────────────────────────────────────
-        Self::card(ui, "Захват (свой pwcap)", |ui| {
+        Self::card(ui, "Состояние захвата", |ui| {
             let devices = self.pcap.devices.clone();
             let admin = self.pcap.admin;
             let (color, status) = if !admin {
@@ -4492,6 +4548,49 @@ impl App {
         );
 
         // ── Список записей ──────────────────────────────────────────────
+        // В просмотре файлов список записей сжимается до одного поля:
+        // высота нужна содержимому, а не списку.
+        if self.analysis_view == AnalysisView::Files {
+            let mut select = None;
+            Self::card(ui, "Запись", |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let current = self
+                        .session_sel
+                        .and_then(|i| self.sessions.get(i))
+                        .map(|s| format!("{} · {}", s.title(), s.contents.state()))
+                        .unwrap_or_else(|| "выберите запись".to_string());
+                    egui::ComboBox::from_id_salt("files_session")
+                        .width(360.0)
+                        .selected_text(current)
+                        .show_ui(ui, |ui| {
+                            for (i, s) in self.sessions.iter().enumerate() {
+                                let text = format!("{} · {}", s.title(), s.contents.state());
+                                if ui
+                                    .selectable_label(self.session_sel == Some(i), text)
+                                    .clicked()
+                                {
+                                    select = Some(i);
+                                }
+                            }
+                        });
+                    if ui.button("обновить").clicked() {
+                        self.reload_sessions();
+                        self.say("список записей обновлён");
+                    }
+                    if ui.button("папка записей").clicked() {
+                        match actions::open_folder(&workspace::ensure_dir(
+                            &workspace::recordings(),
+                        )) {
+                            Ok(()) => self.say("открыта папка с записями"),
+                            Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                        }
+                    }
+                });
+            });
+            if let Some(i) = select {
+                self.select_session(i);
+            }
+        } else {
         Self::card(ui, "Записи", |ui| {
             if self.sessions.is_empty() {
                 Self::empty_state(
@@ -4616,6 +4715,7 @@ impl App {
                 }
             });
         });
+        }
 
         // ── Выбор вида разбора ──────────────────────────────────────────
         let selected = self.session_sel.and_then(|i| self.sessions.get(i)).cloned();
@@ -4641,6 +4741,7 @@ impl App {
         // открыт, и переключение не спорит с содержимым.
         Self::tab_bar(ui, &[
             AnalysisView::Summary,
+            AnalysisView::Files,
             AnalysisView::Tables,
             AnalysisView::Damage,
             AnalysisView::Chat,
@@ -4668,6 +4769,7 @@ impl App {
         // ── Содержимое выбранного разбора ───────────────────────────────
         match self.analysis_view {
             AnalysisView::Summary => self.analysis_summary(ui, &session),
+            AnalysisView::Files => self.analysis_files(ui, &session),
             AnalysisView::Tables => self.analysis_tables(ui, &session),
             AnalysisView::Damage => self.analysis_damage(ui, &session),
             AnalysisView::Chat => self.analysis_chat(ui, &session),
@@ -4679,7 +4781,11 @@ impl App {
             AnalysisView::Compare => self.analysis_compare(ui),
             AnalysisView::Search => self.analysis_search(ui),
         }
-        self.log_ui(ui);
+        // В просмотре файлов вся высота отдана содержимому, а последняя
+        // строка журнала и так видна в нижней полосе.
+        if self.analysis_view != AnalysisView::Files {
+            self.log_ui(ui);
+        }
     }
 
     /// Сводка по выбранной записи: что получилось и что осталось.
@@ -4830,6 +4936,9 @@ impl App {
             );
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
+                if ui.button("▤  Все файлы").clicked() {
+                    jump = Some(AnalysisView::Files);
+                }
                 if ui.button(format!("▦  Таблицы · {}", table_count)).clicked() {
                     jump = Some(AnalysisView::Tables);
                 }
@@ -4966,6 +5075,307 @@ impl App {
     }
 
     /// Таблицы выбранной записи.
+    /// Все файлы записи в одном окне: слева список, справа содержимое.
+    ///
+    /// Раньше каждый файл открывался отдельной карточкой с фиксированной
+    /// высотой, и длинный поток или таблица обрезались. Здесь просмотр
+    /// занимает всю оставшуюся высоту окна.
+    fn analysis_files(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
+        let files = session_files(&session.dir);
+        let total: u64 = files.iter().map(|f| f.2).sum();
+        Self::card(ui, "Файлы записи", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{} файлов · {} · {}",
+                        files.len(),
+                        fmt::bytes(total),
+                        session.dir.display()
+                    ))
+                    .small()
+                    .color(MUTED),
+                );
+                ui.separator();
+                ui.label(RichText::new("Поиск:").color(MUTED));
+                ui.add_sized(
+                    [250.0, 24.0],
+                    egui::TextEdit::singleline(&mut self.file_filter)
+                        .hint_text("имя файла или папка ..."),
+                );
+                if ui.button("обновить").clicked() {
+                    self.file_preview = None;
+                }
+                if ui.button("папка записи").clicked() {
+                    match actions::open_folder(&session.dir) {
+                        Ok(()) => self.say("открыта папка записи"),
+                        Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                    }
+                }
+            });
+            if files.is_empty() {
+                Self::empty_state(
+                    ui,
+                    "▤",
+                    "В записи нет файлов",
+                    "Папка пуста или ещё не создана. Сделайте запись на вкладке «Захват».",
+                );
+                return;
+            }
+
+            let needle = self.file_filter.trim().to_lowercase();
+            let shown: Vec<&(String, PathBuf, u64)> = files
+                .iter()
+                .filter(|(rel, _, _)| needle.is_empty() || rel.to_lowercase().contains(&needle))
+                .collect();
+            if shown.is_empty() {
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new("Ни один файл не подошёл под поиск.")
+                        .small()
+                        .color(WARN),
+                );
+                return;
+            }
+            // Выбранный файл переживает смену поиска, если он ещё виден.
+            if self
+                .file_sel
+                .as_ref()
+                .map(|p| !shown.iter().any(|f| &f.1 == p))
+                .unwrap_or(true)
+            {
+                self.file_sel = Some(shown[0].1.clone());
+                self.file_preview = None;
+            }
+            let selected = self.file_sel.clone().unwrap_or_else(|| shown[0].1.clone());
+            let stale = self
+                .file_preview
+                .as_ref()
+                .map(|(p, _)| p != &selected)
+                .unwrap_or(true);
+            if stale {
+                let loaded = crate::fileview::load(&selected);
+                self.file_preview = Some((selected.clone(), loaded));
+            }
+
+            ui.add_space(6.0);
+            let height = (ui.available_height() - 4.0).max(360.0);
+            let left_w = (ui.available_width() * 0.34).clamp(250.0, 390.0);
+            let right_w = (ui.available_width() - left_w - 12.0).max(260.0);
+            let mut pick: Option<PathBuf> = None;
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(
+                    Vec2::new(left_w, height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("files_list")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                for (rel, path, size) in &shown {
+                                    let active = &selected == path;
+                                    let (rect, resp) = ui.allocate_exact_size(
+                                        Vec2::new(ui.available_width(), 30.0),
+                                        egui::Sense::click(),
+                                    );
+                                    let fill = if active {
+                                        tint(ACCENT, 38)
+                                    } else if resp.hovered() {
+                                        TILE_HOVER
+                                    } else {
+                                        Color32::TRANSPARENT
+                                    };
+                                    ui.painter().rect_filled(rect, R_CTRL, fill);
+                                    let icon = file_icon(path);
+                                    ui.painter().text(
+                                        rect.min + Vec2::new(9.0, rect.center().y - rect.min.y),
+                                        Align2::LEFT_CENTER,
+                                        icon,
+                                        FontId::proportional(FS_BODY),
+                                        if active { ACCENT } else { MUTED },
+                                    );
+                                    let text_x = rect.min.x + 28.0;
+                                    let text_w = (rect.max.x - text_x - 62.0).max(40.0);
+                                    ui.painter().text(
+                                        egui::pos2(text_x, rect.center().y),
+                                        Align2::LEFT_CENTER,
+                                        Self::ellipsize(
+                                            ui,
+                                            rel,
+                                            FontId::proportional(FS_SMALL),
+                                            text_w,
+                                        ),
+                                        FontId::proportional(FS_SMALL),
+                                        if active { HEADING } else { TEXT },
+                                    );
+                                    ui.painter().text(
+                                        egui::Pos2::new(rect.max.x - 8.0, rect.center().y),
+                                        Align2::RIGHT_CENTER,
+                                        fmt::bytes(*size),
+                                        FontId::proportional(FS_TINY),
+                                        FAINT,
+                                    );
+                                    if resp.clicked() {
+                                        pick = Some(path.clone());
+                                    }
+                                    resp.on_hover_text(path.to_string_lossy());
+                                }
+                            });
+                    },
+                );
+                // Тонкая граница между списком и просмотром.
+                let (sep, _) =
+                    ui.allocate_exact_size(Vec2::new(1.0, height), egui::Sense::hover());
+                ui.painter().rect_filled(sep, 0.0, CARD_BORDER);
+                ui.add_space(8.0);
+
+                ui.allocate_ui_with_layout(
+                    Vec2::new(right_w, height),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        let name = selected
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned();
+                        let rel = selected
+                            .strip_prefix(&session.dir)
+                            .unwrap_or(&selected)
+                            .to_string_lossy()
+                            .into_owned();
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(&name)
+                                    .size(FS_CARD_TITLE)
+                                    .strong()
+                                    .color(HEADING),
+                            );
+                            ui.add_space(6.0);
+                            ui.label(RichText::new(format!("· {}", rel)).small().color(MUTED));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.small_button("в системе").clicked() {
+                                        match reports::open_external(&selected) {
+                                            Ok(()) => self.say(format!(
+                                                "открыт файл: {}",
+                                                selected.display()
+                                            )),
+                                            Err(e) => self.say(format!(
+                                                "не удалось открыть: {}",
+                                                e
+                                            )),
+                                        }
+                                    }
+                                    if ui.small_button("папка").clicked() {
+                                        match reports::open_folder(&selected) {
+                                            Ok(()) => self.say("открыта папка файла"),
+                                            Err(e) => self.say(format!(
+                                                "не удалось открыть папку: {}",
+                                                e
+                                            )),
+                                        }
+                                    }
+                                },
+                            );
+                        });
+                        ui.add_space(4.0);
+                        ui.separator();
+                        ui.add_space(4.0);
+                        if let Some((_, result)) = &self.file_preview {
+                            Self::file_content(ui, result, &mut self.file_grid);
+                        }
+                    },
+                );
+            });
+            if let Some(path) = pick {
+                self.file_sel = Some(path);
+                self.file_preview = None;
+            }
+        });
+    }
+
+    /// Содержимое файла: текст, таблица, hex или сообщение.
+    fn file_content(
+        ui: &mut egui::Ui,
+        result: &Result<crate::fileview::Content, String>,
+        grid: &mut datagrid::DataGrid,
+    ) {
+        let height = (ui.available_height() - 4.0).max(240.0);
+        match result {
+            Ok(crate::fileview::Content::Text(text)) => {
+                egui::ScrollArea::vertical()
+                    .id_salt("file_text")
+                    .auto_shrink([false, false])
+                    .max_height(height)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(text).monospace().size(FS_SMALL).color(TEXT),
+                            )
+                            .wrap(),
+                        );
+                    });
+            }
+            Ok(crate::fileview::Content::Table {
+                header,
+                rows,
+                truncated,
+            }) => {
+                if *truncated {
+                    ui.label(
+                        RichText::new(
+                            "Показаны первые 20 000 строк; полный файл откройте внешней программой.",
+                        )
+                        .small()
+                        .color(WARN),
+                    );
+                }
+                grid.prefs.height = height;
+                grid.set_rows(header.clone(), rows.clone());
+                Self::show_grid(ui, grid, "grid_files");
+            }
+            Ok(crate::fileview::Content::Hex { text, shown, total }) => {
+                ui.label(
+                    RichText::new(format!(
+                        "Двоичный файл: показаны первые {} из {}.",
+                        fmt::bytes(*shown as u64),
+                        fmt::bytes(*total)
+                    ))
+                    .small()
+                    .color(MUTED),
+                );
+                ui.add_space(4.0);
+                egui::ScrollArea::both()
+                    .id_salt("file_hex")
+                    .auto_shrink([false, false])
+                    .max_height(height - 24.0)
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(text).monospace().size(FS_TINY).color(TEXT),
+                            )
+                            .wrap(),
+                        );
+                    });
+            }
+            Ok(crate::fileview::Content::Empty) => {
+                ui.label(RichText::new("Файл пуст.").color(MUTED));
+            }
+            Ok(crate::fileview::Content::TooBig(size)) => {
+                ui.label(
+                    RichText::new(format!(
+                        "Файл {} — слишком большой для встроенного просмотра. Откройте его внешней программой.",
+                        fmt::bytes(*size)
+                    ))
+                    .color(WARN),
+                );
+            }
+            Err(e) => {
+                ui.label(RichText::new(format!("Не удалось прочитать файл: {}", e)).color(WARN));
+            }
+        }
+    }
+
     fn analysis_tables(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
         // Таблицы берём из папки выбранной записи: так вид всегда соответствует
         // именно ей, даже если список записей успел обновиться.
