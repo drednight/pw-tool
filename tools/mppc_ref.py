@@ -116,7 +116,7 @@ def reference_blob(root=None):
         chunks, buf, _ = reassemble(ss)
         if len(buf) < 100000:
             continue
-        return rc4(bytes.fromhex("0c0c7e601c02d03363089535b23464d3"), buf[82:])
+        return rc4(bytes.fromhex("d89b0349436a60096639f9f8d38242c8"), buf[82:])
     raise RuntimeError("эталонный поток не найден")
 
 

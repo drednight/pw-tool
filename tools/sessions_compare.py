@@ -63,8 +63,8 @@ def main():
             print("  общий префикс: %d байт" % next(
                 (k for k in range(min(len(r1), len(r2))) if r1[k] != r2[k]), -1))
             # проверка ключей
-            for nm, kc, ks in (("сессия1", "c4ce19c234848f0381758e28eed2f541", "cd9852bce658bd4ddaa03bd2d64fe550"),
-                               ("сессия2", "4118a4c68cde8ba23919295af9ac74de", "0c0c7e601c02d03363089535b23464d3")):
+            for nm, kc, ks in (("сессия1", "6c765cb7481213d677aeefddad1ab8ae", "a501dfca62cb4b1e25660bcbfe08915a"),
+                               ("сессия2", "b23cf8bfb3929930a81b4d87ed36418c", "d89b0349436a60096639f9f8d38242c8")):
                 k = hmac.new(i1, r1 + s1v, hashlib.md5).digest()
                 k2 = hmac.new(i1, r2 + s2v, hashlib.md5).digest()
                 print("  HMAC(ident,resp1+srand1) = %s  [%s: %s]"

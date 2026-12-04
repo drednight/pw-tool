@@ -66,7 +66,7 @@ def main():
             if len(buf) > 100000:
                 from mppc_variants import rc4
 
-                blob = rc4(bytes.fromhex("0c0c7e601c02d03363089535b23464d3"), buf[82:])
+                blob = rc4(bytes.fromhex("d89b0349436a60096639f9f8d38242c8"), buf[82:])
                 probe("эталон: сервер RC4+MPPC", blob)
                 break
 

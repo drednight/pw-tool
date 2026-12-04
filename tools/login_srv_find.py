@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Ищем в capture1.pcapng обмен с сервером входа (не 29000): там рождается resp.
 
-Ищем пакет `03 41 09 153909633 ...` и вообще любые потоки, где есть
+Ищем пакет `03 41 09 000000001 ...` и вообще любые потоки, где есть
 идентификатор аккаунта.
 """
 import sys
@@ -10,7 +10,7 @@ sys.path.insert(0, "/home/user/pw-tool/tools")
 import pcapng_streams  # noqa: E402
 
 PATH = "examples/capture1.pcapng"
-PAT = b"153909633"
+PAT = b"000000001"
 
 
 def main():

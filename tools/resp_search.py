@@ -19,7 +19,7 @@ import pcapng_streams  # noqa: E402
 from pcap_streams import collect as collect_pcap  # noqa: E402
 from pcap_streams import reassemble as reassemble_pcap  # noqa: E402
 
-IDENT = b"153909633"
+IDENT = b"000000001"
 TOKEN = b"30000263f56a71582569bb6cfe69bb6d0ez"
 TOKEN_HEX = bytes.fromhex("30000263f56a71582569bb6cfe69bb6d0e")
 
@@ -74,8 +74,8 @@ def hm(k, m):
 
 
 def main():
-    S1 = grab("examples/capture1.pcapng", "c4ce19c234848f0381758e28eed2f541")
-    S2 = grab("examples/session/capture_1795785005.pcap", "4118a4c68cde8ba23919295af9ac74de")
+    S1 = grab("examples/capture1.pcapng", "6c765cb7481213d677aeefddad1ab8ae")
+    S2 = grab("examples/session/capture_1795785005.pcap", "b23cf8bfb3929930a81b4d87ed36418c")
     sessions = [("S1", S1), ("S2", S2)]
     tail = bytes.fromhex(S1["resp"][32:])
     heads = [bytes.fromhex(S["resp"][:32]) for _, S in sessions]

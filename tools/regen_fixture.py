@@ -25,9 +25,9 @@ from mppc_pkt import cuint  # noqa: E402
 ROOT = os.path.dirname(HERE)
 SESS = os.path.join(ROOT, "examples", "session")
 CAP = os.path.join(SESS, "capture_1795785005.pcap")
-KEY_C = bytes.fromhex("4118a4c68cde8ba23919295af9ac74de")
-KEY_S = bytes.fromhex("0c0c7e601c02d03363089535b23464d3")
-IDENT = "153909633"
+KEY_C = bytes.fromhex("b23cf8bfb3929930a81b4d87ed36418c")
+KEY_S = bytes.fromhex("d89b0349436a60096639f9f8d38242c8")
+IDENT = "000000001"
 MAX_TYPE = 0x000FFFFF
 
 

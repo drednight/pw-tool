@@ -14,7 +14,7 @@ import itertools
 TAIL = bytes.fromhex("16a8fa3a37363830")
 
 TOKEN = b"#30000263f56a71582569bb6cfe69bb6d0ez"
-IDENT = b"153909633"
+IDENT = b"000000001"
 
 # Атомы, общие для обеих сессий.
 COMMON = {

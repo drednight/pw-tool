@@ -32,7 +32,7 @@ from pcap_streams import collect, reassemble  # noqa: E402
 
 CUR = "/home/user/pw-tool/PWtool/Записи/2026-12-02_20-04-58/запись.pcap"
 S1_PCAP = "/home/user/pw-tool/examples/capture1.pcapng"
-IDENT = b"153909633"
+IDENT = b"000000001"
 
 
 # --------------------------------------------------------------------- RC4

@@ -37,7 +37,7 @@ def decode_chunks(chunks):
         blob += data
     # зашифрованная часть — с 82-го байта; RC4 непрерывен через чанки
     enc = bytes(blob[82:])
-    plain = rc4(bytes.fromhex("0c0c7e601c02d03363089535b23464d3"), enc)
+    plain = rc4(bytes.fromhex("d89b0349436a60096639f9f8d38242c8"), enc)
     blob = bytearray(plain)
     spans = [(a - 82, b - 82) for (a, b) in spans if b > 82]
     bits = bits_of(blob)

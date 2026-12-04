@@ -5,30 +5,30 @@
 Данные:
   S1 (capture1.pcapng):  resp_ascii=351bf95a0de07e4bbec76f52bd32505916a8fa3a37363830
                         srand=6d18569c91080d029391f40066e4f4ce
-                        key_c=c4ce19c234848f0381758e28eed2f541
-                        key_s=cd9852bce658bd4ddaa03bd2d64fe550
+                        key_c=6c765cb7481213d677aeefddad1ab8ae
+                        key_s=a501dfca62cb4b1e25660bcbfe08915a
   S2 (reference):        resp_ascii=99b5bb02ef7a7cf9a3ae2d599cb0c65916a8fa3a37363830
                         srand=db6f5b84c67442cf5414f2ffc13a9bc5
-                        key_c=4118a4c68cde8ba23919295af9ac74de
-                        key_s=0c0c7e601c02d03363089535b23464d3
+                        key_c=b23cf8bfb3929930a81b4d87ed36418c
+                        key_s=d89b0349436a60096639f9f8d38242c8
 """
 import hashlib
 import hmac
 import itertools
 
-IDENT = b"153909633"
+IDENT = b"000000001"
 TAIL = bytes.fromhex("16a8fa3a37363830")
 
 S1 = dict(resp="351bf95a0de07e4bbec76f52bd32505916a8fa3a37363830",
           srand=bytes.fromhex("6d18569c91080d029391f40066e4f4ce"),
           crand=bytes.fromhex("b002ce4f8e3be8f500ff905fdc57fff2"),
-          kc="c4ce19c234848f0381758e28eed2f541",
-          ks="cd9852bce658bd4ddaa03bd2d64fe550")
+          kc="6c765cb7481213d677aeefddad1ab8ae",
+          ks="a501dfca62cb4b1e25660bcbfe08915a")
 S2 = dict(resp="99b5bb02ef7a7cf9a3ae2d599cb0c65916a8fa3a37363830",
           srand=bytes.fromhex("db6f5b84c67442cf5414f2ffc13a9bc5"),
           crand=bytes.fromhex("45225e23985d5490a76ab50a9e9c2106"),
-          kc="4118a4c68cde8ba23919295af9ac74de",
-          ks="0c0c7e601c02d03363089535b23464d3")
+          kc="b23cf8bfb3929930a81b4d87ed36418c",
+          ks="d89b0349436a60096639f9f8d38242c8")
 SES = [("S1", S1), ("S2", S2)]
 
 
@@ -76,7 +76,7 @@ def main():
     print("\n### 3. Постоянный хвост resp: откуда он?")
     for label, msg in [
             ("MD5(ident)", md5(IDENT)),
-            ("MD5(ident_ascii_text)", md5(b"153909633")),
+            ("MD5(ident_ascii_text)", md5(b"000000001")),
             ("MD5(ident+T)", md5(IDENT + b"T")),
             ("MD5(ident+0)", md5(IDENT + b"0")),
     ]:

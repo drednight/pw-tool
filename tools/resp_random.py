@@ -18,7 +18,7 @@ import pcapng_streams  # noqa: E402
 from pcap_streams import collect as collect_pcap  # noqa: E402
 from pcap_streams import reassemble as reassemble_pcap  # noqa: E402
 
-IDENT = b"153909633"
+IDENT = b"000000001"
 
 
 def load(path):

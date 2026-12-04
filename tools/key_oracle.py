@@ -135,9 +135,9 @@ def main():
         "tok_nowid": conns[0][0][4:],
         "tok32": conns[0][0][14:46],
         "magic": bytes.fromhex("092c7981"),
-        "ident": b"153909633",
-        "refkey_c": bytes.fromhex("4118a4c68cde8ba23919295af9ac74de"),
-        "refkey_s": bytes.fromhex("0c0c7e601c02d03363089535b23464d3"),
+        "ident": b"000000001",
+        "refkey_c": bytes.fromhex("b23cf8bfb3929930a81b4d87ed36418c"),
+        "refkey_s": bytes.fromhex("d89b0349436a60096639f9f8d38242c8"),
         "ref_srand": bytes.fromhex("db6f5b84c67442cf5414f2ffc13a9bc5"),
         "ref_c2s_head": ref[76:140],
     }

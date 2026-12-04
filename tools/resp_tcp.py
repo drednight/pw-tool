@@ -12,7 +12,7 @@ from pcap_streams import read_pcap, strip_link, parse_ip, parse_tcp  # noqa: E40
 from pcapng_streams import read_pcapng  # noqa: E402
 
 TOK = b"#30000263f56a71582569bb6cfe69bb6d0ez"
-IDENT = b"153909633"
+IDENT = b"000000001"
 
 
 def packets(path):

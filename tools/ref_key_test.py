@@ -13,7 +13,7 @@ import sys
 sys.path.insert(0, "/home/user/pw-tool/tools")
 from pcap_streams import collect  # noqa: E402
 
-KEY_C = bytes.fromhex("4118a4c68cde8ba23919295af9ac74de")
+KEY_C = bytes.fromhex("b23cf8bfb3929930a81b4d87ed36418c")
 REF_C2S = open("examples/session/c2s.bin", "rb").read()
 
 

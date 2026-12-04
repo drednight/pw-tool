@@ -1,6 +1,6 @@
-ident       153909633
-key client  c4ce19c234848f0381758e28eed2f541
-key server  cd9852bce658bd4ddaa03bd2d64fe550
+ident       000000001
+key client  6c765cb7481213d677aeefddad1ab8ae
+key server  a501dfca62cb4b1e25660bcbfe08915a
 client segs 159
 server blks 655 bad 0
 c2s bytes   4952

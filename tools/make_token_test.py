@@ -118,8 +118,8 @@ def main():
     real, cli_pl, srv_ct = read_real()   # read_real отдаёт (пакеты, клиент, сервер)
 
     # --- ключи сессии берём из присланного разбора ---
-    kc = bytes.fromhex("52e7082c5cf1ccc888fffcffbfa594f2")
-    ks = bytes.fromhex("0080ba5e98e21782ae548420886503a2")
+    kc = bytes.fromhex("bd1c366168c435677f9d9a540f6a97ba")
+    ks = bytes.fromhex("18596e316de4abaddb76945ac659991a")
 
     # --- открытая часть сервера: настоящее приветствие (62 байта) ---
     greet = srv_ct[:62]

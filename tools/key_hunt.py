@@ -72,7 +72,7 @@ def main():
         "magic": magic,
         "ascii": ascii_tok,
         "hellorand": hellorand,
-        "ident-эталон": b"153909633",
+        "ident-эталон": b"000000001",
         "resp-эталон": b"9b5bb02ef7a7cf9a3ae2d599cb0c65916a8fa3a37363830",
         "строка-wid": str(int.from_bytes(wid, "big")).encode(),
         "hex-wid": wid.hex().encode(),

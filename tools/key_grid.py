@@ -8,7 +8,7 @@
   ks[48:52] = 69 3e 95 c0
 
 Атомы, которые точно известны из записи:
-  * ident = "153909633"   — тот же аккаунт, что в эталоне (ASCII-токен в hello)
+  * ident = "000000001"   — тот же аккаунт, что в эталоне (ASCII-токен в hello)
   * srand текущей сессии = 46 9b 19 07 71 da 70 27 21 de 18 a0 ed 0a 8b ce
     (открытый `02 12 10 <16>` от сервера .102)
   * ASCII-токен сервера = "30000263f56a71582569bb6cfe69bb6d0ez"
@@ -32,14 +32,14 @@ ORACLE = {
 }
 MAXP = 52
 
-IDENT = b"153909633"
+IDENT = b"000000001"
 RESP_REF = b"09b5bb02ef7a7cf9a3ae2d599cb0c65916a8fa3a37363830"
 TOKEN = b"30000263f56a71582569bb6cfe69bb6d0ez"
 MAGIC = bytes.fromhex("092c7981")
 WID_A = bytes.fromhex("0013ced1")
 WID_B = bytes.fromhex("7b60e130")
-KEY_C_REF = bytes.fromhex("4118a4c68cde8ba23919295af9ac74de")
-KEY_S_REF = bytes.fromhex("0c0c7e601c02d03363089535b23464d3")
+KEY_C_REF = bytes.fromhex("b23cf8bfb3929930a81b4d87ed36418c")
+KEY_S_REF = bytes.fromhex("d89b0349436a60096639f9f8d38242c8")
 SRAND_CUR = bytes.fromhex("469b190771da702721de18a0ed0a8bce")
 CRAND_PART = bytes.fromhex("184155")
 

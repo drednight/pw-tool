@@ -10,7 +10,7 @@ from mppc_ref import decode  # noqa: E402
 from mppc_pkt import cuint  # noqa: E402
 
 CAP = "examples/session/capture_1795785005.pcap"
-KEY_S = bytes.fromhex("0c0c7e601c02d03363089535b23464d3")
+KEY_S = bytes.fromhex("d89b0349436a60096639f9f8d38242c8")
 MAX_OFF = 8511
 
 

@@ -1,8 +1,8 @@
 источник ключей рукопожатие
-ident       153909633
+ident       000000001
 ключи сохранены в keys.txt
-key client  a59b5ba689d5032f04740994c908db7c
-key server  bfab10d69dbe581af2dec6efffba03ee
+key client  dffbd56d9f144654339f43ce380450b5
+key server  cb72b2b2decf41c191ae15c9600e9fe9
 client segs 1359
 server blks 7777 bad 0
 c2s bytes   42550

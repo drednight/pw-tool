@@ -21,7 +21,7 @@ ORACLE = {
     48: 0x69, 49: 0x3E, 50: 0x95, 51: 0xC0,
 }
 MAXP = 52
-IDENT = b"153909633"
+IDENT = b"000000001"
 TAIL = "16a8fa3a37363830"
 SRAND_CUR = bytes.fromhex("469b190771da702721de18a0ed0a8bce")
 

@@ -8,7 +8,7 @@
   S2 resp=99b5bb02ef7a7cf9a3ae2d599cb0c65916a8fa3a37363830
              challenge(8)=ad3a83a094c1348c  srand=db6f5b84c67442cf5414f2ffc13a9bc5
              crand=45225e23985d5490a76ab50a9e9c2106
-  ident=153909633 (совпадает в обеих)
+  ident=000000001 (совпадает в обеих)
 
 Структура: 24 байта = [16 меняющихся][8 постоянных].
 """
@@ -40,7 +40,7 @@ S = [
 ]
 
 TOKEN = b"#30000263f56a71582569bb6cfe69bb6d0ez"
-IDENT = b"153909633"
+IDENT = b"000000001"
 
 
 def atoms(s):

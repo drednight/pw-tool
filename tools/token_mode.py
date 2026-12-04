@@ -12,7 +12,7 @@
     одна и та же пара «шифротекст → открытый текст» в начале потока.
 
  3. Ключ сессии = HMAC-MD5(ident, resp || srand)
-      ident = "153909633" (тот же аккаунт);
+      ident = "000000001" (тот же аккаунт);
       srand = 16 байт из открытого `02 12 10 <16>` сервера;
       resp  = 48 ASCII hex-символов = 24 байта, структура:
               [16 байт — меняются от сессии к сессии]
@@ -49,7 +49,7 @@ from pcap_streams import collect, reassemble  # noqa: E402
 
 MAGIC = bytes.fromhex("092c7981")
 TOKEN_MODE = bytes.fromhex("8451")
-IDENT = b"153909633"
+IDENT = b"000000001"
 ACCOUNT_TAIL = "16a8fa3a37363830"
 MAX_TYPE = 0x000FFFFF
 

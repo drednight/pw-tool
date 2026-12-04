@@ -26,7 +26,7 @@ ORACLE = {
     48: 0x69, 49: 0x3E, 50: 0x95, 51: 0xC0,
 }
 MAXP = 52
-IDENT = b"153909633"
+IDENT = b"000000001"
 
 
 def rc4_ks(key, n):

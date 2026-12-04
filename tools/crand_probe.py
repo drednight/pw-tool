@@ -3,9 +3,9 @@
 
 Известны две сессии одного аккаунта:
   S1: resp=351bf95a0de07e4bbec76f52bd325059 | 16a8fa3a37363830
-      srand=6d18569c91080d029391f40066e4f4ce  key_c=c4ce19c234848f0381758e28eed2f541
+      srand=6d18569c91080d029391f40066e4f4ce  key_c=6c765cb7481213d677aeefddad1ab8ae
   S2: resp=99b5bb02ef7a7cf9a3ae2d599cb0c659 | 16a8fa3a37363830
-      srand=db6f5b84c67442cf5414f2ffc13a9bc5  key_c=4118a4c68cde8ba23919295af9ac74de
+      srand=db6f5b84c67442cf5414f2ffc13a9bc5  key_c=b23cf8bfb3929930a81b4d87ed36418c
 
 Проверяем, не является ли 16-байтная часть resp производной от crand
 (клиентского `02 12 10`), и откуда берётся постоянный хвост.
@@ -72,8 +72,8 @@ def grab(path, key_c_hex):
 
 
 def main():
-    S1 = grab("examples/capture1.pcapng", "c4ce19c234848f0381758e28eed2f541")
-    S2 = grab("examples/session/capture_1795785005.pcap", "4118a4c68cde8ba23919295af9ac74de")
+    S1 = grab("examples/capture1.pcapng", "6c765cb7481213d677aeefddad1ab8ae")
+    S2 = grab("examples/session/capture_1795785005.pcap", "b23cf8bfb3929930a81b4d87ed36418c")
     for nm, S in (("S1", S1), ("S2", S2)):
         print("%s resp=%s" % (nm, S["resp"]))
         print("   srand = %s" % S["srand"].hex())
@@ -86,9 +86,9 @@ def main():
     print("\nхвост: %s" % tail.hex())
 
     # перебор: head = f(crand, srand, ident)
-    atoms1 = {"ident": b"153909633", "srand": S1["srand"], "crand": S1["crand"],
+    atoms1 = {"ident": b"000000001", "srand": S1["srand"], "crand": S1["crand"],
               "resp_tail": tail, "empty": b""}
-    atoms2 = {"ident": b"153909633", "srand": S2["srand"], "crand": S2["crand"],
+    atoms2 = {"ident": b"000000001", "srand": S2["srand"], "crand": S2["crand"],
               "resp_tail": tail, "empty": b""}
     names = sorted(atoms1)
     hits = []
@@ -119,9 +119,9 @@ def main():
     for nm, S in (("S1", S1), ("S2", S2)):
         for src, v in (("crand", S["crand"]), ("srand", S["srand"])):
             for fn, cand in (("md5", hashlib.md5(v).digest()),
-                             ("md5(ident+x)", hashlib.md5(b"153909633" + v).digest()),
-                             ("hmac(ident,x)", hmac.new(b"153909633", v, hashlib.md5).digest()),
-                             ("md5(x+ident)", hashlib.md5(v + b"153909633").digest())):
+                             ("md5(ident+x)", hashlib.md5(b"000000001" + v).digest()),
+                             ("hmac(ident,x)", hmac.new(b"000000001", v, hashlib.md5).digest()),
+                             ("md5(x+ident)", hashlib.md5(v + b"000000001").digest())):
                 if cand[8:16] == tail or cand[:8] == tail:
                     print("  *** %s %s %s" % (nm, src, fn))
 

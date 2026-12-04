@@ -293,13 +293,14 @@ def _build(pkts, server):
         by_seq = {}
         for p in data:
             by_seq[p.seq] = p
-        order = [(seq, by_seq[seq]) for seq in sorted(by_seq)]
-        pos = order[0][0]
+        order = [by_seq[seq] for seq in sorted(by_seq)]
+        pos = order[0].seq
     else:
         # Стабильная сортировка по seq: при одинаковом seq порядок появления.
         order = sorted(data, key=lambda p: (p.seq, p.idx))
         pos = None
-    for seq, p in order:
+    for p in order:
+        seq = p.seq
         d = p.payload
         if pos is None:
             mapping.append((p.file_off, 0, len(buf), len(d)))

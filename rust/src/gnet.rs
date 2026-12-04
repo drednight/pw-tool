@@ -1259,7 +1259,7 @@ mod tests {
 
         // Классический логин: 67 байт.
         let mut buf = vec![0x03, 0x41, 0x09];
-        buf.extend_from_slice(b"153909633");
+        buf.extend_from_slice(b"000000001");
         buf.push(0x30);
         buf.extend_from_slice(b"0123456789abcdef0123456789abcdef0123456789abcdef");
         buf.extend_from_slice(&[0x02, 0x04, 0xff, 0xff, 0xff, 0xff]);
@@ -1272,7 +1272,7 @@ mod tests {
         // Без служебного хвоста `02 04 ff ff ff ff` открытая часть обрывается
         // сразу после `resp`.
         let mut buf = vec![0x03, 0x41, 0x09];
-        buf.extend_from_slice(b"153909633");
+        buf.extend_from_slice(b"000000001");
         buf.push(0x30);
         buf.extend_from_slice(b"0123456789abcdef0123456789abcdef0123456789abcdef");
         assert_eq!(client_plain_prefix(&buf), 61);
@@ -1362,7 +1362,7 @@ mod tests {
 
     #[test]
     fn client_open_kind_detects_login_and_token() {
-        // Пакет входа: `03 41 09 153909633 30 <resp>`.
+        // Пакет входа: `03 41 09 000000001 30 <resp>`.
         let login = b"\x03\x41\x09";
         assert_eq!(client_open_kind(login), Some(ClientOpen::Login));
         // Открытый заголовок токена: `84 51 2e ...`.

@@ -14,8 +14,8 @@ from pcap_streams import collect  # noqa: E402
 from mppc_pkt import cuint  # noqa: E402
 
 MAGIC = bytes.fromhex("092c7981")
-KEY_C = bytes.fromhex("4118a4c68cde8ba23919295af9ac74de")
-KEY_S = bytes.fromhex("0c0c7e601c02d03363089535b23464d3")
+KEY_C = bytes.fromhex("b23cf8bfb3929930a81b4d87ed36418c")
+KEY_S = bytes.fromhex("d89b0349436a60096639f9f8d38242c8")
 
 
 def rc4(key, data):

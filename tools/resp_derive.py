@@ -4,10 +4,10 @@
 Две известные сессии одного аккаунта (27.11):
   S1: resp=351bf95a0de07e4bbec76f52bd32505916a8fa3a37363830
       srand=6d18569c91080d029391f40066e4f4ce  crand=?
-      key_c=c4ce19c234848f0381758e28eed2f541
+      key_c=6c765cb7481213d677aeefddad1ab8ae
   S2: resp=99b5bb02ef7a7cf9a3ae2d599cb0c65916a8fa3a37363830
       srand=db6f5b84c67442cf5414f2ffc13a9bc5  crand=?
-      key_c=4118a4c68cde8ba23919295af9ac74de
+      key_c=b23cf8bfb3929930a81b4d87ed36418c
 
 Проверяем, из чего выводится resp[0:16] (сессионная часть) и resp[16:24]
 (постоянная для аккаунта).
@@ -22,7 +22,7 @@ import pcapng_streams  # noqa: E402
 from pcap_streams import collect as collect_pcap  # noqa: E402
 from pcap_streams import reassemble as reassemble_pcap  # noqa: E402
 
-IDENT = b"153909633"
+IDENT = b"000000001"
 TOKEN = b"30000263f56a71582569bb6cfe69bb6d0ez"
 
 
@@ -124,7 +124,7 @@ def main():
         pass
     atoms = {"ident": IDENT, "srand": None}
     # формулы: md5/hmac от пар константа+переменная
-    consts = [b"", IDENT, TOKEN, b"\x00", b"153909633"]
+    consts = [b"", IDENT, TOKEN, b"\x00", b"000000001"]
     for c in consts:
         for order in (0, 1):
             ok = True

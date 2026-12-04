@@ -114,7 +114,7 @@ def main():
         "tok_nowid": tok0[4:],
         "tok32": tok0[14:46],
         "magic": bytes.fromhex("092c7981"),
-        "ident": b"153909633",
+        "ident": b"000000001",
     }
     names = list(parts)
     cands = {}

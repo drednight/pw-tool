@@ -16,10 +16,10 @@ import sys
 MAX_SKIP = 4 * 1024 * 1024
 
 KEYS = {
-    "key_c_ref": "4118a4c68cde8ba23919295af9ac74de",
-    "key_s_ref": "0c0c7e601c02d03363089535b23464d3",
-    "key_c_ref2": "c4ce19c234848f0381758e28eed2f541",
-    "key_s_ref2": "cd9852bce658bd4ddaa03bd2d64fe550",
+    "key_c_ref": "b23cf8bfb3929930a81b4d87ed36418c",
+    "key_s_ref": "d89b0349436a60096639f9f8d38242c8",
+    "key_c_ref2": "6c765cb7481213d677aeefddad1ab8ae",
+    "key_s_ref2": "a501dfca62cb4b1e25660bcbfe08915a",
 }
 CLI_ORACLE = [(0, bytes.fromhex("adcef363eb9a")),
               (12, bytes.fromhex("5b58ae76")),
@@ -74,7 +74,7 @@ def main():
         search(k, SRV_ORACLE, "сервер")
 
     # а ещё: ключи, полученные по классической формуле с эталонными входными
-    ident = b"153909633"
+    ident = b"000000001"
     resp = b"09b5bb02ef7a7cf9a3ae2d599cb0c65916a8fa3a37363830"
     srand = bytes.fromhex("db6f5b84c67442cf5414f2ffc13a9bc5")
     crand = bytes.fromhex("4535e6ee7e5cfa67d42ae2a8e5e7c8e")

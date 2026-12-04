@@ -26,7 +26,7 @@ def main():
     print("соединений: %d" % len(bd))
 
     # 1. Где встречается ident?
-    for ident in (b"153909633",):
+    for ident in (b"000000001",):
         for k, v in bd.items():
             for m in re.finditer(re.escape(ident), v):
                 print("ident %s в %s, смещение %d" % (ident, k, m.start()))

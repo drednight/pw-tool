@@ -114,7 +114,7 @@ def main():
     print("hex-часть: %r (%d символов)" % (core, len(core)))
 
     pool = {}
-    pool["ident"] = b"153909633"
+    pool["ident"] = b"000000001"
     pool["tok"] = tok
     pool["tok_nohash"] = tok.lstrip(b"#")
     pool["tok_noz"] = tok.rstrip(b"z")

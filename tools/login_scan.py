@@ -36,7 +36,7 @@ def main():
                 if len(s) >= 8:
                     hits.append((m.start(), s))
             interesting = [(o, s) for o, s in hits
-                           if b"30000263" in s or b"153909633" in s
+                           if b"30000263" in s or b"000000001" in s
                            or b":" in s or b"=" in s or b"login" in s.lower()
                            or b"pass" in s.lower()]
             if interesting:
@@ -44,7 +44,7 @@ def main():
                 for o, s in interesting[:40]:
                     print("    @%-8d %r" % (o, s[:120]))
             # отметим позиции 03 41 и 41 xx
-            for pat in (b"\x03\x41", b"153909633"):
+            for pat in (b"\x03\x41", b"000000001"):
                 i = buf.find(pat)
                 if i >= 0:
                     print("    %r @%d : %r" % (pat, i, buf[i:i + 70]))
