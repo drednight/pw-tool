@@ -4809,6 +4809,54 @@ impl App {
             });
         });
 
+        // Быстрый переход к разобранным частям: сводка — точка входа, а не тупик.
+        let table_count = self.session_tables.len();
+        let report_count = self.session_reports.len();
+        let chat_count = fs::read_to_string(session.dir.join(crate::chatextract::FILE_NAME))
+            .map(|t| t.lines().count().saturating_sub(1))
+            .unwrap_or(0);
+        let hits = self
+            .session_summary
+            .as_ref()
+            .filter(|s| s.dir == session.dir)
+            .map(|s| s.damage.hits.len())
+            .unwrap_or(0);
+        let mut jump: Option<AnalysisView> = None;
+        Self::card(ui, "Что найдено", |ui| {
+            ui.label(
+                RichText::new("Нажмите, чтобы открыть нужный разбор.")
+                    .small()
+                    .color(MUTED),
+            );
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(format!("▦  Таблицы · {}", table_count)).clicked() {
+                    jump = Some(AnalysisView::Tables);
+                }
+                if ui.button(format!("⚔  Бой · {} ударов", hits)).clicked() {
+                    jump = Some(AnalysisView::Damage);
+                }
+                if ui.button(format!("☷  Чат · {} реплик", chat_count)).clicked() {
+                    jump = Some(AnalysisView::Chat);
+                }
+                if ui.button("≡  События").clicked() {
+                    jump = Some(AnalysisView::Events);
+                }
+                if ui.button("◐  Покрытие").clicked() {
+                    jump = Some(AnalysisView::Coverage);
+                }
+                if ui.button(format!("▧  Отчёты · {}", report_count)).clicked() {
+                    jump = Some(AnalysisView::Reports);
+                }
+                if ui.button("♜  История гильдии").clicked() {
+                    jump = Some(AnalysisView::History);
+                }
+            });
+        });
+        if let Some(v) = jump {
+            self.analysis_view = v;
+        }
+
         // Что внутри папки — наглядный список файлов.
         Self::card(ui, "Файлы записи", |ui| {
             let mut files: Vec<(String, String, u64)> = Vec::new();
@@ -5089,25 +5137,65 @@ impl App {
 
     /// Чат из выбранной записи.
     fn analysis_chat(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
-        Self::card(ui, "Чат записи", |ui| {
-            ui.label(
-                RichText::new(
-                    "Текстовые сообщения чата в записи автоматически не выделены: для \
-                     этого сетевого формата пока нет подтверждённого декодера. Сырые строки \
-                     и маркеры остаются в папке `dump` — из них чат и будет разобран.",
-                )
-                .small()
-                .color(WARN),
-            );
-            ui.add_space(8.0);
-            let dump = session.dump_dir();
-            if ui.button("открыть дамп записи").clicked() {
-                match actions::open_folder(&dump) {
-                    Ok(()) => self.say("открыта папка dump"),
-                    Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
-                }
+        let csv = session.dir.join(crate::chatextract::FILE_NAME);
+        if csv.is_file() {
+            let path_text = csv.to_string_lossy().into_owned();
+            // Файл уже собран разбором: показываем его сразу, без ручного выбора.
+            if self.chat_path != path_text {
+                self.chat_path = path_text.clone();
+                self.load_chat(&csv);
             }
-        });
+            let messages = self.chat.as_ref().map(|l| l.messages.len()).unwrap_or(0);
+            Self::card(ui, "Чат записи", |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "Реплик в отчёте: {}. Источник: {}",
+                        messages, path_text
+                    ))
+                    .small()
+                    .color(MUTED),
+                );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("перечитать").clicked() {
+                        self.load_chat(&csv);
+                    }
+                    if ui.button("открыть CSV").clicked() {
+                        self.open_report_path(&csv);
+                    }
+                });
+            });
+        } else {
+            Self::card(ui, "Чат записи", |ui| {
+                ui.label(
+                    RichText::new(
+                        "Отчёт чата ещё не собран. Он создаётся автоматически при разборе \
+                         записи; для старой записи можно извлечь его из s2c.bin здесь.",
+                    )
+                    .small()
+                    .color(WARN),
+                );
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("извлечь чат из s2c.bin").clicked() {
+                        let n = crate::chatextract::extract_to_csv(&session.dir.join(sessions::S2C));
+                        if n > 0 {
+                            self.load_chat(&csv);
+                            self.say(format!("чат: {} реплик ({})", n, csv.display()));
+                        } else {
+                            self.say("в потоке нет распознанных сообщений");
+                        }
+                    }
+                    let dump = session.dump_dir();
+                    if ui.button("открыть дамп записи").clicked() {
+                        match actions::open_folder(&dump) {
+                            Ok(()) => self.say("открыта папка dump"),
+                            Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                        }
+                    }
+                });
+            });
+        }
         self.chat_panel(ui);
     }
 

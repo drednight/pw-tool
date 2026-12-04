@@ -241,7 +241,8 @@ mod tests {
     fn tint_keeps_color_and_sets_alpha() {
         let c = Color32::from_rgb(10, 20, 30);
         let t = tint(c, 128);
-        let [r, g, b, a] = t.to_array();
+        // egui хранит цвет с предумноженной альфой; наружу отдаём исходный.
+        let [r, g, b, a] = t.to_srgba_unmultiplied();
         assert_eq!((r, g, b), (10, 20, 30));
         assert_eq!(a, 128);
     }

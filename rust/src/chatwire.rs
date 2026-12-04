@@ -113,6 +113,9 @@ pub fn parse_body(kind: u32, body: &[u8], offset: usize) -> Option<Line> {
                 return None;
             }
             let (text, _) = string_at(body, after)?;
+            if text.trim().is_empty() {
+                return None;
+            }
             Some(Line {
                 kind,
                 offset,

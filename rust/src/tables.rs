@@ -1219,9 +1219,13 @@ mod tests {
         ids.dedup();
         assert_eq!(before, ids.len(), "идентификаторы должны быть уникальными");
         // Время есть только у записей типа 92: у типа 108 такого поля нет.
+        // Поле числовое (`u32be@end-18`), поэтому проверяем и Num, и Text.
         let with_time = rows
             .iter()
-            .filter(|r| matches!(&r[3], Cell::Text(s) if !s.is_empty()))
+            .filter(|r| match &r[3] {
+                Cell::Num(n) => *n != 0,
+                Cell::Text(s) => !s.is_empty(),
+            })
             .count();
         assert_eq!(with_time, 3, "время должно быть у трёх записей типа 92");
 
@@ -1265,11 +1269,11 @@ mod tests {
         let names: Vec<String> = rows.iter().map(|r| text(&r[1])).collect();
         // Персонаж без титула — настоящая строка клана.
         assert!(
-            names.iter().any(|n| n == "Моdano"),
+            names.iter().any(|n| n == "Mоdano"),
             "персонаж без титула должен остаться в таблице"
         );
         // И те, кто идёт после него по потоку.
-        for n in ["RаdygA", "Sеlеn", "ЫＵТА"] {
+        for n in ["RаdygA", "Sеlеn", "ＹＵＴＡ"] {
             assert!(names.iter().any(|x| x == n), "пропал персонаж {}", n);
         }
     }
