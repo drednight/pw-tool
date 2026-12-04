@@ -86,9 +86,7 @@ pub fn load(path: &Path) -> Result<Content, String> {
 /// Текст, если байты похожи на текст: UTF-8, UTF-16 или BOM.
 fn as_text(bytes: &[u8]) -> Option<String> {
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        return std::str::from_utf8(&bytes[3..])
-            .ok()
-            .map(|s| s.to_string());
+        return std::str::from_utf8(&bytes[3..]).ok().map(|s| s.to_string());
     }
     if bytes.starts_with(&[0xFF, 0xFE]) {
         return Some(utf16(&bytes[2..], true));

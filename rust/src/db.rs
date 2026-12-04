@@ -29,7 +29,7 @@
 //   * каждое значение помнит, из какой записи, пакета и смещения оно
 //     получено: происхождение — то, ради чего база переехала в SQLite.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -115,6 +115,103 @@ impl Character {
 #[derive(Clone, Debug, Default)]
 pub struct Characters {
     pub by_id: BTreeMap<u32, Character>,
+}
+
+/// Доблесть персонажа по календарной неделе (Пн–Вс).
+#[derive(Clone, Debug, Default)]
+pub struct WeeklyMeritRow {
+    /// День понедельника в формате дней от Unix-эпохи.
+    pub week_start_day: i64,
+    pub character_id: u32,
+    pub nickname: String,
+    /// Последнее наблюдение доблести за каждый день недели.
+    pub daily: [Option<u64>; 7],
+}
+
+/// Сводка недельной доблести, рассчитанная из сохранённых наблюдений.
+pub fn weekly_merit(store: &crate::base::Base) -> Result<Vec<WeeklyMeritRow>, String> {
+    let characters = store.characters()?;
+    let observations = store.merit_observations()?;
+    Ok(weekly_merit_from_observations(&observations, &characters))
+}
+
+fn weekly_merit_from_observations(
+    observations: &[crate::base::MeritObservation],
+    characters: &BTreeMap<u32, Character>,
+) -> Vec<WeeklyMeritRow> {
+    let mut weeks = BTreeMap::<(i64, u32), WeeklyMeritRow>::new();
+    for observation in observations {
+        let Some(day) = crate::sessions::record_day(&observation.session) else {
+            continue;
+        };
+        let Ok(value) = observation.value.trim().parse::<u64>() else {
+            continue;
+        };
+        let weekday = (day + 3).rem_euclid(7) as usize;
+        let week_start_day = day - weekday as i64;
+        let character = characters.get(&observation.character_id);
+        let row = weeks
+            .entry((week_start_day, observation.character_id))
+            .or_insert_with(|| WeeklyMeritRow {
+                week_start_day,
+                character_id: observation.character_id,
+                nickname: character
+                    .map(|c| c.nickname.clone())
+                    .filter(|nickname| !nickname.is_empty())
+                    .unwrap_or_else(|| format!("ID {}", observation.character_id)),
+                daily: [None; 7],
+            });
+        row.daily[weekday] = Some(value);
+    }
+    weeks.into_values().collect()
+}
+
+/// Рейтинг единства гильдии по календарной неделе (Пн–Вс).
+#[derive(Clone, Debug, Default)]
+pub struct WeeklyGuildUnityRow {
+    pub week_start_day: i64,
+    pub guild_id: u32,
+    pub guild_name: String,
+    /// Последнее наблюдение рейтинга за каждый день недели.
+    pub daily: [Option<u64>; 7],
+}
+
+/// Недельная история рейтинга единства из сохранённых наблюдений.
+pub fn weekly_guild_unity(store: &crate::base::Base) -> Result<Vec<WeeklyGuildUnityRow>, String> {
+    let guilds = store.guilds()?;
+    let observations = store.guild_unity_observations()?;
+    Ok(weekly_guild_unity_from_observations(&observations, &guilds))
+}
+
+fn weekly_guild_unity_from_observations(
+    observations: &[crate::base::GuildUnityObservation],
+    guilds: &BTreeMap<u32, Guild>,
+) -> Vec<WeeklyGuildUnityRow> {
+    let mut weeks = BTreeMap::<(i64, u32), WeeklyGuildUnityRow>::new();
+    for observation in observations {
+        let Some(day) = crate::sessions::record_day(&observation.session) else {
+            continue;
+        };
+        let Ok(value) = observation.value.trim().parse::<u64>() else {
+            continue;
+        };
+        let weekday = (day + 3).rem_euclid(7) as usize;
+        let week_start_day = day - weekday as i64;
+        let guild = guilds.get(&observation.guild_id);
+        let row = weeks
+            .entry((week_start_day, observation.guild_id))
+            .or_insert_with(|| WeeklyGuildUnityRow {
+                week_start_day,
+                guild_id: observation.guild_id,
+                guild_name: guild
+                    .map(|guild| guild.name.clone())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| format!("ID {}", observation.guild_id)),
+                daily: [None; 7],
+            });
+        row.daily[weekday] = Some(value);
+    }
+    weeks.into_values().collect()
 }
 
 impl Characters {
@@ -377,8 +474,7 @@ impl Facts {
             return book;
         };
         let col = |name: &str| header.iter().position(|h| h.trim() == name);
-        let (Some(c_kind), Some(c_key), Some(c_value)) =
-            (col("Вид"), col("Ключ"), col("Значение"))
+        let (Some(c_kind), Some(c_key), Some(c_value)) = (col("Вид"), col("Ключ"), col("Значение"))
         else {
             return book;
         };
@@ -500,10 +596,7 @@ impl Merge {
         if self.skipped {
             return format!(
                 "база: запись уже учтена ({} персонажей, {} гильдий, {} фактов, {} наблюдений)",
-                self.total_characters,
-                self.total_guilds,
-                self.total_facts,
-                self.total_observations
+                self.total_characters, self.total_guilds, self.total_facts, self.total_observations
             );
         }
         format!(
@@ -524,7 +617,16 @@ impl Merge {
 impl Database {
     /// Загрузить базу с диска.
     pub fn load() -> Self {
-        Database::load_from(&ensure_dir())
+        let dir = ensure_dir();
+        match crate::base::Base::open(&dir) {
+            Ok(store) => {
+                if let Err(e) = Self::sync_catalogs(&store) {
+                    eprintln!("база: не удалось синхронизировать справочники: {}", e);
+                }
+            }
+            Err(e) => eprintln!("база: не удалось открыть SQLite: {}", e),
+        }
+        Database::load_from(&dir)
     }
 
     /// Загрузить базу из указанной папки.
@@ -571,6 +673,38 @@ impl Database {
         self.guilds.save(&dir.join(GUILDS))?;
         self.facts.save(&dir.join(FACTS))?;
         fs::write(dir.join(SUMMARY), self.summary_text()).map_err(|e| e.to_string())
+    }
+
+    /// Импортировать локальные каталоги в SQLite, если их там ещё нет.
+    ///
+    /// Имена навыков читаются из `PWtool\skills\skills.db` (если он доступен),
+    /// иначе из CSV-выгрузок. Монстры загружаются из `PWtool\Таблицы\monsters.csv`.
+    pub fn sync_catalogs(store: &crate::base::Base) -> Result<(), String> {
+        let (skills, skill_strings, skill_names, monsters) = store.catalog_counts()?;
+        if monsters == 0 {
+            let book = crate::monsters::Book::load_csv();
+            if !book.by_id.is_empty() {
+                store.replace_monsters(&book.by_id)?;
+            }
+        }
+        if skills == 0 && skill_strings == 0 && skill_names == 0 {
+            let source = workspace::root().join("skills").join("skills.db");
+            if source.is_file() {
+                store.import_skill_database(&source)?;
+                let forum_rows: Vec<crate::base::SkillNameRow> =
+                    crate::skill_names::Book::catalog_rows()
+                        .into_iter()
+                        .filter(|row| row.priority == 1)
+                        .collect();
+                store.add_skill_names(&forum_rows)?;
+            } else {
+                let rows = crate::skill_names::Book::catalog_rows();
+                if !rows.is_empty() {
+                    store.replace_skill_names(&rows)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Текст сводки по базе.
@@ -634,6 +768,7 @@ pub fn characters_from_clan(path: &Path, clan: &str) -> Vec<Character> {
         return out;
     };
     let c_class = col("Класс");
+    let c_clan = col("Клан");
     let c_level = col("Уровень");
     let c_post = col("Должность");
     let c_merit = col("Доблесть");
@@ -654,7 +789,11 @@ pub fn characters_from_clan(path: &Path, clan: &str) -> Vec<Character> {
             id,
             nickname,
             class: get(c_class),
-            clan: clan.to_string(),
+            clan: if get(c_clan).is_empty() {
+                clan.to_string()
+            } else {
+                get(c_clan)
+            },
             level: get(c_level),
             post: get(c_post),
             merit: get(c_merit),
@@ -858,6 +997,7 @@ fn clan_observations(
     path: &Path,
     prov: Option<&Provenance>,
     stream: &str,
+    excluded: &BTreeSet<u32>,
 ) -> Vec<crate::base::Observation> {
     let Ok((header, rows)) = read_csv(path) else {
         return Vec::new();
@@ -867,7 +1007,7 @@ fn clan_observations(
         return Vec::new();
     };
     // Поля персонажа, которые кладём в базу: имя и всё, что о нём известно.
-    let tracked: [(&str, Option<usize>); 7] = [
+    let tracked: [(&str, Option<usize>); 8] = [
         ("id", Some(c_id)),
         ("Никнейм", Some(c_nick)),
         ("Титул", col("Титул")),
@@ -875,8 +1015,9 @@ fn clan_observations(
         ("Класс", col("Класс")),
         ("Должность", col("Должность")),
         ("Доблесть", col("Доблесть")),
+        ("Клан", col("Клан")),
     ];
-    table_observations(
+    let mut observations = table_observations(
         &rows,
         prov,
         stream,
@@ -884,7 +1025,280 @@ fn clan_observations(
         "character",
         c_id,
         &tracked,
-    )
+    );
+    observations.retain(|observation| {
+        observation
+            .entity_key
+            .parse::<u32>()
+            .map(|id| !excluded.contains(&id))
+            .unwrap_or(false)
+    });
+    observations
+}
+
+fn character_name_index(
+    characters: &Characters,
+    history: &BTreeMap<u32, Vec<String>>,
+    excluded: &BTreeSet<u32>,
+) -> BTreeMap<String, BTreeSet<u32>> {
+    let mut names: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
+    for (id, character) in &characters.by_id {
+        if excluded.contains(id) {
+            continue;
+        }
+        if !character.nickname.is_empty() {
+            names
+                .entry(character.nickname.clone())
+                .or_default()
+                .insert(*id);
+        }
+    }
+    for (id, nicknames) in history {
+        if excluded.contains(id) {
+            continue;
+        }
+        for nickname in nicknames {
+            if !nickname.is_empty() {
+                names.entry(nickname.clone()).or_default().insert(*id);
+            }
+        }
+    }
+    names
+}
+
+fn entity_observations(
+    path: &Path,
+    prov: Option<&Provenance>,
+    characters: &Characters,
+    history: &BTreeMap<u32, Vec<String>>,
+    excluded: &BTreeSet<u32>,
+) -> Vec<crate::base::Observation> {
+    let Ok((header, rows)) = read_csv(path) else {
+        return Vec::new();
+    };
+    let col = |name: &str| header.iter().position(|h| h.trim() == name);
+    let (Some(c_id), Some(c_name)) = (col("id"), col("Никнейм")) else {
+        return Vec::new();
+    };
+    let names = character_name_index(characters, history, excluded);
+    let tracked = [
+        ("Никнейм", Some(c_name)),
+        ("ID сущности в пакете", Some(c_id)),
+        ("Пакет", col("Пакет")),
+        ("Время", col("Время")),
+        ("Цель", col("Цель")),
+    ];
+    let prov = match prov {
+        Some(p) if p.cells.len() == rows.len() => Some(p),
+        _ => None,
+    };
+    let mut out = Vec::new();
+    for (row_index, row) in rows.iter().enumerate() {
+        let value = |column: Option<usize>| -> &str {
+            column
+                .and_then(|i| row.get(i))
+                .map(|s| s.trim())
+                .unwrap_or("")
+        };
+        let nickname = value(Some(c_name));
+        if nickname.is_empty() {
+            continue;
+        }
+        let character_id = names.get(nickname).and_then(|ids| {
+            (ids.len() == 1)
+                .then(|| ids.iter().next().copied())
+                .flatten()
+        });
+        let (entity, entity_key) = match character_id {
+            Some(id) => ("character", id.to_string()),
+            None => ("character_candidate", nickname.to_string()),
+        };
+        for (field, column) in tracked {
+            let Some(column) = column else { continue };
+            let value = value(Some(column));
+            if value.is_empty() {
+                continue;
+            }
+            let (offset, length, packet_id, packet_offset) = prov
+                .and_then(|p| p.at(row_index, column))
+                .unwrap_or((-1, -1, -1, -1));
+            out.push(crate::base::Observation {
+                parser: "tables.entities".into(),
+                entity: entity.into(),
+                entity_key: entity_key.clone(),
+                field: field.into(),
+                value: value.to_string(),
+                num: value.parse::<f64>().ok(),
+                unit: if field == "Время" {
+                    "Unix секунды UTC".into()
+                } else {
+                    String::new()
+                },
+                stream: "s2c".into(),
+                packet_id: (packet_id >= 0).then_some(packet_id),
+                packet_offset: (packet_offset >= 0).then_some(packet_offset),
+                packet_len: None,
+                offset: (offset >= 0).then_some(offset),
+                length: (length >= 0).then_some(length),
+                time: None,
+                skill: None,
+                target: None,
+                direction: None,
+            });
+        }
+    }
+    out
+}
+
+fn chat_author_observations(
+    dir: &Path,
+    characters: &Characters,
+    history: &BTreeMap<u32, Vec<String>>,
+    excluded: &BTreeSet<u32>,
+) -> Vec<crate::base::Observation> {
+    let names = character_name_index(characters, history, excluded);
+    let mut authors: Vec<(String, Option<usize>, Option<f64>, Option<i64>)> = Vec::new();
+    let s2c = dir.join(crate::sessions::S2C);
+    if let Ok(bytes) = fs::read(&s2c) {
+        let lines = crate::chatwire::extract(&bytes);
+        let time_map = crate::chatextract::load_time_map(&dir.join("s2c_time.csv"));
+        let mut seen = BTreeSet::new();
+        for line in &lines {
+            let nickname = line.author.trim();
+            if nickname.is_empty() || !seen.insert(nickname.to_string()) {
+                continue;
+            }
+            let time = time_map
+                .iter()
+                .take_while(|(offset, _)| *offset <= line.offset)
+                .last()
+                .map(|(_, seconds)| *seconds);
+            authors.push((
+                nickname.to_string(),
+                Some(line.offset),
+                time,
+                Some(line.kind as i64),
+            ));
+        }
+    }
+    if authors.is_empty() {
+        for path in [
+            dir.join(crate::chatextract::FILE_NAME),
+            dir.join("Разборы").join(crate::chatextract::FILE_NAME),
+        ] {
+            let Ok((header, rows)) = read_csv(&path) else {
+                continue;
+            };
+            let col = |name: &str| header.iter().position(|h| h.trim() == name);
+            let (Some(c_author), Some(c_offset)) = (col("автор"), col("смещение"))
+            else {
+                continue;
+            };
+            let c_time = col("время");
+            let mut seen = BTreeSet::new();
+            for row in rows {
+                let nickname = row.get(c_author).map(|s| s.trim()).unwrap_or("");
+                if nickname.is_empty() || !seen.insert(nickname.to_string()) {
+                    continue;
+                }
+                authors.push((
+                    nickname.to_string(),
+                    row.get(c_offset)
+                        .and_then(|v| v.trim().parse::<usize>().ok()),
+                    c_time
+                        .and_then(|i| row.get(i))
+                        .and_then(|v| v.trim().parse::<f64>().ok()),
+                    None,
+                ));
+            }
+            if !authors.is_empty() {
+                break;
+            }
+        }
+    }
+    authors
+        .into_iter()
+        .map(|(nickname, offset, time, packet_id)| {
+            let ids = names.get(&nickname);
+            let character_id = ids
+                .filter(|ids| ids.len() == 1)
+                .and_then(|ids| ids.iter().next().copied());
+            crate::base::Observation {
+                parser: "chat".into(),
+                entity: if character_id.is_some() {
+                    "character"
+                } else {
+                    "character_candidate"
+                }
+                .into(),
+                entity_key: character_id
+                    .map(|id| id.to_string())
+                    .unwrap_or_else(|| nickname.clone()),
+                field: "Никнейм".into(),
+                value: nickname,
+                num: None,
+                unit: String::new(),
+                stream: "s2c".into(),
+                packet_id,
+                packet_offset: offset.map(|x| x as i64),
+                packet_len: None,
+                offset: None,
+                length: None,
+                time,
+                skill: None,
+                target: None,
+                direction: None,
+            }
+        })
+        .collect()
+}
+
+fn inferred_clan_name(clan_path: &Path, guild_paths: &[PathBuf]) -> String {
+    let Ok((clan_header, clan_rows)) = read_csv(clan_path) else {
+        return String::new();
+    };
+    let clan_col = |name: &str| clan_header.iter().position(|h| h.trim() == name);
+    let (Some(id_col), Some(post_col)) = (clan_col("id"), clan_col("Должность")) else {
+        return String::new();
+    };
+    let masters: BTreeSet<u32> = clan_rows
+        .iter()
+        .filter(|row| row.get(post_col).map(|v| v.trim()) == Some("Мастер"))
+        .filter_map(|row| row.get(id_col)?.trim().parse::<u32>().ok())
+        .collect();
+    if masters.len() != 1 {
+        return String::new();
+    }
+    let master_id = masters.iter().next().copied().unwrap_or_default();
+    let mut guild_names = BTreeSet::new();
+    for path in guild_paths {
+        let Ok((header, rows)) = read_csv(path) else {
+            continue;
+        };
+        let col = |name: &str| header.iter().position(|h| h.trim() == name);
+        let (Some(name_col), Some(master_col)) = (col("Название"), col("Мастер"))
+        else {
+            continue;
+        };
+        for row in rows {
+            if row
+                .get(master_col)
+                .and_then(|value| value.trim().parse::<u32>().ok())
+                == Some(master_id)
+            {
+                if let Some(name) = row.get(name_col).map(|value| value.trim()) {
+                    if !name.is_empty() {
+                        guild_names.insert(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if guild_names.len() == 1 {
+        guild_names.into_iter().next().unwrap_or_default()
+    } else {
+        String::new()
+    }
 }
 
 /// Общая часть: значения ячеек таблицы превращаются в наблюдения.
@@ -924,9 +1338,7 @@ fn table_observations(
             if value.is_empty() {
                 continue;
             }
-            let (off, len, pid, poff) = prov
-                .and_then(|p| p.at(r, c))
-                .unwrap_or((-1, -1, -1, -1));
+            let (off, len, pid, poff) = prov.and_then(|p| p.at(r, c)).unwrap_or((-1, -1, -1, -1));
             out.push(crate::base::Observation {
                 parser: parser.into(),
                 entity: entity.into(),
@@ -967,12 +1379,14 @@ fn guild_observations(
     // «Участников» — тот же счётчик, что и раньше, только теперь он читается
     // по-настоящему: запись гильда разбирается по границам пакета типа 4815,
     // а не по маркеру во всём потоке.
-    let tracked: [(&str, Option<usize>); 5] = [
+    let unity_rating = col("Рейтинг единства").or_else(|| col("Фонд"));
+    let tracked: [(&str, Option<usize>); 6] = [
         ("ID", Some(c_id)),
         ("Название", Some(c_name)),
         ("Участников", col("Участников")),
         ("Ранг", col("Ранг")),
         ("Мастер", col("Мастер")),
+        ("Рейтинг единства", unity_rating),
     ];
     table_observations(
         &rows,
@@ -1045,6 +1459,10 @@ fn absorb_inner(
     force: bool,
 ) -> Result<Merge, String> {
     let mut db = Database::load_from(base);
+    let store = crate::base::Base::open(base)?;
+    let excluded = store.excluded_character_ids()?;
+    let nickname_history = store.character_nickname_history()?;
+    drop(store);
     let before_c = db.characters.len();
     let before_g = db.guilds.len();
     let before_f = db.facts.len();
@@ -1064,10 +1482,13 @@ fn absorb_inner(
                 .and_then(|b| b.is_absorbed(&key).ok())
                 .unwrap_or(false);
         if known {
-            let (tc, tg, tf, to, _) = store
-                .as_ref()
-                .and_then(|b| b.counts().ok())
-                .unwrap_or((db.characters.len(), db.guilds.len(), db.facts.len(), 0, 0));
+            let (tc, tg, tf, to, _) = store.as_ref().and_then(|b| b.counts().ok()).unwrap_or((
+                db.characters.len(),
+                db.guilds.len(),
+                db.facts.len(),
+                0,
+                0,
+            ));
             return Ok(Merge {
                 new_characters: 0,
                 new_guilds: 0,
@@ -1095,7 +1516,12 @@ fn absorb_inner(
     // всё равно попадут в базу, но без привязки к пакету — а такая копия
     // только засоряет базу дублями.
     let mut observations: Vec<crate::base::Observation> = Vec::new();
-    for name in ["clan", "guilds"] {
+    let guild_paths: Vec<PathBuf> = tables
+        .iter()
+        .map(|table| table.join("guilds.csv"))
+        .filter(|path| path.is_file())
+        .collect();
+    for name in ["clan", "guilds", "entities"] {
         let mut chosen: Option<(bool, Vec<crate::base::Observation>)> = None;
         for t in &tables {
             let has_prov = t.join(format!("{}.provenance", name)).is_file();
@@ -1104,17 +1530,62 @@ fn absorb_inner(
                 continue;
             }
             let obs = if name == "clan" {
-                for c in characters_from_clan(&csv, "") {
-                    db.characters.add(&c);
+                let inferred_clan = inferred_clan_name(&csv, &guild_paths);
+                let roster = characters_from_clan(&csv, &inferred_clan);
+                let has_clan_column = read_csv(&csv)
+                    .ok()
+                    .map(|(header, _)| header.iter().any(|h| h.trim() == "Клан"))
+                    .unwrap_or(false);
+                let mut observations = clan_observations(
+                    &csv,
+                    Provenance::load(&t.join("clan.provenance")).as_ref(),
+                    "s2c",
+                    &excluded,
+                );
+                for character in &roster {
+                    if !excluded.contains(&character.id) {
+                        db.characters.add(character);
+                        if !has_clan_column && !inferred_clan.is_empty() {
+                            observations.push(crate::base::Observation {
+                                parser: "tables.guilds.master_match".into(),
+                                entity: "character".into(),
+                                entity_key: character.id.to_string(),
+                                field: "Клан".into(),
+                                value: inferred_clan.clone(),
+                                num: None,
+                                unit: String::new(),
+                                stream: "s2c".into(),
+                                packet_id: None,
+                                packet_offset: None,
+                                packet_len: None,
+                                offset: None,
+                                length: None,
+                                time: None,
+                                skill: None,
+                                target: None,
+                                direction: None,
+                            });
+                        }
+                    }
                 }
-                let prov = Provenance::load(&t.join("clan.provenance"));
-                clan_observations(&csv, prov.as_ref(), "s2c")
+                observations
             } else {
-                for g in guilds_from_table(&csv) {
-                    db.guilds.add(&g);
+                if name == "guilds" {
+                    for g in guilds_from_table(&csv) {
+                        db.guilds.add(&g);
+                    }
+                    let prov = Provenance::load(&t.join("guilds.provenance"));
+                    guild_observations(&csv, prov.as_ref(), "s2c")
+                } else {
+                    let prov = Provenance::load(&t.join("entities.provenance"));
+                    entity_observations(
+                        &csv,
+                        prov.as_ref(),
+                        &db.characters,
+                        &nickname_history,
+                        &excluded,
+                    )
                 }
-                let prov = Provenance::load(&t.join("guilds.provenance"));
-                guild_observations(&csv, prov.as_ref(), "s2c")
             };
             let better = match &chosen {
                 None => true,
@@ -1128,6 +1599,12 @@ fn absorb_inner(
             observations.extend(obs);
         }
     }
+    observations.extend(chat_author_observations(
+        dir,
+        &db.characters,
+        &nickname_history,
+        &excluded,
+    ));
 
     // Урон: факты и удары, из которых они сложились.
     // Удары добавляются после таблиц — запоминаем, где они начинаются,
@@ -1169,22 +1646,139 @@ fn absorb_inner(
     save_absorbed(base, &absorbed)?;
     // Происхождение — в SQLite: там оно и живёт вместе с базой.
     if !observations.is_empty() {
-        if let Ok(store) = crate::base::Base::open(base) {
-            let name = dir
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let sid = store.session_id(&key, dir, &name)?;
-            let ids = store.add_observations(sid, &observations)?;
-            for (kind, fkey, hit_idx) in &fact_sources {
-                // Факты боя собираются из ударов: связываем их.
-                if let Some(obs_id) = ids.get(hit_base + hit_idx) {
-                    store.link_fact_sources(kind, fkey, &[*obs_id])?;
-                }
+        let store = crate::base::Base::open(base)?;
+        let name = dir
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let sid = store.session_id(&key, dir, &name)?;
+        let ids = store.add_observations(sid, &observations)?;
+        for (kind, fkey, hit_idx) in &fact_sources {
+            // Факты боя собираются из ударов: связываем их.
+            if let Some(obs_id) = ids.get(hit_base + hit_idx) {
+                store.link_fact_sources(kind, fkey, &[*obs_id])?;
             }
         }
+        store.link_character_candidates()?;
     }
     Ok(merge)
+}
+
+fn snapshot_player_data(
+    path: &Path,
+    excluded: &BTreeSet<u32>,
+) -> (Vec<Character>, Vec<crate::base::Observation>) {
+    let Ok((header, rows)) = read_csv(path) else {
+        return (Vec::new(), Vec::new());
+    };
+    let col = |name: &str| header.iter().position(|h| h.trim() == name);
+    let (Some(c_kind), Some(c_wid), Some(c_name)) = (col("вид"), col("wid"), col("имя"))
+    else {
+        return (Vec::new(), Vec::new());
+    };
+    let tracked = [
+        ("Никнейм", col("имя")),
+        ("Уровень", col("уровень")),
+        ("HP", col("hp")),
+        ("Макс. HP", col("max_hp")),
+        ("Координата X", col("x")),
+        ("Координата Y", col("y")),
+        ("Координата Z", col("z")),
+        ("Дистанция", col("дистанция")),
+        ("Количество баффов", col("count_buffs")),
+        ("ID объекта", col("id")),
+    ];
+    let mut characters = Vec::new();
+    let mut observations = Vec::new();
+    for row in rows {
+        let value = |column: Option<usize>| -> &str {
+            column
+                .and_then(|i| row.get(i))
+                .map(|s| s.trim())
+                .unwrap_or("")
+        };
+        if value(Some(c_kind)) != "игрок" {
+            continue;
+        }
+        let Some(id) = value(Some(c_wid)).parse::<u32>().ok() else {
+            continue;
+        };
+        let nickname = value(Some(c_name));
+        if id == 0 || nickname.is_empty() || excluded.contains(&id) {
+            continue;
+        }
+        characters.push(Character {
+            id,
+            nickname: nickname.to_string(),
+            level: value(col("уровень")).to_string(),
+            ..Character::default()
+        });
+        for (field, column) in tracked {
+            let Some(column) = column else { continue };
+            let value = value(Some(column));
+            if value.is_empty() || (field == "Уровень" && value == "0") {
+                continue;
+            }
+            observations.push(crate::base::Observation {
+                parser: "probe.snapshot".into(),
+                entity: "character".into(),
+                entity_key: id.to_string(),
+                field: field.into(),
+                value: value.to_string(),
+                num: value.parse::<f64>().ok(),
+                unit: String::new(),
+                stream: "client".into(),
+                packet_id: None,
+                packet_offset: None,
+                packet_len: None,
+                offset: None,
+                length: None,
+                time: None,
+                skill: None,
+                target: None,
+                direction: None,
+            });
+        }
+    }
+    (characters, observations)
+}
+
+/// Добавить снимок клиента в накопительную базу персонажей.
+///
+/// `wid` в строках игроков — игровой ID персонажа; локальный `id` объекта
+/// сохраняется как отдельное наблюдение и не используется как ключ.
+pub fn absorb_probe_snapshot(dir: &Path) -> Result<usize, String> {
+    absorb_probe_snapshot_into(dir, &ensure_dir())
+}
+
+fn absorb_probe_snapshot_into(dir: &Path, base: &Path) -> Result<usize, String> {
+    let store = crate::base::Base::open(&base)?;
+    let excluded = store.excluded_character_ids()?;
+    let key = record_key(dir);
+    if store.is_absorbed(&key)? {
+        return Ok(0);
+    }
+    drop(store);
+
+    let (characters, observations) = snapshot_player_data(&dir.join("entities.csv"), &excluded);
+    if characters.is_empty() {
+        return Ok(0);
+    }
+    let mut db = Database::load_from(&base);
+    for character in &characters {
+        db.characters.add(character);
+    }
+    db.save_to(&base)?;
+
+    let store = crate::base::Base::open(&base)?;
+    let name = dir
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let session_id = store.session_id(&key, dir, &name)?;
+    store.add_observations(session_id, &observations)?;
+    store.link_character_candidates()?;
+    Ok(characters.len())
 }
 
 /// Пересобрать базу по всем записям: полный проход по `PWtool\Записи`.
@@ -1198,6 +1792,7 @@ fn absorb_inner(
 /// них пересборка молча выбросила бы из базы то, что в неё попало.
 pub fn rebuild_from_recordings() -> Result<(Merge, usize), String> {
     let base = ensure_dir();
+    let snapshots_root = workspace::snapshots();
     // Пути записей, которые база уже знает: их надо пересобрать тоже.
     let mut known: Vec<std::path::PathBuf> = Vec::new();
     if let Ok(store) = crate::base::Base::open(&base) {
@@ -1206,22 +1801,59 @@ pub fn rebuild_from_recordings() -> Result<(Merge, usize), String> {
                 continue;
             }
             let p = std::path::PathBuf::from(&path);
+            if p.starts_with(&snapshots_root) {
+                continue;
+            }
             if p.is_dir() && !known.iter().any(|x| *x == p) {
                 known.push(p);
             }
         }
     }
     // Записи из папки записей плюс те, что помнит база.
-    let mut dirs: Vec<std::path::PathBuf> = crate::sessions::list()
-        .into_iter()
-        .map(|s| s.dir)
-        .collect();
+    let mut dirs: Vec<std::path::PathBuf> =
+        crate::sessions::list().into_iter().map(|s| s.dir).collect();
     for p in known {
         if !dirs.iter().any(|x| *x == p) {
             dirs.push(p);
         }
     }
-    rebuild_from_dirs(&dirs, &base)
+    let (mut merge, count) = rebuild_from_dirs(&dirs, &base)?;
+    sync_probe_snapshots(&base)?;
+    let db = Database::load_from(&base);
+    let store = crate::base::Base::open(&base)?;
+    let (_, _, _, observations, _) = store.counts()?;
+    merge.new_characters = db.characters.len();
+    merge.total_characters = db.characters.len();
+    merge.total_guilds = db.guilds.len();
+    merge.total_facts = db.facts.len();
+    merge.total_observations = observations;
+    merge.new_observations = observations;
+    Ok((merge, count))
+}
+
+fn sync_probe_snapshots(base: &Path) -> Result<usize, String> {
+    let root = workspace::snapshots();
+    if !root.is_dir() {
+        return Ok(0);
+    }
+    let entries = fs::read_dir(&root)
+        .map_err(|error| format!("не удалось прочитать {}: {}", root.display(), error))?;
+    let mut dirs = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let path = entry.path();
+        if path.is_dir() && path.join("entities.csv").is_file() {
+            dirs.push(path);
+        }
+    }
+    dirs.sort();
+    let mut imported = 0;
+    for dir in dirs {
+        if absorb_probe_snapshot_into(&dir, base)? > 0 {
+            imported += 1;
+        }
+    }
+    Ok(imported)
 }
 
 /// Пересобрать базу по указанным записям.
@@ -1233,12 +1865,10 @@ pub fn rebuild_from_dirs(
     dirs: &[std::path::PathBuf],
     base: &Path,
 ) -> Result<(Merge, usize), String> {
-    // Чистим то, что собирается заново: наблюдения, их связи и записи.
-    // Канонические таблицы (персонажи, гильдии, факты) перезапишутся сами.
-    if let Ok(store) = crate::base::Base::open(base) {
-        store.clear_observations()?;
-        store.clear_sessions()?;
-    }
+    // Удаляем агрегаты перед полной сборкой; каталоги и исключённые ID
+    // остаются нетронутыми.
+    let store = crate::base::Base::open(base)?;
+    store.clear_rebuild_data()?;
 
     let mut count = 0usize;
     let mut total_obs = 0usize;
@@ -1296,10 +1926,152 @@ pub fn rebuild_from_dirs(
 mod tests {
     use super::*;
 
+    #[test]
+    fn weekly_merit_keeps_last_daily_value_and_resets_on_monday() {
+        let observations = vec![
+            crate::base::MeritObservation {
+                character_id: 7,
+                value: "2".into(),
+                session: "2026-11-23_08-00-00".into(),
+            },
+            crate::base::MeritObservation {
+                character_id: 7,
+                value: "5".into(),
+                session: "2026-11-23_09-00-00".into(),
+            },
+            crate::base::MeritObservation {
+                character_id: 7,
+                value: "9".into(),
+                session: "2026-11-29_23-59-59".into(),
+            },
+            crate::base::MeritObservation {
+                character_id: 7,
+                value: "1".into(),
+                session: "2026-11-30_00-00-00".into(),
+            },
+            crate::base::MeritObservation {
+                character_id: 7,
+                value: "not a number".into(),
+                session: "2026-11-30_01-00-00".into(),
+            },
+        ];
+        let mut characters = BTreeMap::new();
+        characters.insert(
+            7,
+            Character {
+                id: 7,
+                nickname: "Тест".into(),
+                ..Character::default()
+            },
+        );
+
+        let weeks = weekly_merit_from_observations(&observations, &characters);
+        assert_eq!(weeks.len(), 2);
+        assert_eq!(
+            weeks[0].week_start_day,
+            crate::time::days_from_civil(2026, 11, 23)
+        );
+        assert_eq!(weeks[0].nickname, "Тест");
+        assert_eq!(weeks[0].daily[0], Some(5));
+        assert_eq!(weeks[0].daily[6], Some(9));
+        assert_eq!(
+            weeks[1].week_start_day,
+            crate::time::days_from_civil(2026, 11, 30)
+        );
+        assert_eq!(weeks[1].daily[0], Some(1));
+    }
+
+    #[test]
+    fn weekly_unity_keeps_last_daily_rating_and_separates_weeks() {
+        let observations = vec![
+            crate::base::GuildUnityObservation {
+                guild_id: 41,
+                value: "4".into(),
+                session: "2026-11-23_08-00-00".into(),
+            },
+            crate::base::GuildUnityObservation {
+                guild_id: 41,
+                value: "8".into(),
+                session: "2026-11-23_10-00-00".into(),
+            },
+            crate::base::GuildUnityObservation {
+                guild_id: 41,
+                value: "20".into(),
+                session: "2026-11-29_23-59-59".into(),
+            },
+            crate::base::GuildUnityObservation {
+                guild_id: 41,
+                value: "3".into(),
+                session: "2026-11-30_00-00-00".into(),
+            },
+        ];
+        let mut guilds = BTreeMap::new();
+        guilds.insert(
+            41,
+            Guild {
+                id: 41,
+                name: "Клан".into(),
+                ..Guild::default()
+            },
+        );
+
+        let weeks = weekly_guild_unity_from_observations(&observations, &guilds);
+        assert_eq!(weeks.len(), 2);
+        assert_eq!(weeks[0].guild_name, "Клан");
+        assert_eq!(
+            weeks[0].week_start_day,
+            crate::time::days_from_civil(2026, 11, 23)
+        );
+        assert_eq!(weeks[0].daily[0], Some(8));
+        assert_eq!(weeks[0].daily[6], Some(20));
+        assert_eq!(
+            weeks[1].week_start_day,
+            crate::time::days_from_civil(2026, 11, 30)
+        );
+        assert_eq!(weeks[1].daily[0], Some(3));
+    }
+
+    #[test]
+    fn guild_unity_observations_normalize_legacy_fund_header() {
+        let dir = std::env::temp_dir().join(format!(
+            "pwtool_guild_unity_{}_{}",
+            std::process::id(),
+            crate::time::now_unix()
+        ));
+        std::fs::create_dir_all(&dir).expect("временная папка");
+        let legacy = dir.join("legacy.csv");
+        let current = dir.join("current.csv");
+        std::fs::write(
+            &legacy,
+            "ID;Название;Участников;Фонд;Ранг;Мастер\n41;Клан;10;17;1;7\n",
+        )
+        .expect("старая таблица");
+        std::fs::write(
+            &current,
+            "ID;Название;Участников;Рейтинг единства;Ранг;Мастер\n41;Клан;10;18;1;7\n",
+        )
+        .expect("новая таблица");
+
+        for (path, expected) in [(&legacy, "17"), (&current, "18")] {
+            let observations = guild_observations(path, None, "s2c");
+            let rating = observations
+                .iter()
+                .find(|observation| observation.field == "Рейтинг единства")
+                .expect("наблюдение рейтинга");
+            assert_eq!(rating.value, expected);
+            assert_eq!(rating.entity, "guild");
+            assert_eq!(rating.entity_key, "41");
+        }
+
+        std::fs::remove_file(legacy).expect("удалить старую таблицу");
+        std::fs::remove_file(current).expect("удалить новую таблицу");
+        std::fs::remove_dir(dir).expect("удалить временную папку");
+    }
+
     /// Обе схемы `guilds.csv` читаются одинаково.
     ///
     /// Старая схема: `ID;Название;Участников;Поле2`.
-    /// Новая: `Сцена;ID;Название;Участников;Фонд;Ранг;Мастер`.
+    /// Новая: `Сцена;ID;Название;Участников;Рейтинг единства;Ранг;Мастер`.
     /// Колонки ищутся по ИМЕНИ, а не по номеру, поэтому обе работают.
     #[test]
     fn guilds_table_reads_both_schemas() {
@@ -1314,7 +2086,7 @@ mod tests {
         let new = dir.join("guilds_new.csv");
         fs::write(
             &new,
-            "Сцена;ID;Название;Участников;Фонд;Ранг;Мастер\n449093;6;Murr;193;25919;1;7760769\n\
+            "Сцена;ID;Название;Участников;Рейтинг единства;Ранг;Мастер\n449093;6;Murr;193;25919;1;7760769\n\
              449093;619;SCD;199;23222;2;154147025\n",
         )
         .unwrap();
@@ -1444,8 +2216,24 @@ mod tests {
             &path,
             &header,
             &[
-                vec!["1".into(), "Вася".into(), "Т".into(), "50".into(), "Маг".into(), "Рядовой".into(), "10".into()],
-                vec!["0".into(), "Худший".into(), "Т".into(), "1".into(), "Воин".into(), "Рядовой".into(), "0".into()],
+                vec![
+                    "1".into(),
+                    "Вася".into(),
+                    "Т".into(),
+                    "50".into(),
+                    "Маг".into(),
+                    "Рядовой".into(),
+                    "10".into(),
+                ],
+                vec![
+                    "0".into(),
+                    "Худший".into(),
+                    "Т".into(),
+                    "1".into(),
+                    "Воин".into(),
+                    "Рядовой".into(),
+                    "0".into(),
+                ],
             ],
         )
         .unwrap();
@@ -1453,6 +2241,178 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].nickname, "Вася");
         assert_eq!(list[0].clan, "Клан");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn entity_rows_never_use_packet_id_as_character_id() {
+        let dir =
+            std::env::temp_dir().join(format!("pwtool_entities_candidates_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("entities.csv");
+        fs::write(
+            &path,
+            "id;Никнейм;Пакет;Время;Цель\n101;Чужое имя;4503;1700000000;9\n1;Известный;4503;1700000001;9\n",
+        )
+        .unwrap();
+        let mut characters = Characters::default();
+        characters.add(&Character {
+            id: 101,
+            nickname: "Не это имя".into(),
+            ..Character::default()
+        });
+        characters.add(&Character {
+            id: 7,
+            nickname: "Известный".into(),
+            ..Character::default()
+        });
+        let observations =
+            entity_observations(&path, None, &characters, &BTreeMap::new(), &BTreeSet::new());
+        assert!(observations.iter().any(|o| {
+            o.entity == "character_candidate" && o.entity_key == "Чужое имя" && o.field == "Никнейм"
+        }));
+        assert!(observations.iter().any(|o| {
+            o.entity == "character"
+                && o.entity_key == "7"
+                && o.field == "Никнейм"
+                && o.value == "Известный"
+        }));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chat_authors_link_only_by_exact_unique_nickname() {
+        let dir = std::env::temp_dir().join(format!("pwtool_chat_authors_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join(crate::chatextract::FILE_NAME),
+            "время;тип;канал;id;автор;текст;смещение\n\
+             1.5;реплика игрока;3;;Известный;сообщение;44\n\
+             2.0;реплика игрока;0;;Неизвестный;сообщение;88\n",
+        )
+        .unwrap();
+        let mut characters = Characters::default();
+        characters.add(&Character {
+            id: 7,
+            nickname: "Известный".into(),
+            ..Character::default()
+        });
+
+        let observations =
+            chat_author_observations(&dir, &characters, &BTreeMap::new(), &BTreeSet::new());
+        assert_eq!(observations.len(), 2);
+        assert!(observations.iter().any(|o| {
+            o.entity == "character"
+                && o.entity_key == "7"
+                && o.packet_offset == Some(44)
+                && o.time == Some(1.5)
+        }));
+        assert!(observations.iter().any(|o| {
+            o.entity == "character_candidate" && o.entity_key == "Неизвестный"
+        }));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snapshot_import_uses_player_wid_and_records_stats() {
+        let dir =
+            std::env::temp_dir().join(format!("pwtool_snapshot_players_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("entities.csv");
+        fs::write(
+            &path,
+            "вид;wid;id;имя;уровень;hp;max_hp;x;y;z;дистанция;count_buffs\n\
+             игрок;2081098224;44;Игрок;105;3200;4000;1.25;2.50;3.75;8.5;2\n\
+             моб;2081098224;44;Не персонаж;90;100;100;0;0;0;0;0\n",
+        )
+        .unwrap();
+        let (characters, observations) = snapshot_player_data(&path, &BTreeSet::new());
+        assert_eq!(characters.len(), 1);
+        assert_eq!(characters[0].id, 2081098224);
+        assert_eq!(characters[0].nickname, "Игрок");
+        assert!(observations
+            .iter()
+            .any(|o| o.field == "HP" && o.value == "3200"));
+        assert!(observations
+            .iter()
+            .any(|o| o.field == "ID объекта" && o.value == "44"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clan_name_is_inferred_only_from_a_unique_master_match() {
+        let dir =
+            std::env::temp_dir().join(format!("pwtool_clan_inference_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let clan = dir.join("clan.csv");
+        let guilds = dir.join("guilds.csv");
+        fs::write(
+            &clan,
+            "id;Никнейм;Должность\n7;Мастер;Мастер\n8;Участник;Рядовой\n",
+        )
+        .unwrap();
+        fs::write(&guilds, "ID;Название;Мастер\n88;Клан-А;7\n").unwrap();
+        assert_eq!(
+            inferred_clan_name(&clan, std::slice::from_ref(&guilds)),
+            "Клан-А"
+        );
+        fs::write(&guilds, "ID;Название;Мастер\n88;Клан-А;7\n89;Клан-Б;7\n").unwrap();
+        assert!(inferred_clan_name(&clan, std::slice::from_ref(&guilds)).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rebuild_clears_aggregates_but_preserves_excluded_ids() {
+        let dir = std::env::temp_dir().join(format!("pwtool_rebuild_clear_{}", std::process::id()));
+        let base_dir = dir.join("base");
+        fs::create_dir_all(&base_dir).unwrap();
+        if !crate::sqlite::available() {
+            let _ = fs::remove_dir_all(&dir);
+            return;
+        }
+        let mut initial = Database::default();
+        initial.characters.add(&Character {
+            id: 123,
+            nickname: "Удалённый".into(),
+            ..Character::default()
+        });
+        initial.facts.add(&Fact {
+            kind: "старый факт".into(),
+            key: "1".into(),
+            value: 10.0,
+            unit: String::new(),
+            seen: 1,
+        });
+        initial.save_to(&base_dir).expect("начальные данные");
+        crate::base::Base::open(&base_dir)
+            .expect("база")
+            .delete_character(123)
+            .expect("исключение");
+        let recording = dir.join("recording");
+        fs::create_dir_all(&recording).unwrap();
+        fs::write(
+            recording.join("clan.csv"),
+            "id;Никнейм;Титул;Уровень;Класс;Должность;Доблесть\n\
+             123;Повреждённый;Титул;96;Воин;Рядовой;0\n\
+             7;Обычный;Титул;90;Маг;Рядовой;10\n",
+        )
+        .unwrap();
+
+        rebuild_from_dirs(&[recording], &base_dir).expect("пересборка");
+
+        let rebuilt = Database::load_from(&base_dir);
+        assert!(!rebuilt.characters.by_id.contains_key(&123));
+        assert!(rebuilt.characters.by_id.contains_key(&7));
+        assert!(rebuilt.facts.by_id.is_empty());
+        let store = crate::base::Base::open(&base_dir).expect("база после пересборки");
+        assert!(store
+            .excluded_character_ids()
+            .expect("список исключений")
+            .contains(&123));
+        assert!(store
+            .observations_of("character", "123")
+            .expect("наблюдения исключённого")
+            .is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 

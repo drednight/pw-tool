@@ -370,7 +370,8 @@ pub fn tail(path: &Path, max: u64) -> Result<Tail, String> {
     let total = meta.len();
     let start = total.saturating_sub(max);
     if start > 0 {
-        file.seek(SeekFrom::Start(start)).map_err(|e| e.to_string())?;
+        file.seek(SeekFrom::Start(start))
+            .map_err(|e| e.to_string())?;
     }
     let mut buf = Vec::new();
     file.read_to_end(&mut buf).map_err(|e| e.to_string())?;
@@ -628,7 +629,13 @@ pub fn save_snapshot(source: &Source, text: &str, dir: &ClientDir) -> Result<Pat
     let safe: String = source
         .id
         .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let path = out_dir.join(format!("{}_{}.md", safe, stamp));
     let body = format!(
@@ -787,7 +794,8 @@ impl Panel {
                             crate::time::format_datetime(src.modified)
                         );
                         if self.fight.is_none() {
-                            self.info.push_str(" · формат не распознан, показан как текст");
+                            self.info
+                                .push_str(" · формат не распознан, показан как текст");
                         }
                         if let Ok(meta) = fs::metadata(&src.path) {
                             self.remember_sig(meta.len(), modified_unix(&meta));

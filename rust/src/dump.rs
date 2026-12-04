@@ -82,8 +82,8 @@ pub(crate) fn type_name(t: u32) -> Option<&'static str> {
         34 => "урон и навыки",
         92 => "персонажи в кадре",
         // подтипы семейства сущностей: тот же маркер 7b60e130, другая вёрстка
-        83 | 105 | 108 | 129 | 131 | 207 | 218 | 230 | 5410 | 5622 | 5681 | 5792 |
-        5868 | 5881 | 5884 | 5895 | 5896 | 5956 | 6181 | 6214 | 6401 => "сущность: подтип",
+        83 | 105 | 108 | 129 | 131 | 207 | 218 | 230 | 5410 | 5622 | 5681 | 5792 | 5868 | 5881
+        | 5884 | 5895 | 5896 | 5956 | 6181 | 6214 | 6401 => "сущность: подтип",
         4503 => "кланы",
         4815 => "гильдии",
         80 => "чат: системное сообщение",
@@ -362,11 +362,11 @@ pub fn dump(dir: &Path, s2c: &[u8], c2s: &[u8]) -> Result<std::path::PathBuf, St
     fs::write(out.join("s2c.bin"), s2c).map_err(|e| e.to_string())?;
     fs::write(out.join("c2s.bin"), c2s).map_err(|e| e.to_string())?;
 
-    let mut packets_csv =
-        String::from("connection;stream;offset;type;len;known;head_hex;name\n");
+    let mut packets_csv = String::from("connection;stream;offset;type;len;known;head_hex;name\n");
     let mut types: BTreeMap<String, BTreeMap<u32, usize>> = BTreeMap::new();
     let mut markers_csv = String::from("connection;stream;marker;offset;head_hex\n");
-    let mut ticks_csv = String::from("connection;stream;offset;records;tick;tick_unwrapped;mark;middle\n");
+    let mut ticks_csv =
+        String::from("connection;stream;offset;records;tick;tick_unwrapped;mark;middle\n");
     let mut objects_csv =
         String::from("connection;stream;offset;kind;index;id;value;object_id;field12;mark\n");
     let mut attrs_csv = String::from("connection;stream;offset;index;kind;value\n");
@@ -465,7 +465,7 @@ pub fn dump(dir: &Path, s2c: &[u8], c2s: &[u8]) -> Result<std::path::PathBuf, St
 
     // бой
     let an = damage::analyze(s2c, c2s);
-    let names = crate::skill_names::Book::load();
+    let names = crate::skill_names::Book::load_from_base();
     let mut dmg = String::from("skill;name;source;hits;min;max;total;targets\n");
     for s in &an.skills {
         let (name, source) = names.fields(s.skill);
@@ -560,7 +560,7 @@ s2c.bin={S2C} байт, c2s.bin={C2S} байт.
 ## Что УЖЕ извлекается в программе
 - **клан / клановый список**: `clan.csv` (id, ник, титул, уровень, класс, должность, доблесть), `source=s2c`, маркер `0x7b60e130`
 - **персонажи в кадре**: `entities.csv` (id, ник, тип пакета, время, цель) — записи берутся только из пакетов типов 92 и 108, у которых своя вёрстка
-- **гильдии**: `guilds.csv` (сцена, id, название, участников, фонд, ранг, мастер) — записи берутся только из пакетов типа 4815
+- **гильдии**: `guilds.csv` (сцена, id, название, участников, недельный рейтинг единства, ранг, мастер) — записи берутся только из пакетов типа 4815
 - **чат**: `чат_весь.csv` — реплики из пакетов типов 133, 4803 и 80 (вёрстка разобрана полностью, длина строк — `cuint`, текст — UTF-16LE)
 - **время сервера**: `ticks.csv` — 16-битный счётчик тиков из пакетов типа 3118 (256 Гц, корреляция со временем записи r = 0.999999885)
 - **таблицы пар и списки объектов**: `objects.csv` — по строке на пару (типы 6319, 6313) и на объект (6320, 6322, 6311): id, value, object_id, field12, mark

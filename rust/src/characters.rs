@@ -52,6 +52,35 @@ impl Book {
     }
 }
 
+pub fn remove_id(id: u32) -> Result<bool, String> {
+    let path = Book::path();
+    if !path.exists() {
+        return Ok(false);
+    }
+    remove_id_from(&path, id)
+}
+
+fn remove_id_from(path: &Path, id: u32) -> Result<bool, String> {
+    let (header, rows) = read_csv(path)?;
+    let Some(id_column) = header.iter().position(|name| name.trim() == "id") else {
+        return Err(format!("в {} нет столбца id", path.display()));
+    };
+    let original_len = rows.len();
+    let retained: Vec<Vec<String>> = rows
+        .into_iter()
+        .filter(|row| {
+            row.get(id_column)
+                .and_then(|value| value.trim().parse::<u32>().ok())
+                != Some(id)
+        })
+        .collect();
+    let removed = retained.len() != original_len;
+    if removed {
+        csv::write(&path, &header, &retained)?;
+    }
+    Ok(removed)
+}
+
 fn add_rows(book: &mut Book, header: &[String], rows: &[Vec<String>]) -> usize {
     let col = |name: &str| header.iter().position(|h| h.trim() == name);
     let (Some(c_id), Some(c_nick), Some(c_class)) = (col("id"), col("Никнейм"), col("Класс"))
@@ -205,6 +234,30 @@ mod tests {
         let out = base.join("characters.csv");
         write(&book, &out).unwrap();
         assert_eq!(Book::load_from(&out).get(2).unwrap().class, "Жрец");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn remove_id_keeps_other_characters() {
+        let base =
+            std::env::temp_dir().join(format!("pwtool_chars_remove_test_{}", std::process::id()));
+        fs::create_dir_all(&base).unwrap();
+        let path = base.join("characters.csv");
+        let header = ["id".into(), "Никнейм".into(), "Класс".into()];
+        csv::write(
+            &path,
+            &header,
+            &[
+                vec!["123".into(), "broken".into(), "".into()],
+                vec!["456".into(), "valid".into(), "Маг".into()],
+            ],
+        )
+        .unwrap();
+        assert!(remove_id_from(&path, 123).unwrap());
+        assert!(!remove_id_from(&path, 123).unwrap());
+        let book = Book::load_from(&path);
+        assert!(book.get(123).is_none());
+        assert_eq!(book.get(456).unwrap().nickname, "valid");
         let _ = fs::remove_dir_all(&base);
     }
 }

@@ -66,10 +66,7 @@ fn integrity_scores_real_stream_higher_than_noise() {
         noisy.score(),
         verdict.score()
     );
-    assert!(
-        !noisy.is_real(),
-        "шум не должен проходить строгую проверку"
-    );
+    assert!(!noisy.is_real(), "шум не должен проходить строгую проверку");
 }
 
 #[test]
@@ -238,8 +235,7 @@ fn recover_finds_the_exact_key_shift() {
     let cipher = rc.crypt(&plain);
 
     // Ищем сдвиг в клиентском направлении: там после RC4 обычный GNET.
-    let hit = crate::recover::find_client_skip(&key, &cipher, 64)
-        .expect("сдвиг должен найтись");
+    let hit = crate::recover::find_client_skip(&key, &cipher, 64).expect("сдвиг должен найтись");
     assert_eq!(hit.skip, 37, "найден сдвиг {}, ожидался 37", hit.skip);
     assert!(hit.score >= 70, "оценка слишком низкая: {}", hit.score);
 }
@@ -337,7 +333,7 @@ fn recover_rejects_random_data() {
 ///
 /// * `хвост[0]` — всегда `02` (что это, не выяснено);
 /// * `хвост[2]` — число участников;
-/// * `хвост[5..7]` — «Фонд» (смысл не выяснен);
+/// * `хвост[5..7]` — недельный рейтинг единства;
 /// * `хвост[7..11]` — ранг гильда (0, 1 или 2), постоянен для гильда;
 /// * `хвост[11..15]` — идентификатор мастера.
 ///
@@ -382,25 +378,24 @@ fn guild_tail_layout_is_stable() {
         let rank = u32::from_be_bytes([t[7], t[8], t[9], t[10]]);
         assert!(rank <= 2, "ранг должен быть 0, 1 или 2, а не {}", rank);
     }
-    // Фонд — u16 в хвосте[5..7]: он всегда помещается в 16 бит.
+    // Рейтинг единства — u16 в хвосте[5..7].
     for t in &tails {
-        let fund = u16::from_be_bytes([t[5], t[6]]);
-        assert!(fund > 0, "фонд не должен быть нулевым");
+        let rating = u16::from_be_bytes([t[5], t[6]]);
+        assert!(rating > 0, "рейтинг единства не должен быть нулевым");
     }
-    // Число участников и фонд независимы: если бы фонд был производной от
-    // числа участников, корреляция была бы близка к единице.
+    // Рейтинг единства не является числом участников.
     let members: Vec<f64> = tails.iter().map(|t| f64::from(t[2])).collect();
-    let funds: Vec<f64> = tails
+    let ratings: Vec<f64> = tails
         .iter()
         .map(|t| f64::from(u16::from_be_bytes([t[5], t[6]])))
         .collect();
     let n = members.len() as f64;
     let mx = members.iter().sum::<f64>() / n;
-    let my = funds.iter().sum::<f64>() / n;
+    let my = ratings.iter().sum::<f64>() / n;
     let mut num = 0.0;
     let mut dx = 0.0;
     let mut dy = 0.0;
-    for (x, y) in members.iter().zip(funds.iter()) {
+    for (x, y) in members.iter().zip(ratings.iter()) {
         num += (x - mx) * (y - my);
         dx += (x - mx) * (x - mx);
         dy += (y - my) * (y - my);
@@ -412,31 +407,23 @@ fn guild_tail_layout_is_stable() {
     };
     assert!(
         corr.abs() < 0.9,
-        "фонд слишком сильно связан с числом участников (корреляция {:.2}) — \
-         это другая величина, а не производная от неё",
+        "рейтинг единства слишком сильно связан с числом участников \
+         (корреляция {:.2})",
         corr
     );
 }
 
-/// «Фонд» гильда — самостоятельная величина, а не производная от числа
-/// участников. Проверено на ДВУХ записях одного и того же гильда.
+/// Наблюдавшийся недельный рейтинг изменяется независимо от числа участников.
 ///
 /// Вторая запись (2026-12-03) лежит в репозитории: `PWtool\Записи\`. В
 /// ней 34 гильда, 26 из них есть и в первой (2026-11-27). Итог:
 ///
-/// * «Фонд» изменился у всех 26 общих гильдов — это не константа;
-/// * корреляция «Фонда» между записями — 0,91: величина устойчива и
-///   принадлежит именно гильду;
-/// * корреляция изменения «Фонда» с изменением числа участников — 0,09:
-///   фонд не растёт просто потому, что участников стало больше;
-/// * отношение «Фонд / участники» тоже устойчиво (корреляция 0,91 между
-///   записями) — то есть у каждого гильда своя ставка, а сама сумма
-///   накапливается.
-///
-/// Итог: «Фонд» — накопленная сумма при стабильной для гильда ставке
-/// (похоже на вклады или сумму очков), а не счётчик участников.
+/// * значение изменилось у общих гильдий между наблюдениями;
+/// * изменение не является простым изменением числа участников.
+/// Недельные границы и смысл поля задаются данными игры, а не выводятся из
+/// корреляции между двумя снимками.
 #[test]
-fn guild_fund_is_an_accumulated_sum_not_a_member_count() {
+fn guild_weekly_unity_rating_is_not_a_member_count() {
     // Первая запись — в примерах, вторая — в папке записей репозитория.
     let first = example("session/таблицы/guilds.csv");
     let second = repo_root()
@@ -449,7 +436,7 @@ fn guild_fund_is_an_accumulated_sum_not_a_member_count() {
         return;
     }
 
-    // Читаем таблицу «Сцена;ID;Название;Участников;Фонд;Ранг;Мастер».
+    // Читаем старую и новую подпись поля на прежней позиции.
     let read = |path: &Path| -> std::collections::BTreeMap<u32, (u32, u32, u32)> {
         let text = std::fs::read_to_string(path).expect("guilds.csv");
         let mut out = std::collections::BTreeMap::new();
@@ -461,13 +448,13 @@ fn guild_fund_is_an_accumulated_sum_not_a_member_count() {
             if f.len() < 7 {
                 continue;
             }
-            if let (Ok(gid), Ok(mem), Ok(fund), Ok(rank)) = (
+            if let (Ok(gid), Ok(mem), Ok(rating), Ok(rank)) = (
                 f[1].parse::<u32>(),
                 f[3].parse::<u32>(),
                 f[4].parse::<u32>(),
                 f[5].parse::<u32>(),
             ) {
-                out.insert(gid, (mem, fund, rank));
+                out.insert(gid, (mem, rating, rank));
             }
         }
         out
@@ -488,12 +475,12 @@ fn guild_fund_is_an_accumulated_sum_not_a_member_count() {
         common.len()
     );
 
-    // Фонд изменился у всех общих гильдов.
+    // Рейтинг в этих двух записях изменился у общих гильдий.
     let changed = common.iter().filter(|(_, x, y)| x.1 != y.1).count();
     assert_eq!(
         changed,
         common.len(),
-        "фонд должен меняться: значит, это не константа гильда"
+        "рейтинг в контрольных записях должен измениться"
     );
 
     // Ранг, наоборот, постоянен — значит, поля разобраны верно.
@@ -501,7 +488,7 @@ fn guild_fund_is_an_accumulated_sum_not_a_member_count() {
         assert_eq!(x.2, y.2, "ранг гильда {} изменился: {} → {}", gid, x.2, y.2);
     }
 
-    // Изменение фона не объясняется изменением числа участников.
+    // Изменение рейтинга не объясняется изменением числа участников.
     let corr = |xs: &[f64], ys: &[f64]| -> f64 {
         let n = xs.len() as f64;
         let mx = xs.iter().sum::<f64>() / n;
@@ -520,7 +507,7 @@ fn guild_fund_is_an_accumulated_sum_not_a_member_count() {
             0.0
         }
     };
-    let dfund: Vec<f64> = common
+    let drating: Vec<f64> = common
         .iter()
         .map(|(_, x, y)| (y.1 as f64) - (x.1 as f64))
         .collect();
@@ -528,37 +515,11 @@ fn guild_fund_is_an_accumulated_sum_not_a_member_count() {
         .iter()
         .map(|(_, x, y)| (y.0 as f64) - (x.0 as f64))
         .collect();
-    let c = corr(&dfund, &dmem);
+    let c = corr(&drating, &dmem);
     assert!(
         c.abs() < 0.5,
-        "изменение фона слишком closely связано с числом участников \
-         (корреляция {:.2}) — это была бы производная, а не накопленная сумма",
+        "изменение рейтинга слишком связано с числом участников (корреляция {:.2})",
         c
-    );
-
-    // Ставка на участника устойчива: отношение фона к числу участников
-    // между записями ведёт себя так же, как сам фонд.
-    let ratio_a: Vec<f64> = common
-        .iter()
-        .map(|(_, x, _)| f64::from(x.1) / f64::from(x.0.max(1)))
-        .collect();
-    let ratio_b: Vec<f64> = common
-        .iter()
-        .map(|(_, _, y)| f64::from(y.1) / f64::from(y.0.max(1)))
-        .collect();
-    let fund_a: Vec<f64> = common.iter().map(|(_, x, _)| f64::from(x.1)).collect();
-    let fund_b: Vec<f64> = common.iter().map(|(_, _, y)| f64::from(y.1)).collect();
-    let c_ratio = corr(&ratio_a, &ratio_b);
-    let c_fund = corr(&fund_a, &fund_b);
-    assert!(
-        c_fund > 0.7,
-        "фонд должен быть устойчив между записями (корреляция {:.2})",
-        c_fund
-    );
-    assert!(
-        c_ratio > 0.7,
-        "ставка на участника должна быть устойчива (корреляция {:.2})",
-        c_ratio
     );
 }
 
@@ -605,12 +566,18 @@ fn guilds_key_column_is_not_the_scene() {
     // одной из записей».
     let out = crate::sidebyside::compare(&rows, &rows);
     let (same, changed, only_first, only_second) = crate::sidebyside::counts(&out);
-    assert_eq!((same, changed, only_first, only_second), (rows.len(), 0, 0, 0));
+    assert_eq!(
+        (same, changed, only_first, only_second),
+        (rows.len(), 0, 0, 0)
+    );
 
-    // Сдвиг «Фонда» у одной строки — ровно одна изменённая строка.
+    // Сдвиг рейтинга у одной строки — ровно одна изменённая строка.
     let mut second = rows.clone();
-    let fund = header.iter().position(|h| h == "Фонд").expect("столбец Фонд");
-    second[0][fund] = "1".to_string();
+    let rating = header
+        .iter()
+        .position(|h| h == "Рейтинг единства" || h == "Фонд")
+        .expect("столбец рейтинга единства");
+    second[0][rating] = "1".to_string();
     let out = crate::sidebyside::compare(&rows, &second);
     let (_, changed, only_first, only_second) = crate::sidebyside::counts(&out);
     assert_eq!(changed, 1);

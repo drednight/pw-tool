@@ -691,8 +691,7 @@ mod tests {
         for (name, s2c, _, sid) in streams() {
             let Some(s2c) = s2c else { continue };
             for body in bodies_of(&s2c, 851) {
-                let Some(Content::Attributes { items, session, .. }) =
-                    parse(851, &body, Some(sid))
+                let Some(Content::Attributes { items, session, .. }) = parse(851, &body, Some(sid))
                 else {
                     panic!("{name}: 851 должен разбираться");
                 };
@@ -775,23 +774,14 @@ mod tests {
             return;
         };
         for body in bodies_of(&buf, 927) {
-            let Some(Content::SceneList { items, .. }) = parse(927, &body, Some(0x0006da45))
-            else {
+            let Some(Content::SceneList { items, .. }) = parse(927, &body, Some(0x0006da45)) else {
                 panic!("927 должен разбираться");
             };
             for (j, it) in items.iter().enumerate() {
                 assert_eq!(it.f4, 0, "запись {j}: @4 не ноль");
                 assert_eq!(it.f12, 0, "запись {j}: @12 не ноль");
-                assert!(
-                    it.f6 <= 7,
-                    "запись {j}: @6 = {}, а должно быть 0..7",
-                    it.f6
-                );
-                assert!(
-                    matches!(it.f14, 1 | 2 | 3),
-                    "запись {j}: @14 = {}",
-                    it.f14
-                );
+                assert!(it.f6 <= 7, "запись {j}: @6 = {}, а должно быть 0..7", it.f6);
+                assert!(matches!(it.f14, 1 | 2 | 3), "запись {j}: @14 = {}", it.f14);
             }
         }
     }
@@ -808,8 +798,11 @@ mod tests {
         let body = &bodies[0];
         assert_eq!(body.len(), 10326);
         assert_eq!(&body[4..6], &[0x82, 0x85]);
-        let Some(Content::SceneList { session, count, items }) =
-            parse(927, body, Some(0x0005d255))
+        let Some(Content::SceneList {
+            session,
+            count,
+            items,
+        }) = parse(927, body, Some(0x0005d255))
         else {
             panic!("927 должен разбираться");
         };
@@ -915,7 +908,10 @@ mod tests {
             found = Some(body.len());
             break;
         }
-        assert!(found.is_some(), "блок типа 117 должен найтись в записи типа 92");
+        assert!(
+            found.is_some(),
+            "блок типа 117 должен найтись в записи типа 92"
+        );
     }
 
     /// Чужое тело типа 117 не принимается: и префикс, и маркер, и длина.

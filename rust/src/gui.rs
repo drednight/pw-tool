@@ -1,5 +1,6 @@
 // Графический интерфейс: перехват, расшифровка, таблицы, история гильдии и разбор боя.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,38 +11,18 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, Align2, Color32, FontId, RichText, Stroke, Vec2};
 
 use crate::{
-    actions, batch, chat, clientlogs, compare, csv, damage, datagrid, db, dictfit, events,
-    faction, fmt, export, history, inspect, monitor, monsters, reports, sessions, setup,
-    sidebyside, skill_names, theme, time, workspace,
+    actions, batch, chat, clientlogs, compare, csv, damage, datagrid, db, dictfit, events, export,
+    faction, fmt, history, inspect, monitor, monsters, reports, sessions, setup, sidebyside,
+    skill_names, theme, time, workspace,
 };
 
 // Все краски, отступы и радиусы — из общей темы (theme.rs). Здесь только
 // смысловые имена, чтобы не искать определения по всему файлу.
 use theme::{
-    mix, tint, ACCENT, ACCENT_2, BAD, CARD, CARD_BORDER, FAINT, GAP, GOOD, HEADING, INFO, MUTED,
-    NAV, PAD, R_CARD, R_CTRL, R_PILL, TILE, TILE_HOVER, TEXT, WARN,
-    C_AMBER,
-    C_GOLD,
-    C_GREEN,
-    C_NEUTRAL,
-    C_ORANGE,
-    C_PINK,
-    C_RED,
-    C_SKY,
-    C_TEAL,
-    C_VIOLET,
-    FS_BODY,
-    FS_CARD_TITLE,
-    FS_DOT,
-    FS_EMPTY,
-    FS_HUGE,
-    FS_ICON,
-    FS_MICRO,
-    FS_SMALL,
-    FS_TINY,
-    FS_TITLE,
-    FS_VALUE,
-    FS_WARN,
+    mix, tint, ACCENT, ACCENT_2, BAD, CARD, CARD_BORDER, C_AMBER, C_GOLD, C_GREEN, C_NEUTRAL,
+    C_ORANGE, C_PINK, C_RED, C_SKY, C_TEAL, C_VIOLET, FAINT, FS_BODY, FS_CARD_TITLE, FS_DOT,
+    FS_EMPTY, FS_HUGE, FS_ICON, FS_MICRO, FS_SMALL, FS_TINY, FS_TITLE, FS_VALUE, FS_WARN, GAP,
+    GOOD, HEADING, INFO, MUTED, NAV, PAD, R_CARD, R_CTRL, R_PILL, TEXT, TILE, TILE_HOVER, WARN,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,7 +62,7 @@ struct NavItem {
 /// разойдутся, и в снимке будут не те разделы, что на экране.
 const NAV_GROUPS: &[(&str, &[NavItem])] = &[
     (
-        "РАБОТА",
+        "Работа",
         &[
             NavItem {
                 icon: "⌂",
@@ -114,7 +95,7 @@ const NAV_GROUPS: &[(&str, &[NavItem])] = &[
         ],
     ),
     (
-        "ДАННЫЕ",
+        "Данные",
         &[
             NavItem {
                 icon: "◈",
@@ -254,6 +235,115 @@ fn session_files(dir: &Path) -> Vec<(String, PathBuf, u64)> {
     out
 }
 
+fn file_kind(path: &Path) -> &'static str {
+    match path.extension().and_then(|s| s.to_str()) {
+        Some("pcap") | Some("pcapng") => "исходный трафик",
+        Some("bin") => "расшифрованный поток",
+        Some("csv") => "таблица",
+        Some("md") => "отчёт",
+        Some("pdf") => "отчёт PDF",
+        Some("log") => "журнал",
+        Some("txt") => "текст",
+        _ => "файл",
+    }
+}
+
+fn table_layout_id(path: Option<&Path>) -> &'static str {
+    match path
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+    {
+        "clan.csv" => "grid_tables_clan",
+        "guilds.csv" => "grid_tables_guilds",
+        "entities.csv" => "grid_tables_entities",
+        _ => "grid_tables_other",
+    }
+}
+
+fn table_description(path: Option<&Path>) -> Option<&'static str> {
+    match path
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+    {
+        "clan.csv" => Some(
+            "Одна строка на персонажа. ID — игровой ID персонажа; остальные поля описывают его профиль в клане.",
+        ),
+        "guilds.csv" => Some(
+            "ID — ID гильдии. Рейтинг единства — недельное значение из пакета. Мастер — ID персонажа; ник показан отдельно, если найден в базе. «Сцена» — поле пакета 4815; точное назначение пока не подтверждено.",
+        ),
+        "entities.csv" => Some(
+            "Время (UTC) показано как дата и время, преобразованные из Unix-секунд; в исходном CSV остаётся число. Цель — ID сущности из поля цели; 0 означает, что цель не указана или неизвестна.",
+        ),
+        _ => None,
+    }
+}
+
+fn table_hints(path: Option<&Path>, header: &[String]) -> Vec<String> {
+    let name = path
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    header
+        .iter()
+        .map(|column| match (name, column.as_str()) {
+            ("clan.csv", "id") => "Игровой ID персонажа.",
+            ("clan.csv", "Никнейм") => "Имя персонажа из пакета.",
+            ("clan.csv", "Титул") => "Титул персонажа, если он передан.",
+            ("clan.csv", "Уровень") => "Уровень персонажа.",
+            ("clan.csv", "Класс") => "Класс персонажа.",
+            ("clan.csv", "Должность") => "Роль персонажа в гильдии.",
+            ("clan.csv", "Доблесть") => "Значение доблести из пакета.",
+            ("guilds.csv", "Сцена") => {
+                "Поле пакета типа 4815. В этом разборе одинаковое у всех строк; точное значение не установлено."
+            }
+            ("guilds.csv", "ID") => "ID гильдии.",
+            ("guilds.csv", "Рейтинг единства") => {
+                "Недельный рейтинг единства гильдии; для истории по датам откройте «База → Единство по неделям»."
+            }
+            ("guilds.csv", "Мастер") => "Игровой ID персонажа, который является мастером.",
+            ("guilds.csv", "Ник мастера") => "Подстановка из базы персонажей по ID мастера; «не найден в базе» означает, что запись о персонаже отсутствует.",
+            ("entities.csv", "id") => "Игровой ID сущности.",
+            ("entities.csv", "Никнейм") => "Имя сущности, если оно есть в пакете.",
+            ("entities.csv", "Пакет") => "Тип пакета GNET, из которого получена строка.",
+            ("entities.csv", "Время") | ("entities.csv", "Время (UTC)") => {
+                "Дата и время UTC, преобразованные из Unix timestamp в секундах. В исходном CSV сохраняется число."
+            }
+            ("entities.csv", "Цель") => "ID сущности в поле цели; 0 — цель не указана или неизвестна.",
+            _ => "",
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+fn format_entity_timestamps(path: &Path, header: &mut [String], rows: &mut [Vec<String>]) {
+    if path.file_name().and_then(|name| name.to_str()) != Some("entities.csv") {
+        return;
+    }
+    let Some(column) = header.iter().position(|name| name == "Время") else {
+        return;
+    };
+    header[column] = "Время (UTC)".into();
+    for row in rows {
+        let Some(value) = row.get_mut(column) else {
+            continue;
+        };
+        if let Ok(timestamp) = value.trim().parse::<i64>() {
+            *value = crate::time::format_datetime_utc(timestamp);
+        }
+    }
+}
+
+fn observation_display_value(observation: &crate::base::Observation) -> String {
+    if observation.parser == "tables.entities" && observation.field == "Время" {
+        if let Ok(timestamp) = observation.value.trim().parse::<i64>() {
+            return crate::time::format_datetime_utc(timestamp);
+        }
+    }
+    observation.value.clone()
+}
+
 /// Значок файла по расширению: одинаковые типы выглядят одинаково.
 fn file_icon(path: &Path) -> &'static str {
     match path
@@ -270,6 +360,72 @@ fn file_icon(path: &Path) -> &'static str {
         "pdf" => "▧",
         _ => "·",
     }
+}
+
+fn profile_latest(profile: &BTreeMap<String, Vec<String>>, fields: &[&str]) -> Option<String> {
+    fields
+        .iter()
+        .find_map(|field| profile.get(*field).and_then(|values| values.last()))
+        .cloned()
+}
+
+fn profile_history(
+    profile: &BTreeMap<String, Vec<String>>,
+    fields: &[&str],
+    current: &str,
+) -> String {
+    let mut history = Vec::new();
+    for field in fields {
+        if let Some(values) = profile.get(*field) {
+            for value in values {
+                if value != current && !history.contains(value) {
+                    history.push(value.clone());
+                }
+            }
+        }
+    }
+    history.join(", ")
+}
+
+fn profile_metric(profile: &BTreeMap<String, Vec<String>>, fields: &[&str]) -> String {
+    profile_latest(profile, fields)
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "—".into())
+}
+
+fn profile_other_metrics(profile: &BTreeMap<String, Vec<String>>) -> String {
+    const PROFILE_FIELDS: &[&str] = &[
+        "id",
+        "ID",
+        "ID персонажа",
+        "Имя",
+        "Никнейм",
+        "Титул",
+        "Класс",
+        "Клан",
+        "Гильдия",
+        "Уровень",
+        "Должность",
+        "Доблесть",
+        "HP",
+        "Здоровье",
+        "Макс. HP",
+        "Макс HP",
+        "Защита",
+        "Физ. защита",
+        "Физическая защита",
+        "Маг. защита",
+        "Магическая защита",
+        "Маг.Защита",
+        "ПА",
+        "ПЗ",
+    ];
+    profile
+        .iter()
+        .filter(|(field, _)| !PROFILE_FIELDS.contains(&field.as_str()))
+        .filter_map(|(field, values)| values.last().map(|value| format!("{field}: {value}")))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 enum Job {
@@ -319,6 +475,9 @@ enum Job {
     /// Пакетный разбор всех записей.
     Batch {
         report: batch::BatchReport,
+    },
+    DatabaseMerge {
+        result: Result<crate::dbmerge::MergeResult, String>,
     },
     /// Восстановление ключа для записи без рукопожатия.
     Recover {
@@ -571,8 +730,10 @@ struct App {
     base_store: Option<crate::base::Base>,
     /// Таблица наблюдений в базе.
     base_grid: datagrid::DataGrid,
-    /// Что показывать в базе: `наблюдения`, `персонажи`, `гильдии`, `факты`.
+    /// Что показывать в базе: наблюдения, персонажи, недельная доблесть и справочники.
     base_view: BaseView,
+    /// Понедельник выбранной недели доблести (дней от Unix-эпохи).
+    base_week_start_day: Option<i64>,
     /// Поиск значения в базе — откуда оно взялось.
     base_query: String,
     /// Ключи объектов по строкам таблицы наблюдений — нужны, чтобы
@@ -580,6 +741,11 @@ struct App {
     base_keys: Vec<(String, String)>,
     /// Поиск уже выполнялся (чтобы не искать на каждый кадр).
     base_searched: bool,
+    /// Источники и каталог результата для пользовательского объединения баз.
+    merge_database_files: Vec<PathBuf>,
+    merge_record_dirs: Vec<PathBuf>,
+    merge_output_parent: PathBuf,
+    merge_result: Option<(PathBuf, String, String)>,
     /// Показывать ли подробный разбор байтов в «Покрытии».
     coverage_detail: bool,
     /// Подписи навыков: загружаются один раз из `PWtool\skills\`.
@@ -654,6 +820,12 @@ enum BaseView {
     Observations,
     /// Канонические персонажи.
     Characters,
+    /// Недельная история доблести персонажей.
+    WeeklyMerit,
+    /// Недельная история рейтинга единства гильдий.
+    WeeklyUnity,
+    /// Имена из чата/поля зрения без однозначного ID.
+    Candidates,
     /// Канонические гильдии.
     Guilds,
     /// Канонические факты.
@@ -665,10 +837,26 @@ impl BaseView {
         match self {
             BaseView::Observations => "Происхождение",
             BaseView::Characters => "Персонажи",
+            BaseView::WeeklyMerit => "Доблесть по неделям",
+            BaseView::WeeklyUnity => "Единство по неделям",
+            BaseView::Candidates => "Имена-кандидаты",
             BaseView::Guilds => "Гильдии",
             BaseView::Facts => "Факты",
         }
     }
+}
+
+fn week_start_day(day: i64) -> i64 {
+    day - (day + 3).rem_euclid(7)
+}
+
+fn week_label(start_day: i64) -> String {
+    let (year, month, day) = crate::time::civil_from_days(start_day);
+    let (end_year, end_month, end_day) = crate::time::civil_from_days(start_day + 6);
+    format!(
+        "{:02}.{:02}.{:04} — {:02}.{:02}.{:04}",
+        day, month, year, end_day, end_month, end_year
+    )
 }
 
 #[derive(Clone)]
@@ -762,13 +950,18 @@ impl App {
             database: db::Database::load(),
             base_store: crate::base::Base::open(&db::ensure_dir()).ok(),
             base_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
-            base_view: BaseView::Observations,
+            base_view: BaseView::Characters,
+            base_week_start_day: None,
             base_query: String::new(),
             base_keys: Vec::new(),
             base_searched: false,
+            merge_database_files: Vec::new(),
+            merge_record_dirs: Vec::new(),
+            merge_output_parent: db::ensure_dir().join("Объединённые"),
+            merge_result: None,
             coverage_detail: false,
-            skill_names: skill_names::Book::load(),
-            monsters: monsters::Book::load(),
+            skill_names: skill_names::Book::load_from_base(),
+            monsters: monsters::Book::load_from_base(),
             wids: monsters::WidMap::load_latest(),
             chat_path: chat::default_path().to_string_lossy().into_owned(),
             chat: None,
@@ -777,7 +970,7 @@ impl App {
             chat_kind: "все".into(),
             chat_channel: "все".into(),
             chat_show_markup: false,
-            chat_table: false,
+            chat_table: true,
             chat_sel: None,
             chat_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
             client: clientlogs::Panel::new(),
@@ -818,7 +1011,6 @@ impl App {
             app.load_table_files(&dir, "clan.csv");
         }
         let layout = workspace::table_layout_file();
-        app.grid.load_layout(&layout, "grid_tables");
         app.hist_grid.load_layout(&layout, "grid_history");
         app.dmg_grid.load_layout(&layout, "grid_damage");
         app.chat_grid.load_layout(&layout, "grid_chat");
@@ -880,7 +1072,10 @@ impl App {
     fn build_snapshot(&self, ctx: &egui::Context) -> inspect::Snapshot {
         let mut s = inspect::Snapshot::new();
         let rect = ctx.content_rect();
-        s.put("окно", format!("{:.0} × {:.0}", rect.width(), rect.height()));
+        s.put(
+            "окно",
+            format!("{:.0} × {:.0}", rect.width(), rect.height()),
+        );
         s.put("масштаб", format!("{:.0}%", self.zoom * 100.0));
         s.put(
             "меню",
@@ -904,15 +1099,28 @@ impl App {
         }
         s.note(
             "режим",
-            if self.dev_mode { "разработка" } else { "обычный" },
+            if self.dev_mode {
+                "разработка"
+            } else {
+                "обычный"
+            },
         );
         s.note(
             "прав администратора",
-            if self.pcap.admin { "есть" } else { "нет" },
+            if self.pcap.admin {
+                "есть"
+            } else {
+                "нет"
+            },
         );
         s.note(
             "адаптеров",
-            self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0).to_string(),
+            self.pcap
+                .devices
+                .as_ref()
+                .map(|d| d.len())
+                .unwrap_or(0)
+                .to_string(),
         );
         s.note("записей", self.sessions.len().to_string());
         s.note(
@@ -927,7 +1135,7 @@ impl App {
                 .unwrap_or_else(|| "нет".into()),
         );
         s.grids.push(Self::grid_info(
-            "grid_tables",
+            table_layout_id(self.table_path.as_deref()),
             "Таблицы записи",
             &self.grid,
         ));
@@ -936,14 +1144,17 @@ impl App {
             "История гильдии",
             &self.hist_grid,
         ));
-        s.grids.push(Self::grid_info("grid_damage", "Разбор боя", &self.dmg_grid));
-        s.grids.push(Self::grid_info("grid_chat", "Чат", &self.chat_grid));
+        s.grids
+            .push(Self::grid_info("grid_damage", "Разбор боя", &self.dmg_grid));
+        s.grids
+            .push(Self::grid_info("grid_chat", "Чат", &self.chat_grid));
         s.grids.push(Self::grid_info(
             "grid_clientlogs",
             "Логи клиента",
             &self.client_grid,
         ));
-        s.grids.push(Self::grid_info("grid_reports", "Отчёты", &self.report_grid));
+        s.grids
+            .push(Self::grid_info("grid_reports", "Отчёты", &self.report_grid));
         s.log = self.log.iter().rev().take(20).rev().cloned().collect();
         s.tree = self.layout_tree(ctx);
         // Исходник текущего раздела: пользователь присылает снимок и сразу
@@ -1033,7 +1244,11 @@ impl App {
 
         // Таблицы, которые видны на этой странице.
         let grids: [(&str, &str, &datagrid::DataGrid); 7] = [
-            ("grid_tables", "Таблицы записи", &self.grid),
+            (
+                table_layout_id(self.table_path.as_deref()),
+                "Таблицы записи",
+                &self.grid,
+            ),
             ("grid_history", "История гильдии", &self.hist_grid),
             ("grid_damage", "Разбор боя", &self.dmg_grid),
             ("grid_chat", "Чат", &self.chat_grid),
@@ -1066,7 +1281,11 @@ impl App {
             }
             node.detail(
                 "колонок",
-                format!("{} (скрыто {})", g.prefs.visible().len(), g.prefs.hidden.len()),
+                format!(
+                    "{} (скрыто {})",
+                    g.prefs.visible().len(),
+                    g.prefs.hidden.len()
+                ),
             );
             main.child(node);
         }
@@ -1085,12 +1304,9 @@ impl App {
         info.rows_total = g.rows.len();
         info.rows_shown = plan.rows.len();
         info.filter = g.filter.clone();
-        info.sort = g.sort_col.map(|c| {
-            (
-                g.header.get(c).cloned().unwrap_or_default(),
-                g.sort_desc,
-            )
-        });
+        info.sort = g
+            .sort_col
+            .map(|c| (g.header.get(c).cloned().unwrap_or_default(), g.sort_desc));
         info.area_h = plan.area_h;
         info.content_h = plan.content_h;
         info.row_h = g.prefs.row_h;
@@ -1259,7 +1475,11 @@ impl App {
                         "пакетов: {}, GNET: {}, рукопожатие: {}",
                         live.packets,
                         live.gnet,
-                        if live.syn > 0 { "поймано" } else { "нет" }
+                        if live.syn > 0 {
+                            "поймано"
+                        } else {
+                            "нет"
+                        }
                     ),
                 );
                 let pcap = dir.join(sessions::RAW_PCAP);
@@ -1753,8 +1973,8 @@ impl App {
                     self.say(line);
                 }
                 // Сводка сохраняется отдельным отчётом.
-                let out = workspace::ensure_dir(&workspace::reports_dir())
-                    .join("пакетная_обработка.md");
+                let out =
+                    workspace::ensure_dir(&workspace::reports_dir()).join("пакетная_обработка.md");
                 if let Err(e) = std::fs::write(&out, report.markdown()) {
                     self.say(format!("отчёт не сохранён: {}", e));
                 } else {
@@ -1762,6 +1982,24 @@ impl App {
                 }
                 self.reload_sessions();
                 self.database = db::Database::load();
+            }
+            Job::DatabaseMerge { result } => {
+                self.busy = false;
+                match result {
+                    Ok(result) => {
+                        self.say(format!(
+                            "объединённая база: {}\n{}",
+                            result.output_dir.display(),
+                            result.summary
+                        ));
+                        self.merge_result = Some((
+                            result.output_dir,
+                            result.report_path.to_string_lossy().into_owned(),
+                            result.summary,
+                        ));
+                    }
+                    Err(error) => self.say(format!("объединение баз: {}", error)),
+                }
             }
             Job::Error(e) => {
                 self.busy = false;
@@ -1803,7 +2041,10 @@ impl App {
         std::thread::spawn(move || {
             match actions::capture_session(&pcap2, &session2, dev, flag2, etx) {
                 Ok(summary) => {
-                    let _ = jobtx_cap.send(Job::Capture { summary, dir: session2 });
+                    let _ = jobtx_cap.send(Job::Capture {
+                        summary,
+                        dir: session2,
+                    });
                 }
                 Err(e) => {
                     let _ = jobtx_err.send(Job::Error(e));
@@ -1853,12 +2094,11 @@ impl App {
         self.recover_result.clear();
         self.say("восстановление ключа ...");
         std::thread::spawn(move || {
-            let outcome = actions::recover_key(&pcap, &dir).unwrap_or_else(|e| {
-                actions::RecoverOutcome {
+            let outcome =
+                actions::recover_key(&pcap, &dir).unwrap_or_else(|e| actions::RecoverOutcome {
                     lines: vec![format!("ошибка: {}", e)],
                     ..Default::default()
-                }
-            });
+                });
             let _ = tx.send(Job::Recover { outcome });
         });
     }
@@ -1878,6 +2118,27 @@ impl App {
         std::thread::spawn(move || {
             let report = batch::batch_in(&base);
             let _ = tx.send(Job::Batch { report });
+        });
+    }
+
+    fn start_database_merge(&mut self) {
+        let database_files = self.merge_database_files.clone();
+        let record_dirs = self.merge_record_dirs.clone();
+        let output_parent = self.merge_output_parent.clone();
+        let (tx, rx) = mpsc::channel();
+        self.jobs.push(JobSlot {
+            rx,
+            stop: None,
+            done: false,
+            closed: false,
+        });
+        self.busy = true;
+        self.merge_result = None;
+        self.say("объединение баз и записей в отдельную базу ...");
+        std::thread::spawn(move || {
+            let result =
+                crate::dbmerge::merge_sources(&database_files, &record_dirs, &output_parent);
+            let _ = tx.send(Job::DatabaseMerge { result });
         });
     }
 
@@ -2314,12 +2575,31 @@ impl App {
     fn fill_chat_grid(&mut self) {
         let rows = if let Some(log) = &self.chat {
             let indices = self.chat_indices();
-            log.rows_for(&indices, &self.chat_emotes, self.chat_show_markup)
+            log.rows_for(
+                &indices,
+                &self.chat_emotes,
+                &self.chat_aliases,
+                self.chat_show_markup,
+            )
         } else {
             Vec::new()
         };
         let header: Vec<String> = chat::HEADER.iter().map(|s| s.to_string()).collect();
         self.chat_grid.set_rows(header, rows);
+        self.chat_grid.set_hints(
+            [
+                "секунды с начала записи (восстановлены по блокам сжатия)",
+                "реплика игрока — с ником; короткая — без ника; системное — от сервера",
+                "0 — мировой чат, 3 — клановый (предположительно)",
+                "игровой id автора, если он есть в пакете",
+                "ник автора (у коротких и системных его нет)",
+                "текст реплики без служебной разметки",
+                "смещение пакета в s2c.bin — по нему ищется место в потоке",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        );
     }
 
     /// Экспорт того, что сейчас видно в ленте.
@@ -2327,7 +2607,12 @@ impl App {
     fn export_chat(&mut self, path: &Path, remember: bool) {
         let rows = if let Some(log) = &self.chat {
             let indices = self.chat_indices();
-            log.rows_for(&indices, &self.chat_emotes, self.chat_show_markup)
+            log.rows_for(
+                &indices,
+                &self.chat_emotes,
+                &self.chat_aliases,
+                self.chat_show_markup,
+            )
         } else {
             return;
         };
@@ -2435,11 +2720,7 @@ impl App {
         // Таблица для просмотра — первая из найденных.
         if let Some(first) = self.session_tables.first().cloned() {
             self.table_files = self.session_tables.clone();
-            if let Some(i) = self
-                .table_files
-                .iter()
-                .position(|p| *p == first)
-            {
+            if let Some(i) = self.table_files.iter().position(|p| *p == first) {
                 self.show_table(i);
             }
         } else {
@@ -2466,13 +2747,8 @@ impl App {
     fn open_table_in(&mut self, path: PathBuf) {
         match actions::read_csv(&path) {
             Ok((header, rows)) => {
-                self.header = header.clone();
-                self.rows = rows.clone();
-                self.grid.set_rows(header, rows);
-                self.grid.filter.clear();
-                self.grid.sort_col = None;
+                self.set_table_data(&path, header, rows);
                 self.say(format!("таблица загружена: {}", path.display()));
-                self.table_path = Some(path);
             }
             Err(e) => self.say(format!("ошибка чтения {}: {}", path.display(), e)),
         }
@@ -2486,16 +2762,59 @@ impl App {
         if let Some(p) = self.table_files.get(idx).cloned() {
             match actions::read_csv(&p) {
                 Ok((header, rows)) => {
-                    self.header = header.clone();
-                    self.rows = rows.clone();
-                    self.grid.set_rows(header, rows);
-                    self.table_path = Some(p);
+                    self.set_table_data(&p, header, rows);
                 }
                 Err(e) => self.say(format!("ошибка чтения {}: {}", p.display(), e)),
             }
         }
+    }
+
+    fn set_table_data(&mut self, path: &Path, header: Vec<String>, rows: Vec<Vec<String>>) {
+        self.header = header.clone();
+        self.rows = rows.clone();
+        let (mut display_header, mut display_rows) =
+            if path.file_name().and_then(|n| n.to_str()) == Some("guilds.csv") {
+                let mut display_header = header;
+                let mut display_rows = rows;
+                for column in &mut display_header {
+                    if column == "Фонд" {
+                        *column = "Рейтинг единства".into();
+                    }
+                }
+                if let Some(master_col) = display_header.iter().position(|name| name == "Мастер")
+                {
+                    display_header.push("Ник мастера".into());
+                    for row in &mut display_rows {
+                        let master_id = row
+                            .get(master_col)
+                            .and_then(|id| id.trim().parse::<u32>().ok());
+                        let nickname = master_id
+                            .and_then(|id| self.database.characters.by_id.get(&id))
+                            .map(|character| character.nickname.clone())
+                            .filter(|nickname| !nickname.is_empty())
+                            .unwrap_or_else(|| "не найден в базе".into());
+                        row.push(nickname);
+                    }
+                }
+                (display_header, display_rows)
+            } else {
+                (header, rows)
+            };
+        format_entity_timestamps(path, &mut display_header, &mut display_rows);
+        self.table_path = Some(path.to_path_buf());
+        self.grid.set_rows(display_header.clone(), display_rows);
         self.grid.filter.clear();
         self.grid.sort_col = None;
+        self.grid.selected = None;
+        self.grid.selected_cell = None;
+        self.grid.reset_layout();
+        let layout = workspace::table_layout_file();
+        let id = table_layout_id(Some(path));
+        if !self.grid.load_layout(&layout, id) && id == "grid_tables_clan" {
+            self.grid.load_layout(&layout, "grid_tables");
+        }
+        self.grid
+            .set_hints(table_hints(Some(path), &display_header));
     }
 
     fn open_table_file(&mut self) {
@@ -2595,14 +2914,13 @@ impl App {
     ///   * `.csv` / `.md` / `.txt` — показываются как отчёт.
     fn handle_dropped(&mut self, ctx: &egui::Context) {
         // В egui 0.37 брошенные файлы — трейт-объекты: путь берём у них.
-        let dropped: Vec<PathBuf> = ctx
-            .input(|i| {
-                i.raw
-                    .dropped_files
-                    .iter()
-                    .map(|f| f.path().to_path_buf())
-                    .collect()
-            });
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect()
+        });
         if dropped.is_empty() {
             return;
         }
@@ -2651,7 +2969,10 @@ impl App {
             self.say(format!("открыта запись: {}", dir.display()));
         } else {
             // Не запись из списка — покажем содержимое папки.
-            self.say(format!("папка не найдена в списке записей: {}", dir.display()));
+            self.say(format!(
+                "папка не найдена в списке записей: {}",
+                dir.display()
+            ));
         }
     }
 
@@ -2752,8 +3073,21 @@ impl eframe::App for App {
             )
             .show(ui, |ui| {
             ui.horizontal(|ui| {
-                // Бренд.
-                ui.label(RichText::new("◈").size(FS_CARD_TITLE).color(ACCENT));
+                // Метка сигнала связывает оформление с захватом и анализом трафика.
+                let (mark, _) =
+                    ui.allocate_exact_size(Vec2::splat(20.0), egui::Sense::hover());
+                let center = mark.center();
+                let mark_stroke = Stroke::new(1.4, ACCENT);
+                ui.painter().line_segment(
+                    [egui::pos2(mark.left(), center.y), egui::pos2(center.x - 6.0, center.y)],
+                    mark_stroke,
+                );
+                ui.painter().line_segment(
+                    [egui::pos2(center.x + 6.0, center.y), egui::pos2(mark.right(), center.y)],
+                    mark_stroke,
+                );
+                ui.painter().circle_stroke(center, 5.0, mark_stroke);
+                ui.painter().circle_filled(center, 1.8, ACCENT);
                 ui.add_space(7.0);
                 ui.label(
                     RichText::new("PWtool")
@@ -2868,19 +3202,16 @@ impl eframe::App for App {
                             self.nav_collapsed = false;
                         }
                     } else {
-                        ui.label(RichText::new("РАЗДЕЛЫ").size(FS_MICRO).color(FAINT));
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                if ui
-                                    .small_button("«")
-                                    .on_hover_text("Свернуть меню — таблицы станут шире")
-                                    .clicked()
-                                {
-                                    self.nav_collapsed = true;
-                                }
-                            },
-                        );
+                        ui.label(RichText::new("Разделы").size(FS_MICRO).color(FAINT));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .small_button("«")
+                                .on_hover_text("Свернуть меню — таблицы станут шире")
+                                .clicked()
+                            {
+                                self.nav_collapsed = true;
+                            }
+                        });
                     }
                 });
                 ui.add_space(6.0);
@@ -2917,10 +3248,9 @@ impl eframe::App for App {
                             ui.add_space(14.0);
                             ui.separator();
                             ui.add_space(8.0);
-                            Self::nav_group(ui, "СОСТОЯНИЕ");
+                            Self::nav_group(ui, "Состояние");
                             let admin = self.pcap.admin;
-                            let adapters =
-                                self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
+                            let adapters = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
                             Self::status_row(
                                 ui,
                                 "администратор",
@@ -2935,12 +3265,9 @@ impl eframe::App for App {
                             );
                             ui.add_space(8.0);
                             ui.label(
-                                RichText::new(format!(
-                                    "PWtool {}",
-                                    env!("CARGO_PKG_VERSION")
-                                ))
-                                .size(FS_TINY)
-                                .color(FAINT),
+                                RichText::new(format!("PWtool {}", env!("CARGO_PKG_VERSION")))
+                                    .size(FS_TINY)
+                                    .color(FAINT),
                             );
                         }
                     });
@@ -2953,26 +3280,23 @@ impl eframe::App for App {
                     .inner_margin(egui::Margin::symmetric(14, 3)),
             )
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (dot, _) =
-                        ui.allocate_exact_size(Vec2::new(9.0, 9.0), egui::Sense::hover());
-                    ui.painter().circle_filled(
-                        dot.center(),
-                        4.0,
-                        if self.busy { WARN } else { GOOD },
-                    );
+                ui.vertical(|ui| {
                     let last = self
                         .log
                         .last()
                         .map(String::as_str)
                         .unwrap_or("готов к работе");
-                    // Длинная строка не должна раздувать полосу: хвост
-                    // скрыт, полный текст — в подсказке.
-                    ui.add(
-                        egui::Label::new(RichText::new(last).color(HEADING))
-                            .truncate(),
-                    )
-                    .on_hover_text(last);
+                    ui.horizontal(|ui| {
+                        let (dot, _) =
+                            ui.allocate_exact_size(Vec2::new(9.0, 9.0), egui::Sense::hover());
+                        ui.painter().circle_filled(
+                            dot.center(),
+                            4.0,
+                            if self.busy { WARN } else { GOOD },
+                        );
+                        ui.add(egui::Label::new(RichText::new(last).color(HEADING)).wrap())
+                            .on_hover_text(last);
+                    });
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
@@ -2995,7 +3319,11 @@ impl eframe::App for App {
                         }
                         Self::pill(
                             ui,
-                            if self.busy { "работает" } else { "готов" },
+                            if self.busy {
+                                "работает"
+                            } else {
+                                "готов"
+                            },
                             if self.busy { WARN } else { GOOD },
                         );
                     });
@@ -3003,6 +3331,7 @@ impl eframe::App for App {
             });
 
         egui::CentralPanel::default().show(ui, |ui| {
+            ui.spacing_mut().scroll.bar_width = 12.0;
             // Просмотр файлов занимает всю высоту окна: внешняя прокрутка
             // здесь только мешала бы — у него своя, внутри просмотрщика.
             if self.tab == Tab::Analysis && self.analysis_view == AnalysisView::Files {
@@ -3013,6 +3342,9 @@ impl eframe::App for App {
             }
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
+                .scroll_bar_visibility(
+                    egui::containers::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                )
                 .show(ui, |ui| {
                     ui.add_space(12.0);
                     match self.tab {
@@ -3043,12 +3375,7 @@ impl App {
                 });
             ui.add_space(3.0);
             ui.vertical(|ui| {
-                ui.label(
-                    RichText::new(title)
-                        .size(FS_TITLE)
-                        .strong()
-                        .color(HEADING),
-                );
+                ui.label(RichText::new(title).size(FS_TITLE).strong().color(HEADING));
                 // Подзаголовок переносится: в узком окне длинная строка
                 // вылезала за край.
                 ui.add(egui::Label::new(RichText::new(subtitle).color(MUTED)).wrap());
@@ -3081,12 +3408,7 @@ impl App {
             .corner_radius(R_PILL)
             .inner_margin(egui::Margin::symmetric(8, 2))
             .show(ui, |ui| {
-                ui.label(
-                    RichText::new(text)
-                        .size(FS_TINY)
-                        .strong()
-                        .color(color),
-                );
+                ui.label(RichText::new(text).size(FS_TINY).strong().color(color));
             });
     }
 
@@ -3097,9 +3419,7 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // Значение может быть длинным (например, путь) — в
                 // горизонтальном ряду текст не переносится сам.
-                ui.add(
-                    egui::Label::new(RichText::new(value).small().strong().color(color)).wrap(),
-                );
+                ui.add(egui::Label::new(RichText::new(value).small().strong().color(color)).wrap());
             });
         });
         ui.add_space(2.0);
@@ -3130,11 +3450,7 @@ impl App {
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.vertical_centered(|ui| {
-                    ui.label(
-                        RichText::new(icon)
-                            .size(FS_EMPTY)
-                            .color(tint(ACCENT, 150)),
-                    );
+                    ui.label(RichText::new(icon).size(FS_EMPTY).color(tint(ACCENT, 150)));
                     ui.add_space(6.0);
                     ui.label(
                         RichText::new(title)
@@ -3232,7 +3548,9 @@ impl App {
         if max_w <= 0.0 {
             return String::new();
         }
-        let galley = ui.painter().layout_no_wrap(text.to_string(), font.clone(), TEXT);
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text.to_string(), font.clone(), TEXT);
         if galley.size().x <= max_w {
             return text.to_string();
         }
@@ -3264,7 +3582,11 @@ impl App {
         .fill(if active { tint(ACCENT, 38) } else { TILE })
         .stroke(Stroke::new(
             1.0,
-            if active { tint(ACCENT, 130) } else { CARD_BORDER },
+            if active {
+                tint(ACCENT, 130)
+            } else {
+                CARD_BORDER
+            },
         ))
         .corner_radius(R_CTRL);
         ui.add(btn).clicked()
@@ -3289,10 +3611,18 @@ impl App {
                                 .strong()
                                 .color(if active { ACCENT } else { MUTED }),
                         )
-                        .fill(if active { tint(ACCENT, 38) } else { Color32::TRANSPARENT })
+                        .fill(if active {
+                            tint(ACCENT, 38)
+                        } else {
+                            Color32::TRANSPARENT
+                        })
                         .stroke(Stroke::new(
                             1.0,
-                            if active { tint(ACCENT, 130) } else { Color32::TRANSPARENT },
+                            if active {
+                                tint(ACCENT, 130)
+                            } else {
+                                Color32::TRANSPARENT
+                            },
                         ))
                         .corner_radius(R_CTRL);
                         if ui.add(b).clicked() {
@@ -3387,7 +3717,8 @@ impl App {
             .stroke(Stroke::new(1.0, CARD_BORDER))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let (bar, _) = ui.allocate_exact_size(Vec2::new(3.0, 17.0), egui::Sense::hover());
+                    let (bar, _) =
+                        ui.allocate_exact_size(Vec2::new(3.0, 17.0), egui::Sense::hover());
                     ui.painter().rect_filled(bar, 2.0, ACCENT);
                     ui.add_space(9.0);
                     ui.label(
@@ -3416,9 +3747,7 @@ impl App {
             .inner_margin(egui::Margin::symmetric(12, 9))
             .stroke(Stroke::new(1.0, CARD_BORDER))
             .show(ui, |ui| {
-                ui.label(
-                    RichText::new(value).size(FS_VALUE).strong().color(color),
-                );
+                ui.label(RichText::new(value).size(FS_VALUE).strong().color(color));
                 ui.label(RichText::new(caption).size(FS_TINY).color(MUTED));
             });
     }
@@ -3446,7 +3775,7 @@ impl App {
     }
 
     /// Панель настройки таблицы: колонки, порядок, ширина, шрифт и высота.
-    /// Всё сохраняется в PWtool\table_layout.ini и применяется после перезапуска.
+    /// Настройки сохраняются отдельно для каждой таблицы в PWtool\Настройки\table_layout.ini.
     fn grid_settings_panel(
         ui: &mut egui::Ui,
         grid: &mut datagrid::DataGrid,
@@ -3474,7 +3803,9 @@ impl App {
             .stroke(Stroke::new(1.0, CARD_BORDER))
             .show(ui, |ui| {
                 ui.label(
-                    RichText::new("Настройки сохраняются автоматически в PWtool\\table_layout.ini")
+                    RichText::new(
+                        "Настройки сохраняются отдельно для этой таблицы в PWtool\\Настройки\\table_layout.ini",
+                    )
                         .small()
                         .color(MUTED),
                 );
@@ -3540,6 +3871,7 @@ impl App {
                 let visible_count = grid.prefs.visible().len();
                 egui::Grid::new(("grid_cols", id))
                     .num_columns(4)
+                    .max_col_width((ui.available_width() - 180.0).max(120.0))
                     .spacing([8.0, 4.0])
                     .show(ui, |ui| {
                         for (i, name) in names.iter().enumerate() {
@@ -3657,7 +3989,9 @@ impl App {
             if let pwcap::capture::Firewall::Failed(e) = &fw {
                 ui.add(
                     egui::Label::new(
-                        RichText::new(format!("брандмауэр: {}", e)).small().color(WARN),
+                        RichText::new(format!("брандмауэр: {}", e))
+                            .small()
+                            .color(WARN),
                     )
                     .wrap(),
                 );
@@ -3682,7 +4016,12 @@ impl App {
                     (1, "◉  Захват", "писать трафик 29000", Tab::Capture),
                     (2, "✧  Расшифровка", "разобрать готовый файл", Tab::Analyze),
                     (3, "▧  Разборы", "таблицы, бой, чат, отчёты", Tab::Analysis),
-                    (4, "▤  Логи клиента", "журналы игры и FightStat", Tab::ClientLogs),
+                    (
+                        4,
+                        "▤  Логи клиента",
+                        "журналы игры и FightStat",
+                        Tab::ClientLogs,
+                    ),
                     (5, "◈  База", "накопленное и его происхождение", Tab::Base),
                 ] {
                     let b = egui::Button::new(RichText::new(title).strong())
@@ -3713,9 +4052,11 @@ impl App {
                 ui.add_space(10.0);
                 if !wizard.is_complete() {
                     ui.label(
-                        RichText::new("Пройдите шаги по порядку — и запись будет расшифровываться.")
-                            .small()
-                            .color(MUTED),
+                        RichText::new(
+                            "Пройдите шаги по порядку — и запись будет расшифровываться.",
+                        )
+                        .small()
+                        .color(MUTED),
                     );
                 }
             });
@@ -3747,11 +4088,11 @@ impl App {
                             .color(if step.done { GOOD } else { FAINT }),
                     );
                     ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(&step.title)
-                            .strong()
-                            .color(if step.done { TEXT } else { HEADING }),
-                    );
+                    ui.label(RichText::new(&step.title).strong().color(if step.done {
+                        TEXT
+                    } else {
+                        HEADING
+                    }));
                     ui.add_space(10.0);
                     ui.label(RichText::new(&step.note).small().color(MUTED));
                 });
@@ -4238,14 +4579,16 @@ impl App {
                     .inner_margin(egui::Margin::symmetric(10, 7))
                     .stroke(Stroke::new(
                         1.0,
-                        if selected { tint(ACCENT, 90) } else { CARD_BORDER },
+                        if selected {
+                            tint(ACCENT, 90)
+                        } else {
+                            CARD_BORDER
+                        },
                     ))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            let (dot, _) = ui.allocate_exact_size(
-                                Vec2::new(8.0, 8.0),
-                                egui::Sense::hover(),
-                            );
+                            let (dot, _) =
+                                ui.allocate_exact_size(Vec2::new(8.0, 8.0), egui::Sense::hover());
                             ui.painter().circle_filled(
                                 dot.center(),
                                 3.5,
@@ -4257,11 +4600,11 @@ impl App {
                                 format!("{} · нет доступа", d)
                             };
                             let r = ui.add(
-                                egui::Label::new(
-                                    RichText::new(name)
-                                        .small()
-                                        .color(if selected { HEADING } else { TEXT }),
-                                )
+                                egui::Label::new(RichText::new(name).small().color(if selected {
+                                    HEADING
+                                } else {
+                                    TEXT
+                                }))
                                 .truncate(),
                             );
                             r.on_hover_text(d);
@@ -4270,11 +4613,7 @@ impl App {
                         ui.horizontal_wrapped(|ui| {
                             for (caption, value, color) in [
                                 ("пакетов", st.total, MUTED),
-                                (
-                                    "GNET",
-                                    st.gnet,
-                                    if st.gnet > 0 { GOOD } else { FAINT },
-                                ),
+                                ("GNET", st.gnet, if st.gnet > 0 { GOOD } else { FAINT }),
                                 ("SYN", st.syn, if st.syn > 0 { GOOD } else { FAINT }),
                             ] {
                                 ui.label(
@@ -4315,7 +4654,11 @@ impl App {
                 ("покрытие.md", "что разобрано, а что осталось неизвестным"),
             ];
             for (i, (f, d)) in rows.iter().enumerate() {
-                let fill = if i % 2 == 0 { TILE } else { Color32::TRANSPARENT };
+                let fill = if i % 2 == 0 {
+                    TILE
+                } else {
+                    Color32::TRANSPARENT
+                };
                 egui::Frame::new()
                     .fill(fill)
                     .corner_radius(R_CTRL)
@@ -4330,10 +4673,7 @@ impl App {
                                 )
                                 .truncate(),
                             );
-                            ui.add(
-                                egui::Label::new(RichText::new(*d).small().color(MUTED))
-                                    .wrap(),
-                            );
+                            ui.add(egui::Label::new(RichText::new(*d).small().color(MUTED)).wrap());
                         });
                     });
             }
@@ -4380,46 +4720,49 @@ impl App {
                 }
             });
             ui.add_space(4.0);
-            ui.label(
-                RichText::new(workspace::root_text()).small().color(ACCENT),
-            );
+            ui.label(RichText::new(workspace::root_text()).small().color(ACCENT));
         });
 
         // ── Снимок клиента ───────────────────────────────────────────────
-        Self::card(ui, "Клиент игры: ID, имена, HP (только чтение)", |ui| {
-            ui.label(
-                "Снимок памяти связывает сетевые ID с именем, типом, уровнем и HP. \
+        Self::card(
+            ui,
+            "Клиент игры: ID, имена, HP (только чтение)",
+            |ui| {
+                ui.label(
+                    "Снимок памяти связывает сетевые ID с именем, типом, уровнем и HP. \
                  Это проверка «кто есть кто», а не замена разбору трафика.",
-            );
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.label("Процесс игры:");
-                ui.add_sized(
-                    [220.0, 24.0],
-                    egui::TextEdit::singleline(&mut self.probe_process)
-                        .hint_text("elementclient.exe"),
                 );
-                let b = egui::Button::new(
-                    RichText::new("сделать снимок")
-                        .strong()
-                        .color(theme::ON_COLOR_GREEN),
-                )
-                .fill(GOOD)
-                .corner_radius(R_CTRL);
-                if ui.add(b).clicked() {
-                    self.start_probe();
-                }
-                if ui.button("папка Снимки").clicked() {
-                    match actions::open_folder(&workspace::ensure_dir(&workspace::snapshots())) {
-                        Ok(()) => self.say("открыта папка Снимки"),
-                        Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label("Процесс игры:");
+                    ui.add_sized(
+                        [220.0, 24.0],
+                        egui::TextEdit::singleline(&mut self.probe_process)
+                            .hint_text("elementclient.exe"),
+                    );
+                    let b = egui::Button::new(
+                        RichText::new("сделать снимок")
+                            .strong()
+                            .color(theme::ON_COLOR_GREEN),
+                    )
+                    .fill(GOOD)
+                    .corner_radius(R_CTRL);
+                    if ui.add(b).clicked() {
+                        self.start_probe();
                     }
+                    if ui.button("папка Снимки").clicked() {
+                        match actions::open_folder(&workspace::ensure_dir(&workspace::snapshots()))
+                        {
+                            Ok(()) => self.say("открыта папка Снимки"),
+                            Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                        }
+                    }
+                });
+                if !self.probe_note.is_empty() {
+                    ui.label(RichText::new(&self.probe_note).small().color(ACCENT));
                 }
-            });
-            if !self.probe_note.is_empty() {
-                ui.label(RichText::new(&self.probe_note).small().color(ACCENT));
-            }
-        });
+            },
+        );
 
         // ── Живой лог ────────────────────────────────────────────────────
         Self::card(ui, "Живой лог", |ui| {
@@ -4433,9 +4776,11 @@ impl App {
             ui.add_space(8.0);
             if self.log.is_empty() {
                 ui.label(
-                    RichText::new("Лог пуст. Нажмите «Начать запись», чтобы увидеть пакеты, ключи и ошибки.")
-                        .small()
-                        .color(MUTED),
+                    RichText::new(
+                        "Лог пуст. Нажмите «Начать запись», чтобы увидеть пакеты, ключи и ошибки.",
+                    )
+                    .small()
+                    .color(MUTED),
                 );
                 return;
             }
@@ -4445,7 +4790,8 @@ impl App {
                 .show(ui, |ui| {
                     for line in self.log.iter().skip(self.log.len().saturating_sub(200)) {
                         let low = line.to_lowercase();
-                        let color = if low.contains("ошиб") || low.contains("не удалось") {
+                        let color = if low.contains("ошиб") || low.contains("не удалось")
+                        {
                             BAD
                         } else if low.contains("ключ")
                             || low.contains("рукопож")
@@ -4459,7 +4805,12 @@ impl App {
                         };
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("›").color(MUTED));
-                            ui.label(RichText::new(line).small().monospace().color(color));
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(line).small().monospace().color(color),
+                                )
+                                .wrap(),
+                            );
                         });
                     }
                 });
@@ -4553,6 +4904,13 @@ impl App {
         if self.analysis_view == AnalysisView::Files {
             let mut select = None;
             Self::card(ui, "Запись", |ui| {
+                ui.label(
+                    RichText::new(
+                        "Выберите запись, чтобы посмотреть её файлы и результаты разбора.",
+                    )
+                    .small()
+                    .color(MUTED),
+                );
                 ui.horizontal_wrapped(|ui| {
                     let current = self
                         .session_sel
@@ -4578,143 +4936,264 @@ impl App {
                         self.say("список записей обновлён");
                     }
                     if ui.button("папка записей").clicked() {
-                        match actions::open_folder(&workspace::ensure_dir(
-                            &workspace::recordings(),
-                        )) {
+                        match actions::open_folder(&workspace::ensure_dir(&workspace::recordings()))
+                        {
                             Ok(()) => self.say("открыта папка с записями"),
                             Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
                         }
                     }
                 });
+                if let Some(session) = self.session_sel.and_then(|i| self.sessions.get(i)) {
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("Папка записи: {}", session.dir.display()))
+                                .small()
+                                .color(MUTED),
+                        )
+                        .wrap(),
+                    )
+                    .on_hover_text(session.dir.display().to_string());
+                }
             });
             if let Some(i) = select {
                 self.select_session(i);
             }
         } else {
-        Self::card(ui, "Записи", |ui| {
-            if self.sessions.is_empty() {
-                Self::empty_state(
-                    ui,
-                    "◉",
-                    "Записей пока нет",
-                    "Сделайте запись на вкладке «Захват» — папка создастся сама, \
+            Self::card(ui, "Записи", |ui| {
+                ui.label(
+                    RichText::new("Нажмите карточку — откроется сводка записи. Дата и время указаны в заголовке.")
+                        .small()
+                        .color(MUTED),
+                );
+                if self.sessions.is_empty() {
+                    Self::empty_state(
+                        ui,
+                        "◉",
+                        "Записей пока нет",
+                        "Сделайте запись на вкладке «Захват» — папка создастся сама, \
                      и всё разложится по ней. Можно и сразу разобрать готовый .pcap \
                      на вкладке «Расшифровка».",
-                );
-            } else {
-                // Список рисуем по снимку: иначе нельзя менять выбранную
-                // запись прямо во время отрисовки (borrow не даёт).
-                let rows: Vec<(String, String, String, String, bool, bool)> = self
-                    .sessions
-                    .iter()
-                    .map(|s| {
-                        (
-                            s.title(),
-                            s.contents.state().to_string(),
-                            fmt::bytes(s.size),
-                            s.dir.display().to_string(),
-                            s.contents.is_decoded(),
-                            s.contents.pcap,
-                        )
-                    })
-                    .collect();
-                egui::ScrollArea::vertical()
-                    .max_height(190.0)
-                    .show(ui, |ui| {
-                        for (i, (title, state, size, dir, decoded, has_pcap)) in
-                            rows.iter().enumerate()
-                        {
-                            let active = self.session_sel == Some(i);
-                            let state_color = if *decoded {
-                                GOOD
-                            } else if *has_pcap {
-                                WARN
+                    );
+                } else {
+                    let cards: Vec<(usize, String, String, String, String, String, bool, bool)> =
+                        self.sessions
+                            .iter()
+                            .enumerate()
+                            .map(|(i, s)| {
+                                let title = s.title();
+                                let (date, time) = title.split_once(' ').unwrap_or((&title, ""));
+                                (
+                                    i,
+                                    date.to_owned(),
+                                    time.to_owned(),
+                                    s.contents.state().to_string(),
+                                    fmt::bytes(s.size),
+                                    s.dir.display().to_string(),
+                                    s.contents.is_decoded(),
+                                    s.contents.pcap,
+                                )
+                            })
+                            .collect();
+                    let mut selected_card = None;
+                    egui::ScrollArea::vertical()
+                        .id_salt("analysis_session_cards")
+                        .max_height(420.0)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            let columns = if ui.available_width() >= 960.0 {
+                                3
+                            } else if ui.available_width() >= 620.0 {
+                                2
                             } else {
-                                MUTED
+                                1
                             };
-                            let btn = egui::Button::new(
-                                RichText::new(format!("{}   {}   {}", title, state, size)).strong(),
-                            )
-                            .fill(if active { tint(ACCENT, 42) } else { TILE })
-                            .min_size(Vec2::new(ui.available_width(), 26.0));
-                            if ui.add(btn).clicked() {
-                                self.select_session(i);
+                            for chunk in cards.chunks(columns) {
+                                ui.columns(chunk.len(), |columns| {
+                                    for (column, card) in columns.iter_mut().zip(chunk) {
+                                        let (
+                                            index,
+                                            date,
+                                            time,
+                                            state,
+                                            size,
+                                            dir,
+                                            decoded,
+                                            has_pcap,
+                                        ) = card;
+                                        let active = self.session_sel == Some(*index);
+                                        let state_color = if *decoded {
+                                            GOOD
+                                        } else if *has_pcap {
+                                            WARN
+                                        } else {
+                                            MUTED
+                                        };
+                                        let (rect, response) = column.allocate_exact_size(
+                                            Vec2::new(column.available_width(), 128.0),
+                                            egui::Sense::click(),
+                                        );
+                                        let fill = if active {
+                                            mix(TILE, ACCENT, 0.13)
+                                        } else if response.hovered() {
+                                            TILE_HOVER
+                                        } else {
+                                            TILE
+                                        };
+                                        let border = if active {
+                                            ACCENT
+                                        } else if response.hovered() {
+                                            tint(ACCENT, 110)
+                                        } else {
+                                            CARD_BORDER
+                                        };
+                                        column.painter().rect_filled(rect, R_CARD, fill);
+                                        column.painter().rect_stroke(
+                                            rect,
+                                            R_CARD,
+                                            Stroke::new(1.0, border),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                        if active {
+                                            let rail = egui::Rect::from_min_size(
+                                                rect.min + Vec2::new(0.0, 10.0),
+                                                Vec2::new(3.0, rect.height() - 20.0),
+                                            );
+                                            column.painter().rect_filled(rail, 1.5, ACCENT);
+                                        }
+                                        column.scope_builder(
+                                            egui::UiBuilder::new()
+                                                .max_rect(rect.shrink(12.0))
+                                                .layout(egui::Layout::top_down(egui::Align::Min)),
+                                            |card_ui| {
+                                                card_ui.horizontal(|ui| {
+                                                    ui.label(
+                                                        RichText::new(date)
+                                                            .size(FS_CARD_TITLE)
+                                                            .strong()
+                                                            .color(HEADING),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(time)
+                                                            .size(FS_VALUE)
+                                                            .strong()
+                                                            .color(ACCENT),
+                                                    );
+                                                });
+                                                card_ui.add_space(4.0);
+                                                card_ui.horizontal_wrapped(|ui| {
+                                                    Self::pill(ui, state, state_color);
+                                                    ui.label(
+                                                        RichText::new(size).small().color(MUTED),
+                                                    );
+                                                });
+                                                card_ui.add_space(4.0);
+                                                card_ui
+                                                    .add(
+                                                        egui::Label::new(
+                                                            RichText::new(dir).small().color(FAINT),
+                                                        )
+                                                        .truncate(),
+                                                    )
+                                                    .on_hover_text(dir);
+                                            },
+                                        );
+                                        if response.clicked() {
+                                            selected_card = Some(*index);
+                                        }
+                                        response.on_hover_text(format!("Открыть сводку\n{}", dir));
+                                    }
+                                });
+                                ui.add_space(8.0);
                             }
-                            // Цветная точка состояния — расшифровано / нет.
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new("●").color(state_color));
-                                ui.label(
-                                    RichText::new(format!("{}   {}   {}", state, size, dir))
-                                        .small()
-                                        .color(MUTED),
-                                );
-                            });
-                            ui.add_space(2.0);
+                        });
+                    if let Some(index) = selected_card {
+                        self.select_session(index);
+                        self.analysis_view = AnalysisView::Summary;
+                    }
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.button("обновить список").clicked() {
+                        self.reload_sessions();
+                        self.say("список записей обновлён");
+                    }
+                    if ui.button("привести к единой структуре").clicked() {
+                        let m = sessions::migrate_all();
+                        self.say(format!("миграция: {}", m.summary()));
+                        for n in &m.notes {
+                            self.say(format!("миграция: {}", n));
                         }
-                    });
-            }
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui.button("обновить список").clicked() {
-                    self.reload_sessions();
-                    self.say("список записей обновлён");
-                }
-                if ui.button("привести к единой структуре").clicked() {
-                    let m = sessions::migrate_all();
-                    self.say(format!("миграция: {}", m.summary()));
-                    for n in &m.notes {
-                        self.say(format!("миграция: {}", n));
+                        self.reload_sessions();
                     }
-                    self.reload_sessions();
-                }
-                if ui.button("пересобрать базу").clicked() {
-                    match db::rebuild_from_recordings() {
-                        Ok((m, n)) => {
-                            self.say(format!("база собрана из {} записей: {}", n, m.summary()));
-                            self.database = db::Database::load();
+                    if ui
+                        .button("пересобрать базу")
+                        .on_hover_text(
+                            "Заново собрать сводные данные из всех сохранённых записей и снимков. \
+                             Записи и каталоги не удаляются.",
+                        )
+                        .clicked()
+                    {
+                        match db::rebuild_from_recordings() {
+                            Ok((m, n)) => {
+                                self.say(format!("база собрана из {} записей: {}", n, m.summary()));
+                                self.database = db::Database::load();
+                            }
+                            Err(e) => self.say(format!("не удалось собрать базу: {}", e)),
                         }
-                        Err(e) => self.say(format!("не удалось собрать базу: {}", e)),
                     }
-                }
-                if ui.button("открыть папку записей").clicked() {
-                    match actions::open_folder(&workspace::ensure_dir(&workspace::recordings())) {
-                        Ok(()) => self.say("открыта папка с записями"),
-                        Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                    if ui.button("открыть папку записей").clicked() {
+                        match actions::open_folder(&workspace::ensure_dir(&workspace::recordings()))
+                        {
+                            Ok(()) => self.say("открыта папка с записями"),
+                            Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                        }
                     }
-                }
+                });
+                ui.label(
+                    RichText::new(
+                        "Пересобираются персонажи, гильдии и наблюдения по сохранённым записям и снимкам. \
+                         Исходные записи, каталоги умений и монстров и исключённые ID сохраняются.",
+                    )
+                    .small()
+                    .color(MUTED),
+                );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    // Пакетный разбор: прогнать все записи сразу.
+                    let b = egui::Button::new(RichText::new("▶  Разобрать все записи").strong())
+                        .fill(mix(TILE, ACCENT, 0.16))
+                        .stroke(Stroke::new(1.0, CARD_BORDER))
+                        .corner_radius(R_CTRL);
+                    if ui
+                        .add(b)
+                        .on_hover_text(
+                            "Прогнать расшифровку, таблицы и отчёты по всем записям папки",
+                        )
+                        .clicked()
+                    {
+                        self.start_batch();
+                    }
+                    // Экспорт всех таблиц записи в один файл.
+                    if ui
+                        .button("выгрузить все таблицы в один файл")
+                        .on_hover_text("Собрать все таблицы записи в один CSV (Excel откроет)")
+                        .clicked()
+                    {
+                        if let Some(i) = self.session_sel {
+                            let dir = self.sessions[i].dir.clone();
+                            match export::export_all_tables(&dir) {
+                                Ok(path) => {
+                                    self.say(format!("выгружено в один файл: {}", path.display()))
+                                }
+                                Err(e) => self.say(format!("не удалось выгрузить: {}", e)),
+                            }
+                        } else {
+                            self.say("сначала выберите запись");
+                        }
+                    }
+                });
             });
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                // Пакетный разбор: прогнать все записи сразу.
-                let b = egui::Button::new(RichText::new("▶  Разобрать все записи").strong())
-                    .fill(mix(TILE, ACCENT, 0.16))
-                    .stroke(Stroke::new(1.0, CARD_BORDER))
-                    .corner_radius(R_CTRL);
-                if ui
-                    .add(b)
-                    .on_hover_text("Прогнать расшифровку, таблицы и отчёты по всем записям папки")
-                    .clicked()
-                {
-                    self.start_batch();
-                }
-                // Экспорт всех таблиц записи в один файл.
-                if ui
-                    .button("выгрузить все таблицы в один файл")
-                    .on_hover_text("Собрать все таблицы записи в один CSV (Excel откроет)")
-                    .clicked()
-                {
-                    if let Some(i) = self.session_sel {
-                        let dir = self.sessions[i].dir.clone();
-                        match export::export_all_tables(&dir) {
-                            Ok(path) => self.say(format!("выгружено в один файл: {}", path.display())),
-                            Err(e) => self.say(format!("не удалось выгрузить: {}", e)),
-                        }
-                    } else {
-                        self.say("сначала выберите запись");
-                    }
-                }
-            });
-        });
         }
 
         // ── Выбор вида разбора ──────────────────────────────────────────
@@ -4739,20 +5218,24 @@ impl App {
         // Полоса вкладок: вид разбора выбирается здесь. Отдельной полосой
         // (а не внутри карточки) — как в макете: сразу видно, какой разбор
         // открыт, и переключение не спорит с содержимым.
-        Self::tab_bar(ui, &[
-            AnalysisView::Summary,
-            AnalysisView::Files,
-            AnalysisView::Tables,
-            AnalysisView::Damage,
-            AnalysisView::Chat,
-            AnalysisView::Events,
-            AnalysisView::Coverage,
-            AnalysisView::Anomalies,
-            AnalysisView::Compare,
-            AnalysisView::Search,
-            AnalysisView::Reports,
-            AnalysisView::History,
-        ], &mut self.analysis_view);
+        Self::tab_bar(
+            ui,
+            &[
+                AnalysisView::Summary,
+                AnalysisView::Files,
+                AnalysisView::Tables,
+                AnalysisView::Damage,
+                AnalysisView::Chat,
+                AnalysisView::Events,
+                AnalysisView::Coverage,
+                AnalysisView::Anomalies,
+                AnalysisView::Compare,
+                AnalysisView::Search,
+                AnalysisView::Reports,
+                AnalysisView::History,
+            ],
+            &mut self.analysis_view,
+        );
         ui.add_space(GAP);
         // Какая запись открыта — подпись под вкладками.
         ui.label(
@@ -4858,10 +5341,7 @@ impl App {
                             RichText::new(format!(
                                 "таблиц: {} · исходная запись: {}",
                                 sm.table_files.len(),
-                                sm.pcap
-                                    .file_name()
-                                    .unwrap_or_default()
-                                    .to_string_lossy()
+                                sm.pcap.file_name().unwrap_or_default().to_string_lossy()
                             ))
                             .small()
                             .color(MUTED),
@@ -4945,7 +5425,10 @@ impl App {
                 if ui.button(format!("⚔  Бой · {} ударов", hits)).clicked() {
                     jump = Some(AnalysisView::Damage);
                 }
-                if ui.button(format!("☷  Чат · {} реплик", chat_count)).clicked() {
+                if ui
+                    .button(format!("☷  Чат · {} реплик", chat_count))
+                    .clicked()
+                {
                     jump = Some(AnalysisView::Chat);
                 }
                 if ui.button("≡  События").clicked() {
@@ -4968,30 +5451,26 @@ impl App {
 
         // Что внутри папки — наглядный список файлов.
         Self::card(ui, "Файлы записи", |ui| {
-            let mut files: Vec<(String, String, u64)> = Vec::new();
+            let mut files: Vec<(String, String, u64, PathBuf, bool)> = Vec::new();
             if let Ok(rd) = fs::read_dir(&session.dir) {
                 for e in rd.flatten() {
                     let p = e.path();
                     let name = e.file_name().to_string_lossy().into_owned();
-                    let size = e.metadata().map(|m| m.len()).unwrap_or(0);
-                    let kind = if p.is_dir() {
-                        "папка".to_string()
+                    let is_dir = p.is_dir();
+                    let (kind, size) = if is_dir {
+                        let children = session_files(&p);
+                        let size = children.iter().map(|child| child.2).sum();
+                        (format!("папка · файлов: {}", children.len()), size)
                     } else {
-                        match p.extension().and_then(|s| s.to_str()) {
-                            Some("pcap") | Some("pcapng") => "исходный трафик".to_string(),
-                            Some("bin") => "расшифрованный поток".to_string(),
-                            Some("csv") => "таблица".to_string(),
-                            Some("md") => "отчёт".to_string(),
-                            Some("pdf") => "отчёт PDF".to_string(),
-                            Some("log") => "журнал".to_string(),
-                            Some("txt") => "текст".to_string(),
-                            _ => "файл".to_string(),
-                        }
+                        (
+                            file_kind(&p).to_string(),
+                            e.metadata().map(|m| m.len()).unwrap_or(0),
+                        )
                     };
-                    files.push((name, kind, size));
+                    files.push((name, kind, size, p, is_dir));
                 }
             }
-            files.sort();
+            files.sort_by(|a, b| a.0.cmp(&b.0));
             egui::Grid::new("session_files")
                 .striped(true)
                 .spacing([16.0, 3.0])
@@ -5000,13 +5479,50 @@ impl App {
                     ui.label(RichText::new("что это").small().color(MUTED));
                     ui.label(RichText::new("размер").small().color(MUTED));
                     ui.end_row();
-                    for (name, kind, size) in &files {
+                    for (name, kind, size, _, _) in &files {
                         ui.label(RichText::new(name).small().color(ACCENT));
                         ui.label(RichText::new(kind).small());
                         ui.label(RichText::new(fmt::bytes(*size)).small().color(MUTED));
                         ui.end_row();
                     }
                 });
+            for (name, _, size, path, is_dir) in &files {
+                if !*is_dir {
+                    continue;
+                }
+                let children = session_files(path);
+                ui.collapsing(
+                    format!(
+                        "{} · {} файлов · {}",
+                        name,
+                        children.len(),
+                        fmt::bytes(*size)
+                    ),
+                    |ui| {
+                        if children.is_empty() {
+                            ui.label(
+                                RichText::new("В этой папке пока нет файлов.")
+                                    .small()
+                                    .color(MUTED),
+                            );
+                            return;
+                        }
+                        egui::Grid::new(("session_folder_files", name))
+                            .striped(true)
+                            .spacing([12.0, 3.0])
+                            .show(ui, |ui| {
+                                for (relative, child_path, child_size) in children {
+                                    ui.label(RichText::new(relative).small().color(ACCENT));
+                                    ui.label(RichText::new(file_kind(&child_path)).small());
+                                    ui.label(
+                                        RichText::new(fmt::bytes(child_size)).small().color(MUTED),
+                                    );
+                                    ui.end_row();
+                                }
+                            });
+                    },
+                );
+            }
         });
 
         // Общая база: что накоплено по всем записям.
@@ -5223,8 +5739,7 @@ impl App {
                     },
                 );
                 // Тонкая граница между списком и просмотром.
-                let (sep, _) =
-                    ui.allocate_exact_size(Vec2::new(1.0, height), egui::Sense::hover());
+                let (sep, _) = ui.allocate_exact_size(Vec2::new(1.0, height), egui::Sense::hover());
                 ui.painter().rect_filled(sep, 0.0, CARD_BORDER);
                 ui.add_space(8.0);
 
@@ -5260,19 +5775,17 @@ impl App {
                                                 "открыт файл: {}",
                                                 selected.display()
                                             )),
-                                            Err(e) => self.say(format!(
-                                                "не удалось открыть: {}",
-                                                e
-                                            )),
+                                            Err(e) => {
+                                                self.say(format!("не удалось открыть: {}", e))
+                                            }
                                         }
                                     }
                                     if ui.small_button("папка").clicked() {
                                         match reports::open_folder(&selected) {
                                             Ok(()) => self.say("открыта папка файла"),
-                                            Err(e) => self.say(format!(
-                                                "не удалось открыть папку: {}",
-                                                e
-                                            )),
+                                            Err(e) => {
+                                                self.say(format!("не удалось открыть папку: {}", e))
+                                            }
                                         }
                                     }
                                 },
@@ -5423,15 +5936,19 @@ impl App {
                         .to_string_lossy()
                         .to_string();
                     let active = name == current_name;
-                    let b = egui::Button::new(
-                        RichText::new(&name)
-                            .small()
-                            .color(if active { ACCENT } else { MUTED }),
-                    )
+                    let b = egui::Button::new(RichText::new(&name).small().color(if active {
+                        ACCENT
+                    } else {
+                        MUTED
+                    }))
                     .fill(if active { tint(ACCENT, 34) } else { TILE })
                     .stroke(Stroke::new(
                         1.0,
-                        if active { tint(ACCENT, 120) } else { CARD_BORDER },
+                        if active {
+                            tint(ACCENT, 120)
+                        } else {
+                            CARD_BORDER
+                        },
                     ))
                     .corner_radius(R_CTRL);
                     if ui.add(b).clicked() {
@@ -5442,7 +5959,9 @@ impl App {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("нажмите на имя таблицы, чтобы открыть её").small().color(FAINT),
+                    RichText::new("нажмите на имя таблицы, чтобы открыть её")
+                        .small()
+                        .color(FAINT),
                 );
                 if ui.small_button("открыть файл").clicked() {
                     if let Some(p) = tables.iter().find(|p| {
@@ -5474,6 +5993,10 @@ impl App {
             return;
         }
         Self::card(ui, "Данные таблицы", |ui| {
+            if let Some(description) = table_description(self.table_path.as_deref()) {
+                ui.label(RichText::new(description).small().color(MUTED));
+                ui.add_space(6.0);
+            }
             ui.horizontal(|ui| {
                 let right = 330.0;
                 let field_w = (ui.available_width() - right).max(140.0);
@@ -5508,17 +6031,18 @@ impl App {
                 }
             });
             ui.add_space(6.0);
+            let grid_id = table_layout_id(self.table_path.as_deref());
             if let Some(m) = Self::grid_settings_panel(
                 ui,
                 &mut self.grid,
-                "grid_tables",
+                grid_id,
                 &mut self.grid_settings,
                 &workspace::table_layout_file(),
             ) {
                 self.say(m);
             }
             ui.add_space(8.0);
-            Self::show_grid(ui, &mut self.grid, "grid_tables");
+            Self::show_grid(ui, &mut self.grid, grid_id);
         });
     }
 
@@ -5588,7 +6112,8 @@ impl App {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui.button("извлечь чат из s2c.bin").clicked() {
-                        let n = crate::chatextract::extract_to_csv(&session.dir.join(sessions::S2C));
+                        let n =
+                            crate::chatextract::extract_to_csv(&session.dir.join(sessions::S2C));
                         if n > 0 {
                             self.load_chat(&csv);
                             self.say(format!("чат: {} реплик ({})", n, csv.display()));
@@ -5691,9 +6216,7 @@ impl App {
                 ui.vertical(|ui| {
                     Self::progress(ui, parsed, theme::level_color(parsed));
                     ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(c.headline()).color(MUTED),
-                    );
+                    ui.label(RichText::new(c.headline()).color(MUTED));
                 });
             });
             ui.add_space(14.0);
@@ -5970,8 +6493,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Показать:").color(MUTED));
             let mut filter_kind = self.events_filter;
-            if Self::tab_button(ui, "⚔", "все", filter_kind.is_none())
-                && filter_kind.is_some()
+            if Self::tab_button(ui, "⚔", "все", filter_kind.is_none()) && filter_kind.is_some()
             {
                 filter_kind = None;
             }
@@ -6164,15 +6686,19 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 for n in &names {
                     let active = *n == picked;
-                    let b = egui::Button::new(
-                        RichText::new(n)
-                            .small()
-                            .color(if active { ACCENT } else { MUTED }),
-                    )
+                    let b = egui::Button::new(RichText::new(n).small().color(if active {
+                        ACCENT
+                    } else {
+                        MUTED
+                    }))
                     .fill(if active { tint(ACCENT, 34) } else { TILE })
                     .stroke(Stroke::new(
                         1.0,
-                        if active { tint(ACCENT, 120) } else { CARD_BORDER },
+                        if active {
+                            tint(ACCENT, 120)
+                        } else {
+                            CARD_BORDER
+                        },
                     ))
                     .corner_radius(R_CTRL);
                     if ui.add(b).clicked() {
@@ -6214,19 +6740,18 @@ impl App {
                     for r in rows.iter().take(400) {
                         let (mark, color, note) = match r.change {
                             sidebyside::Change::Same => ("=", FAINT, String::new()),
-                            sidebyside::Change::Changed => ("~", WARN, format!(
-                                "поля: {}",
-                                r.fields.join(", ")
-                            )),
+                            sidebyside::Change::Changed => {
+                                ("~", WARN, format!("поля: {}", r.fields.join(", ")))
+                            }
                             sidebyside::Change::OnlyFirst => ("−", INFO, "только в первой".into()),
-                            sidebyside::Change::OnlySecond => ("+", GOOD, "только во второй".into()),
+                            sidebyside::Change::OnlySecond => {
+                                ("+", GOOD, "только во второй".into())
+                            }
                         };
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(mark).small().monospace().color(color));
                             ui.add_space(8.0);
-                            ui.label(
-                                RichText::new(&r.key).small().monospace().color(HEADING),
-                            );
+                            ui.label(RichText::new(&r.key).small().monospace().color(HEADING));
                             if !note.is_empty() {
                                 ui.add_space(10.0);
                                 ui.label(RichText::new(note).small().color(color));
@@ -6327,11 +6852,8 @@ impl App {
             ui.add_space(12.0);
             if let Some(delta) = d.coverage_delta {
                 ui.label(
-                    RichText::new(format!(
-                        "Покрытие: {:+.2} процентных пункта",
-                        delta
-                    ))
-                    .color(if delta >= 0.0 { GOOD } else { BAD }),
+                    RichText::new(format!("Покрытие: {:+.2} процентных пункта", delta))
+                        .color(if delta >= 0.0 { GOOD } else { BAD }),
                 );
             }
             if !d.new_types.is_empty() {
@@ -6379,65 +6901,69 @@ impl App {
         // а доля выросших типов отвечает на вопрос «клиент обновился?».
         let td = compare::type_delta(&sa, &sb);
         if !td.appeared.is_empty() || !td.vanished.is_empty() || !td.grew.is_empty() {
-            Self::card(ui, "Что изменилось в типах пакетов", |ui| {
-                ui.label(
-                    RichText::new(
-                        "Появившиеся и исчезнувшие типы — это изменения протокола. \
+            Self::card(
+                ui,
+                "Что изменилось в типах пакетов",
+                |ui| {
+                    ui.label(
+                        RichText::new(
+                            "Появившиеся и исчезнувшие типы — это изменения протокола. \
                          «Вырос» означает: во второй записи такой тип занимает заметно \
                          большую долю, чем в первой.",
-                    )
-                    .small()
-                    .color(MUTED),
-                );
-                ui.add_space(8.0);
-                if !td.appeared.is_empty() {
-                    ui.label(
-                        RichText::new(format!(
-                            "Появились: {}",
-                            td.appeared
-                                .iter()
-                                .map(|t| t.to_string())
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ))
+                        )
                         .small()
-                        .color(INFO),
+                        .color(MUTED),
                     );
-                }
-                if !td.vanished.is_empty() {
-                    ui.label(
-                        RichText::new(format!(
-                            "Исчезли: {}",
-                            td.vanished
-                                .iter()
-                                .map(|t| t.to_string())
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ))
-                        .small()
-                        .color(WARN),
-                    );
-                }
-                for (t, ratio) in td.grew.iter().take(12) {
-                    ui.horizontal(|ui| {
+                    ui.add_space(8.0);
+                    if !td.appeared.is_empty() {
                         ui.label(
-                            RichText::new(format!("тип {}", t))
-                                .small()
-                                .monospace()
-                                .color(ACCENT_2),
+                            RichText::new(format!(
+                                "Появились: {}",
+                                td.appeared
+                                    .iter()
+                                    .map(|t| t.to_string())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ))
+                            .small()
+                            .color(INFO),
                         );
-                        ui.add_space(10.0);
+                    }
+                    if !td.vanished.is_empty() {
                         ui.label(
-                            RichText::new(format!("×{:.1}", ratio))
-                                .small()
-                                .monospace()
-                                .color(GOOD),
+                            RichText::new(format!(
+                                "Исчезли: {}",
+                                td.vanished
+                                    .iter()
+                                    .map(|t| t.to_string())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            ))
+                            .small()
+                            .color(WARN),
                         );
-                        ui.add_space(8.0);
-                        Self::progress(ui, *ratio as f32 / 10.0, GOOD);
-                    });
-                }
-            });
+                    }
+                    for (t, ratio) in td.grew.iter().take(12) {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("тип {}", t))
+                                    .small()
+                                    .monospace()
+                                    .color(ACCENT_2),
+                            );
+                            ui.add_space(10.0);
+                            ui.label(
+                                RichText::new(format!("×{:.1}", ratio))
+                                    .small()
+                                    .monospace()
+                                    .color(GOOD),
+                            );
+                            ui.add_space(8.0);
+                            Self::progress(ui, *ratio as f32 / 10.0, GOOD);
+                        });
+                    }
+                },
+            );
         }
 
         // Две записи рядом: те же таблицы, построчно. Это то, чего не
@@ -6474,7 +7000,10 @@ impl App {
                         ui.add_space(10.0);
                         for c in counts {
                             ui.label(
-                                RichText::new(format!("{}", c)).small().monospace().color(TEXT),
+                                RichText::new(format!("{}", c))
+                                    .small()
+                                    .monospace()
+                                    .color(TEXT),
                             );
                             ui.add_space(12.0);
                         }
@@ -6836,21 +7365,9 @@ impl App {
                         ACCENT,
                     ),
                     (st.players.to_string(), "участников", GOOD),
-                    (
-                        fmt::num(st.merit as u64),
-                        "доблести",
-                        C_GOLD,
-                    ),
-                    (
-                        fmt::num(st.gold as u64),
-                        "золота гильдии",
-                        C_AMBER,
-                    ),
-                    (
-                        fmt::num(st.items as u64),
-                        "предметов",
-                        C_TEAL,
-                    ),
+                    (fmt::num(st.merit as u64), "доблести", C_GOLD),
+                    (fmt::num(st.gold as u64), "золота гильдии", C_AMBER),
+                    (fmt::num(st.items as u64), "предметов", C_TEAL),
                 ];
                 if self.hist_dropped > 0 {
                     tiles.push((
@@ -7078,27 +7595,15 @@ impl App {
                 // Урон может быть на миллиарды — показываем коротко,
                 // точное число есть в таблице и в журнале.
                 let tiles: Vec<(String, &str, Color32)> = vec![
-                    (
-                        fmt::compact(a.outgoing_total),
-                        "исходящий урон",
-                        C_RED,
-                    ),
+                    (fmt::compact(a.outgoing_total), "исходящий урон", C_RED),
                     (out_hits.to_string(), "исходящих ударов", ACCENT),
-                    (
-                        fmt::compact(a.incoming_total),
-                        "входящий урон",
-                        C_ORANGE,
-                    ),
+                    (fmt::compact(a.incoming_total), "входящий урон", C_ORANGE),
                     (in_hits.to_string(), "входящих ударов", WARN),
                     (a.skills.len().to_string(), "навыков", C_VIOLET),
                     (a.targets.len().to_string(), "целей", GOOD),
                     (fmt::num(out_avg), "средний удар", C_GOLD),
                     (fmt::num(a.max_hit), "сильнейший удар", C_ORANGE),
-                    (
-                        a.skill_uses.to_string(),
-                        "применений навыка (c2s)",
-                        C_TEAL,
-                    ),
+                    (a.skill_uses.to_string(), "применений навыка (c2s)", C_TEAL),
                 ];
                 let refs: Vec<(&str, &str, Color32)> = tiles
                     .iter()
@@ -7209,7 +7714,10 @@ impl App {
                 // оставлять пустые подписи в таблице.
                 for (fit, what) in [
                     (Self::skills_fit(&a, &self.skill_names), "навыков"),
-                    (Self::monsters_fit(&a, &self.wids, &self.monsters), "монстров"),
+                    (
+                        Self::monsters_fit(&a, &self.wids, &self.monsters),
+                        "монстров",
+                    ),
                 ] {
                     if let Some(hint) = fit.hint(what) {
                         ui.label(RichText::new(hint).small().color(WARN));
@@ -7372,11 +7880,10 @@ impl App {
                 if ui.button("из записей").clicked() {
                     self.chat_path = chat::find_in_sessions().to_string_lossy().into_owned();
                 }
-                let b = egui::Button::new(
-                    RichText::new("Загрузить").strong().color(theme::ON_COLOR),
-                )
-                .fill(ACCENT)
-                .corner_radius(R_CTRL);
+                let b =
+                    egui::Button::new(RichText::new("Загрузить").strong().color(theme::ON_COLOR))
+                        .fill(ACCENT)
+                        .corner_radius(R_CTRL);
                 if ui.add_enabled(!self.chat_path.is_empty(), b).clicked() {
                     let p = PathBuf::from(&self.chat_path);
                     self.load_chat(&p);
@@ -7398,8 +7905,21 @@ impl App {
         }
 
         let total = self.chat.as_ref().map(|l| l.messages.len()).unwrap_or(0);
-        let text_count = self.chat.as_ref().map(|l| l.count("1", "все")).unwrap_or(0);
-        let other_count = self.chat.as_ref().map(|l| l.count("8", "все")).unwrap_or(0);
+        let text_count = self
+            .chat
+            .as_ref()
+            .map(|l| l.count("реплика игрока", "все"))
+            .unwrap_or(0);
+        let short_count = self
+            .chat
+            .as_ref()
+            .map(|l| l.count("короткая реплика", "все"))
+            .unwrap_or(0);
+        let system_count = self
+            .chat
+            .as_ref()
+            .map(|l| l.count("системное сообщение", "все"))
+            .unwrap_or(0);
         let kinds = self.chat.as_ref().map(|l| l.kinds()).unwrap_or_default();
         let pairs = self.chat.as_ref().map(|l| l.channels()).unwrap_or_default();
         let aliases = self.chat_aliases.clone();
@@ -7420,12 +7940,12 @@ impl App {
                     .selected_text(if picked == "все" {
                         "все".to_string()
                     } else {
-                        format!("тип {}", picked)
+                        picked.clone()
                     })
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut picked, "все".to_string(), "все");
                         for k in &kinds {
-                            ui.selectable_value(&mut picked, k.clone(), format!("тип {}", k));
+                            ui.selectable_value(&mut picked, k.clone(), k);
                         }
                     });
                 if picked != self.chat_kind {
@@ -7473,21 +7993,32 @@ impl App {
                 );
                 ui.checkbox(&mut self.chat_show_markup, "показывать разметку / PUA")
                     .on_hover_text("Без этой галки служебные теги и PUA-коды скрыты.");
-                ui.checkbox(&mut self.chat_table, "таблица");
+                ui.checkbox(&mut self.chat_table, "лента под таблицей");
             });
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui| {
                 Self::pill(ui, &format!("всего {}", total), ACCENT);
-                Self::pill(ui, &format!("тип 1: {}", text_count), GOOD);
-                Self::pill(ui, &format!("тип 8: {}", other_count), WARN);
+                Self::pill(ui, &format!("реплики игроков: {}", text_count), GOOD);
+                Self::pill(ui, &format!("короткие: {}", short_count), INFO);
+                Self::pill(ui, &format!("системные: {}", system_count), WARN);
                 ui.label(
                     RichText::new(
-                        "Названия каналов из локализации не привязаны к числовым ID — поэтому они помечены [неизв.].",
+                        "Канал 0 — мировой чат, 3 — клановый (предположительно). Остальные названия можно \
+                         задать в PWtool\\Отчёты\\chat_channels.csv.",
                     )
                     .small()
                     .color(MUTED),
                 );
             });
+            ui.label(
+                RichText::new(
+                    "Системные сообщения распознаются по известному формату пакета. Выпадение предметов \
+                     может передаваться другим форматом: отсутствие такой строки здесь не доказывает, \
+                     что сообщение не попало в исходный трафик.",
+                )
+                .small()
+                .color(MUTED),
+            );
         });
 
         let after = (
@@ -7501,7 +8032,23 @@ impl App {
         }
 
         let indices = self.chat_indices();
-        if !self.chat_table {
+        // Таблица — основной вид: по ней сразу видно, кто, когда и в каком
+        // канале написал. Лента идёт ниже как дополнительный вид.
+        Self::card(ui, "Таблица чата", |ui| {
+            if let Some(m) = Self::grid_settings_panel(
+                ui,
+                &mut self.chat_grid,
+                "grid_chat",
+                &mut self.chat_grid_settings,
+                &workspace::table_layout_file(),
+            ) {
+                self.say(m);
+            }
+            ui.add_space(8.0);
+            Self::show_grid(ui, &mut self.chat_grid, "grid_chat");
+        });
+
+        if self.chat_table {
             Self::card(ui, "Лента", |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(format!("показано: {}", indices.len())).color(MUTED));
@@ -7576,20 +8123,6 @@ impl App {
                 if let Some(i) = clicked {
                     self.chat_sel = Some(i);
                 }
-            });
-        } else {
-            Self::card(ui, "Таблица чата", |ui| {
-                if let Some(m) = Self::grid_settings_panel(
-                    ui,
-                    &mut self.chat_grid,
-                    "grid_chat",
-                    &mut self.chat_grid_settings,
-                    &workspace::table_layout_file(),
-                ) {
-                    self.say(m);
-                }
-                ui.add_space(8.0);
-                Self::show_grid(ui, &mut self.chat_grid, "grid_chat");
             });
         }
 
@@ -7666,18 +8199,29 @@ impl App {
             ui,
             "◈",
             "База",
-            "Постоянная база PWtool: всё, что собрано из записей. У каждого значения \
-             видно, из какого пакета и по какому смещению оно получено.",
+            "Накопительная база персонажей из клана, поля зрения, чата и снимков клиента. \
+             Несопоставленные имена не получают выдуманный ID.",
         );
 
         // База могла не открыться: SQLite может отсутствовать в системе.
-        let (path, counts) = match self.base_store.as_ref() {
+        let (path, counts, catalog_counts, catalog_error) = match self.base_store.as_ref() {
             Some(store) => {
                 let c = store.counts().unwrap_or((0, 0, 0, 0, 0));
-                (store.path().display().to_string(), Some(c))
+                match store.catalog_counts() {
+                    Ok(catalogs) => (
+                        store.path().display().to_string(),
+                        Some(c),
+                        Some(catalogs),
+                        None,
+                    ),
+                    Err(e) => (store.path().display().to_string(), Some(c), None, Some(e)),
+                }
             }
-            None => (String::new(), None),
+            None => (String::new(), None, None, None),
         };
+        if let Some(e) = catalog_error {
+            self.say(format!("не удалось прочитать справочники: {}", e));
+        }
 
         let mut rebuild = false;
         let mut reload = false;
@@ -7703,13 +8247,30 @@ impl App {
                 let n_facts = facts.to_string();
                 let n_obs = obs.to_string();
                 let n_sess = sessions.to_string();
-                let refs: Vec<(&str, &str, Color32)> = vec![
+                let mut refs: Vec<(&str, &str, Color32)> = vec![
                     (n_char.as_str(), "персонажей", ACCENT),
                     (n_guild.as_str(), "гильдий", GOOD),
                     (n_facts.as_str(), "фактов", WARN),
                     (n_obs.as_str(), "наблюдений", ACCENT),
                     (n_sess.as_str(), "записей", MUTED),
                 ];
+                let catalog_numbers =
+                    catalog_counts.map(|(skills, skill_strings, skill_names, monsters)| {
+                        [
+                            skills.to_string(),
+                            skill_strings.to_string(),
+                            skill_names.to_string(),
+                            monsters.to_string(),
+                        ]
+                    });
+                if let Some(numbers) = catalog_numbers.as_ref() {
+                    refs.extend([
+                        (numbers[0].as_str(), "умений", ACCENT),
+                        (numbers[1].as_str(), "строк локализации", MUTED),
+                        (numbers[2].as_str(), "подписей умений", WARN),
+                        (numbers[3].as_str(), "монстров", GOOD),
+                    ]);
+                }
                 Self::tiles_row(ui, &refs);
                 ui.add_space(6.0);
             }
@@ -7718,7 +8279,14 @@ impl App {
             });
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
-                if ui.button("пересобрать").clicked() {
+                if ui
+                    .button("пересобрать")
+                    .on_hover_text(
+                        "Заново собрать сводные данные из всех сохранённых записей и снимков. \
+                         Записи и каталоги не удаляются.",
+                    )
+                    .clicked()
+                {
                     rebuild = true;
                 }
                 if ui.button("обновить").clicked() {
@@ -7731,8 +8299,8 @@ impl App {
             ui.add_space(4.0);
             ui.label(
                 RichText::new(
-                    "Пересборка проходит по всем записям заново: база не растёт от \
-                     повторов, а собирается с нуля.",
+                    "Заново формируются персонажи, гильдии и наблюдения. Исходные записи, \
+                     каталоги умений и монстров и исключённые ID сохраняются.",
                 )
                 .small()
                 .color(MUTED),
@@ -7767,6 +8335,114 @@ impl App {
             }
         }
 
+        let mut pick_merge_databases = false;
+        let mut pick_merge_records = false;
+        let mut pick_merge_destination = false;
+        let mut start_merge = false;
+        let mut open_merge_result = false;
+        Self::card(ui, "Объединить базы игроков", |ui| {
+            ui.label(
+                RichText::new(
+                    "Выберите базы pwtool.db и/или папки записей. Источники останутся без изменений; \
+                     можно выбрать отдельные записи или папку с ними. Будет создана отдельная \
+                     объединённая база с отчётом о конфликтах.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .button(format!("базы SQLite · {}", self.merge_database_files.len()))
+                    .clicked()
+                {
+                    pick_merge_databases = true;
+                }
+                if ui
+                    .button(format!("папки записей · {}", self.merge_record_dirs.len()))
+                    .clicked()
+                {
+                    pick_merge_records = true;
+                }
+                if !self.merge_database_files.is_empty()
+                    && ui.small_button("очистить базы").clicked()
+                {
+                    self.merge_database_files.clear();
+                }
+                if !self.merge_record_dirs.is_empty() && ui.small_button("очистить папки").clicked()
+                {
+                    self.merge_record_dirs.clear();
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(format!("Результат: {}", self.merge_output_parent.display()))
+                        .small()
+                        .color(MUTED),
+                );
+                if ui.button("выбрать папку результата").clicked() {
+                    pick_merge_destination = true;
+                }
+            });
+            ui.add_space(4.0);
+            let has_sources =
+                !self.merge_database_files.is_empty() || !self.merge_record_dirs.is_empty();
+            if ui
+                .add_enabled(
+                    has_sources && counts.is_some(),
+                    egui::Button::new("создать объединённую базу"),
+                )
+                .clicked()
+            {
+                start_merge = true;
+            }
+            if let Some((output_dir, report_path, summary)) = &self.merge_result {
+                ui.separator();
+                ui.label(RichText::new("Последний результат").color(GOOD));
+                ui.label(RichText::new(output_dir.display().to_string()).small());
+                ui.label(RichText::new(summary).small().color(MUTED));
+                ui.label(RichText::new(report_path).small().color(MUTED));
+                if ui.button("открыть папку результата").clicked() {
+                    open_merge_result = true;
+                }
+            }
+        });
+        if open_merge_result {
+            if let Some((output_dir, _, _)) = &self.merge_result {
+                match actions::open_folder(output_dir) {
+                    Ok(()) => self.say("открыта папка объединённой базы"),
+                    Err(error) => self.say(format!("не удалось открыть папку: {}", error)),
+                }
+            }
+        }
+        if pick_merge_databases {
+            if let Some(paths) = rfd::FileDialog::new()
+                .add_filter("Базы SQLite", &["db"])
+                .pick_files()
+            {
+                self.merge_database_files = paths;
+            }
+        }
+        if pick_merge_records {
+            if let Some(paths) = rfd::FileDialog::new().pick_folders() {
+                self.merge_record_dirs = paths;
+            }
+        }
+        if pick_merge_destination {
+            let dialog = rfd::FileDialog::new();
+            let dialog = if self.merge_output_parent.is_dir() {
+                dialog.set_directory(&self.merge_output_parent)
+            } else {
+                dialog
+            };
+            if let Some(path) = dialog.pick_folder() {
+                self.merge_output_parent = path;
+            }
+        }
+        if start_merge {
+            self.start_database_merge();
+        }
+
         // Что показать.
         let mut view = self.base_view;
         Self::card(ui, "Что показать", |ui| {
@@ -7774,19 +8450,26 @@ impl App {
                 for v in [
                     BaseView::Observations,
                     BaseView::Characters,
+                    BaseView::WeeklyMerit,
+                    BaseView::WeeklyUnity,
+                    BaseView::Candidates,
                     BaseView::Guilds,
                     BaseView::Facts,
                 ] {
                     let active = view == v;
-                    let b = egui::Button::new(
-                        RichText::new(v.title())
-                            .small()
-                            .color(if active { ACCENT } else { MUTED }),
-                    )
+                    let b = egui::Button::new(RichText::new(v.title()).small().color(if active {
+                        ACCENT
+                    } else {
+                        MUTED
+                    }))
                     .fill(if active { tint(ACCENT, 34) } else { TILE })
                     .stroke(Stroke::new(
                         1.0,
-                        if active { tint(ACCENT, 120) } else { CARD_BORDER },
+                        if active {
+                            tint(ACCENT, 120)
+                        } else {
+                            CARD_BORDER
+                        },
                     ))
                     .corner_radius(R_CTRL);
                     if ui.add(b).clicked() {
@@ -7819,27 +8502,135 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
-                        "Поиск идёт по наблюдениям: показывает запись, парсер, пакет и \
-                         смещение, где значение лежит в потоке.",
+                        "Наблюдения хранят каждое поле отдельной строкой вместе с пакетом и \
+                         смещением-источником. Это журнал происхождения, а не сводная таблица.",
                     )
                     .small()
                     .color(MUTED),
                 );
+                if ui.button("показать персонажей одной строкой").clicked()
+                {
+                    view = BaseView::Characters;
+                }
             });
             if run {
                 self.base_searched = true;
             }
         }
+        self.base_view = view;
+
+        let weekly_result: Result<Vec<db::WeeklyMeritRow>, String> =
+            if view == BaseView::WeeklyMerit {
+                match self.base_store.as_ref() {
+                    Some(store) => db::weekly_merit(store),
+                    None => Err("Постоянная база не открыта.".into()),
+                }
+            } else {
+                Ok(Vec::new())
+            };
+        let unity_result: Result<Vec<db::WeeklyGuildUnityRow>, String> =
+            if view == BaseView::WeeklyUnity {
+                match self.base_store.as_ref() {
+                    Some(store) => db::weekly_guild_unity(store),
+                    None => Err("Постоянная база не открыта.".into()),
+                }
+            } else {
+                Ok(Vec::new())
+            };
+        let week_dates_result: Result<Vec<i64>, String> = match view {
+            BaseView::WeeklyMerit => weekly_result
+                .as_ref()
+                .map(|rows| rows.iter().map(|row| row.week_start_day).collect())
+                .map_err(|error| error.clone()),
+            BaseView::WeeklyUnity => unity_result
+                .as_ref()
+                .map(|rows| rows.iter().map(|row| row.week_start_day).collect())
+                .map_err(|error| error.clone()),
+            _ => Ok(Vec::new()),
+        };
+        if matches!(view, BaseView::WeeklyMerit | BaseView::WeeklyUnity) {
+            match week_dates_result.as_ref() {
+                Ok(weeks) => {
+                    let current_day = {
+                        let (year, month, day, _, _, _) =
+                            crate::time::parts(crate::time::now_unix());
+                        crate::time::days_from_civil(year, month, day)
+                    };
+                    let default_week = weeks
+                        .iter()
+                        .copied()
+                        .max()
+                        .unwrap_or_else(|| week_start_day(current_day));
+                    let mut selected_week = self.base_week_start_day.unwrap_or(default_week);
+                    Self::card(ui, "Период", |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("← Неделя").clicked() {
+                                selected_week -= 7;
+                            }
+                            ui.label(
+                                RichText::new(week_label(selected_week))
+                                    .strong()
+                                    .color(ACCENT),
+                            );
+                            if ui.button("Неделя →").clicked() {
+                                selected_week += 7;
+                            }
+                        });
+                        let explanation = if view == BaseView::WeeklyUnity {
+                            "Рейтинг за неделю с понедельника по воскресенье; показано \
+                             последнее записанное значение каждого дня."
+                        } else {
+                            "Неделя начинается в понедельник. Начальное значение — 0; \
+                             в ячейках показано последнее наблюдение за день."
+                        };
+                        ui.label(RichText::new(explanation).small().color(MUTED));
+                    });
+                    self.base_week_start_day = Some(selected_week);
+                }
+                Err(error) => {
+                    let metric = if view == BaseView::WeeklyUnity {
+                        "рейтинга единства"
+                    } else {
+                        "недельной доблести"
+                    };
+                    ui.colored_label(
+                        Color32::LIGHT_RED,
+                        format!("Не удалось загрузить {metric}: {error}"),
+                    );
+                }
+            }
+        }
 
         // Содержимое выбранного вида.
-        let (header, rows, keys) = self.base_table(view);
+        let weekly_rows = weekly_result.as_ref().map(Vec::as_slice).unwrap_or(&[]);
+        let unity_rows = unity_result.as_ref().map(Vec::as_slice).unwrap_or(&[]);
+        let mut table_error = weekly_result.is_err() || unity_result.is_err();
+        let (header, rows, keys) = match self.base_table(view, weekly_rows, unity_rows) {
+            Ok(table) => table,
+            Err(error) => {
+                table_error = true;
+                ui.colored_label(
+                    Color32::LIGHT_RED,
+                    format!("Не удалось загрузить таблицу базы: {error}"),
+                );
+                (Vec::new(), Vec::new(), Vec::new())
+            }
+        };
         self.base_keys = keys;
         self.base_grid.set_rows(header, rows);
         if self.base_grid.rows.is_empty() {
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new("В базе пока нет данных этого вида.").small().color(MUTED),
-            );
+            if !table_error {
+                ui.add_space(6.0);
+                let empty_message = match view {
+                    BaseView::WeeklyUnity => {
+                        "Недельных наблюдений пока нет. Пересоберите базу, чтобы загрузить \
+                         рейтинг из уже разобранных таблиц гильдий."
+                    }
+                    BaseView::WeeklyMerit => "В этой неделе пока нет записей доблести.",
+                    _ => "В базе пока нет данных этого вида.",
+                };
+                ui.label(RichText::new(empty_message).small().color(MUTED));
+            }
         } else {
             ui.add_space(10.0);
             Self::show_grid(ui, &mut self.base_grid, "base_grid");
@@ -7850,8 +8641,7 @@ impl App {
             // Выделение — это индекс исходной строки (до фильтра и
             // сортировки), и `base_keys` записан в том же порядке,
             // поэтому ключ достаётся верно при любом виде таблицы.
-            let picked =
-                crate::gridlogic::selected_key(&self.base_keys, self.base_grid.selected);
+            let picked = crate::gridlogic::selected_key(&self.base_keys, self.base_grid.selected);
             if let Some((entity, key)) = picked {
                 let hist = self
                     .base_store
@@ -7861,26 +8651,21 @@ impl App {
                 ui.add_space(10.0);
                 Self::card(ui, "История объекта", |ui| {
                     ui.label(
-                        RichText::new(format!(
-                            "{}:{} — наблюдений: {}",
-                            entity,
-                            key,
-                            hist.len()
-                        ))
-                        .small()
-                        .color(MUTED),
+                        RichText::new(format!("{}:{} — наблюдений: {}", entity, key, hist.len()))
+                            .small()
+                            .color(MUTED),
                     );
                     ui.add_space(6.0);
                     if hist.is_empty() {
                         ui.label(
-                            RichText::new("По этому объекту наблюдений нет.").small().color(MUTED),
+                            RichText::new("По этому объекту наблюдений нет.")
+                                .small()
+                                .color(MUTED),
                         );
                     }
                     for r in hist.iter().take(60) {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(
-                                RichText::new(&r.observation.field).small().color(ACCENT),
-                            );
+                            ui.label(RichText::new(&r.observation.field).small().color(ACCENT));
                             ui.label(RichText::new(&r.observation.value).small());
                             ui.label(RichText::new(&r.session).small().color(MUTED));
                             ui.label(RichText::new(&r.path).small().color(FAINT));
@@ -7902,14 +8687,21 @@ impl App {
     ///
     /// Ключи идут в том же порядке, что и строки: по выбранной строке
     /// можно показать всю историю объекта.
-    fn base_table(&self, view: BaseView) -> (Vec<String>, Vec<Vec<String>>, Vec<(String, String)>) {
+    fn base_table(
+        &self,
+        view: BaseView,
+        weekly_rows: &[db::WeeklyMeritRow],
+        unity_rows: &[db::WeeklyGuildUnityRow],
+    ) -> Result<(Vec<String>, Vec<Vec<String>>, Vec<(String, String)>), String> {
         let Some(store) = self.base_store.as_ref() else {
-            return (Vec::new(), Vec::new(), Vec::new());
+            return Ok((Vec::new(), Vec::new(), Vec::new()));
         };
-        match view {
+        let table = match view {
             BaseView::Observations => {
                 let rows = if !self.base_query.trim().is_empty() && self.base_searched {
-                    store.search_value(self.base_query.trim(), 2000).unwrap_or_default()
+                    store
+                        .search_value(self.base_query.trim(), 2000)
+                        .unwrap_or_default()
                 } else {
                     store.observations_all(2000).unwrap_or_default()
                 };
@@ -7940,7 +8732,7 @@ impl App {
                         vec![
                             format!("{}:{}", o.entity, o.entity_key),
                             o.field.clone(),
-                            o.value.clone(),
+                            observation_display_value(o),
                             o.parser.clone(),
                             o.stream.clone(),
                             o.packet_id
@@ -7960,7 +8752,21 @@ impl App {
                 (header, data, keys)
             }
             BaseView::Characters => {
-                let map = store.characters().unwrap_or_default();
+                let map = store.characters()?;
+                let nickname_history = store.character_nickname_history()?;
+                let fields = store.character_field_values()?;
+                let candidates = store.character_candidates()?;
+                let mut profiles = BTreeMap::<u32, BTreeMap<String, Vec<String>>>::new();
+                for field in fields {
+                    let values = profiles
+                        .entry(field.character_id)
+                        .or_default()
+                        .entry(field.field)
+                        .or_default();
+                    if values.last() != Some(&field.value) {
+                        values.push(field.value);
+                    }
+                }
                 let header = vec![
                     "id".into(),
                     "никнейм".into(),
@@ -7969,31 +8775,227 @@ impl App {
                     "уровень".into(),
                     "должность".into(),
                     "доблесть".into(),
+                    "история никнеймов".into(),
+                    "история класса".into(),
+                    "история клана".into(),
+                    "HP".into(),
+                    "макс. HP".into(),
+                    "защита".into(),
+                    "маг. защита".into(),
+                    "ПА".into(),
+                    "ПЗ".into(),
+                    "другие показатели".into(),
                     "записей".into(),
+                    "сопоставление ID".into(),
                 ];
-                let data = map
-                    .values()
-                    .map(|c| {
-                        vec![
-                            c.id.to_string(),
-                            c.nickname.clone(),
-                            c.class.clone(),
-                            c.clan.clone(),
-                            c.level.clone(),
-                            c.post.clone(),
-                            c.merit.clone(),
-                            c.seen.to_string(),
-                        ]
+                let mut data = Vec::new();
+                let mut keys = Vec::new();
+                for character in map.values() {
+                    let profile = profiles.get(&character.id);
+                    let empty_profile = BTreeMap::new();
+                    let profile = profile.unwrap_or(&empty_profile);
+                    let nickname = profile_latest(profile, &["Никнейм"])
+                        .filter(|value| !value.is_empty())
+                        .unwrap_or_else(|| character.nickname.clone());
+                    let class = profile_latest(profile, &["Класс"])
+                        .filter(|value| !value.is_empty())
+                        .unwrap_or_else(|| character.class.clone());
+                    let clan = profile_latest(profile, &["Клан"])
+                        .filter(|value| !value.is_empty())
+                        .unwrap_or_else(|| character.clan.clone());
+                    let level = profile_latest(profile, &["Уровень"])
+                        .filter(|value| !value.is_empty())
+                        .unwrap_or_else(|| character.level.clone());
+                    let post = profile_latest(profile, &["Должность"])
+                        .filter(|value| !value.is_empty())
+                        .unwrap_or_else(|| character.post.clone());
+                    let merit = profile_latest(profile, &["Доблесть"])
+                        .filter(|value| !value.is_empty())
+                        .unwrap_or_else(|| character.merit.clone());
+                    let nicknames = nickname_history
+                        .get(&character.id)
+                        .into_iter()
+                        .flatten()
+                        .filter(|value| *value != &nickname)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    data.push(vec![
+                        character.id.to_string(),
+                        nickname.clone(),
+                        class.clone(),
+                        clan.clone(),
+                        level,
+                        post,
+                        merit,
+                        nicknames,
+                        profile_history(profile, &["Класс"], &class),
+                        profile_history(profile, &["Клан"], &clan),
+                        profile_metric(profile, &["HP", "Здоровье"]),
+                        profile_metric(profile, &["Макс. HP", "Макс HP"]),
+                        profile_metric(profile, &["Защита", "Физ. защита", "Физическая защита"]),
+                        profile_metric(
+                            profile,
+                            &["Маг. защита", "Магическая защита", "Маг.Защита"],
+                        ),
+                        profile_metric(profile, &["ПА"]),
+                        profile_metric(profile, &["ПЗ"]),
+                        profile_other_metrics(profile),
+                        character.seen.to_string(),
+                        "игровой ID подтверждён".into(),
+                    ]);
+                    keys.push(("character".into(), character.id.to_string()));
+                }
+                for (name, sources, sessions) in candidates {
+                    data.push(vec![
+                        "не установлен".into(),
+                        name.clone(),
+                        "—".into(),
+                        "—".into(),
+                        "—".into(),
+                        "—".into(),
+                        "—".into(),
+                        "—".into(),
+                        "—".into(),
+                        "—".into(),
+                        "—".into(),
+                        "—".into(),
+                        "—".into(),
+                        "—".into(),
+                        "—".into(),
+                        "—".into(),
+                        "—".into(),
+                        sessions.to_string(),
+                        format!("ID не определён; источники: {sources}"),
+                    ]);
+                    keys.push(("character_candidate".into(), name));
+                }
+                (header, data, keys)
+            }
+            BaseView::WeeklyMerit => {
+                let selected_week = self.base_week_start_day.unwrap_or_else(|| {
+                    let (year, month, day, _, _, _) = crate::time::parts(crate::time::now_unix());
+                    week_start_day(crate::time::days_from_civil(year, month, day))
+                });
+                let header = vec![
+                    "id".into(),
+                    "никнейм".into(),
+                    "старт недели".into(),
+                    "пн".into(),
+                    "вт".into(),
+                    "ср".into(),
+                    "чт".into(),
+                    "пт".into(),
+                    "сб".into(),
+                    "вс".into(),
+                    "последнее значение".into(),
+                    "прирост от 0".into(),
+                ];
+                let rows: Vec<_> = weekly_rows
+                    .iter()
+                    .filter(|row| row.week_start_day == selected_week)
+                    .collect();
+                let data = rows
+                    .iter()
+                    .map(|row| {
+                        let latest = row.daily.iter().rev().find_map(|value| *value);
+                        let mut values = vec![
+                            row.character_id.to_string(),
+                            row.nickname.clone(),
+                            "0".into(),
+                        ];
+                        values.extend(row.daily.iter().map(|value| {
+                            value.map(|n| n.to_string()).unwrap_or_else(|| "—".into())
+                        }));
+                        values.push(
+                            latest
+                                .map(|value| value.to_string())
+                                .unwrap_or_else(|| "—".into()),
+                        );
+                        values.push(
+                            latest
+                                .map(|value| value.to_string())
+                                .unwrap_or_else(|| "0".into()),
+                        );
+                        values
                     })
                     .collect();
-                (header, data, Vec::new())
+                let keys = rows
+                    .iter()
+                    .map(|row| ("character".into(), row.character_id.to_string()))
+                    .collect();
+                (header, data, keys)
+            }
+            BaseView::WeeklyUnity => {
+                let selected_week = self.base_week_start_day.unwrap_or_else(|| {
+                    let (year, month, day, _, _, _) = crate::time::parts(crate::time::now_unix());
+                    week_start_day(crate::time::days_from_civil(year, month, day))
+                });
+                let header = vec![
+                    "id гильдии".into(),
+                    "гильдия".into(),
+                    "пн".into(),
+                    "вт".into(),
+                    "ср".into(),
+                    "чт".into(),
+                    "пт".into(),
+                    "сб".into(),
+                    "вс".into(),
+                    "последнее значение недели".into(),
+                ];
+                let rows: Vec<_> = unity_rows
+                    .iter()
+                    .filter(|row| row.week_start_day == selected_week)
+                    .collect();
+                let data = rows
+                    .iter()
+                    .map(|row| {
+                        let latest = row.daily.iter().rev().find_map(|value| *value);
+                        let mut values = vec![row.guild_id.to_string(), row.guild_name.clone()];
+                        values.extend(row.daily.iter().map(|value| {
+                            value.map(|n| n.to_string()).unwrap_or_else(|| "—".into())
+                        }));
+                        values.push(
+                            latest
+                                .map(|value| value.to_string())
+                                .unwrap_or_else(|| "—".into()),
+                        );
+                        values
+                    })
+                    .collect();
+                let keys = rows
+                    .iter()
+                    .map(|row| ("guild".into(), row.guild_id.to_string()))
+                    .collect();
+                (header, data, keys)
+            }
+            BaseView::Candidates => {
+                let candidates = store.character_candidates().unwrap_or_default();
+                let header = vec!["имя".into(), "источники".into(), "записей".into()];
+                let data: Vec<Vec<String>> = candidates
+                    .iter()
+                    .map(|(name, sources, sessions)| {
+                        vec![name.clone(), sources.clone(), sessions.to_string()]
+                    })
+                    .collect();
+                let keys = candidates
+                    .iter()
+                    .map(|(name, _, _)| ("character_candidate".into(), name.clone()))
+                    .collect();
+                (header, data, keys)
             }
             BaseView::Guilds => {
-                let map = store.guilds().unwrap_or_default();
+                let map = store.guilds()?;
+                let observations = store.guild_unity_observations()?;
+                let mut unity_ratings = BTreeMap::new();
+                for observation in observations {
+                    unity_ratings.insert(observation.guild_id, observation.value);
+                }
                 let header = vec![
                     "id".into(),
                     "название".into(),
                     "участников".into(),
+                    "рейтинг единства (последняя запись)".into(),
                     "записей".into(),
                 ];
                 let data = map
@@ -8003,11 +9005,19 @@ impl App {
                             g.id.to_string(),
                             g.name.clone(),
                             g.members.clone(),
+                            unity_ratings
+                                .get(&g.id)
+                                .cloned()
+                                .unwrap_or_else(|| "—".into()),
                             g.seen.to_string(),
                         ]
                     })
                     .collect();
-                (header, data, Vec::new())
+                let keys = map
+                    .values()
+                    .map(|guild| ("guild".into(), guild.id.to_string()))
+                    .collect();
+                (header, data, keys)
             }
             BaseView::Facts => {
                 let map = store.facts().unwrap_or_default();
@@ -8032,7 +9042,8 @@ impl App {
                     .collect();
                 (header, data, Vec::new())
             }
-        }
+        };
+        Ok(table)
     }
 
     /// Логи игрового клиента: журналы `element\logs` и бои `userdata\FightStat`.
@@ -8068,7 +9079,11 @@ impl App {
             ui.horizontal_wrapped(|ui| {
                 Self::pill(ui, "только чтение", GOOD);
                 ui.label(RichText::new(dir.element.display().to_string()).color(HEADING));
-                ui.label(RichText::new(format!("({})", dir.origin)).small().color(MUTED));
+                ui.label(
+                    RichText::new(format!("({})", dir.origin))
+                        .small()
+                        .color(MUTED),
+                );
             });
             ui.add_space(4.0);
             ui.horizontal_wrapped(|ui| {
@@ -8127,7 +9142,8 @@ impl App {
                 let w = (ui.available_width() - 240.0).max(120.0);
                 ui.add_sized(
                     [w, 24.0],
-                    egui::TextEdit::singleline(&mut self.client.filter).hint_text("фильтр по строке"),
+                    egui::TextEdit::singleline(&mut self.client.filter)
+                        .hint_text("фильтр по строке"),
                 );
                 if ui.button("сбросить").clicked() {
                     self.client.filter.clear();
@@ -8223,53 +9239,57 @@ impl App {
             );
             let rest = log.rest_lines;
 
-            let card_msg = Self::card(ui, &format!("Содержимое: {}", source_title), |ui| {
-                let mut snap = false;
-                let mut exp = false;
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("сделать снимок").clicked() {
-                        snap = true;
+            let card_msg = Self::card(
+                ui,
+                &format!("Содержимое: {}", source_title),
+                |ui| {
+                    let mut snap = false;
+                    let mut exp = false;
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("сделать снимок").clicked() {
+                            snap = true;
+                        }
+                        if ui.button("в список разборов (CSV)").clicked() {
+                            exp = true;
+                        }
+                        ui.label(RichText::new(&info).small().color(MUTED));
+                    });
+                    if snap {
+                        snapshot = true;
                     }
-                    if ui.button("в список разборов (CSV)").clicked() {
-                        exp = true;
+                    if exp {
+                        export = true;
                     }
-                    ui.label(RichText::new(&info).small().color(MUTED));
-                });
-                if snap {
-                    snapshot = true;
-                }
-                if exp {
-                    export = true;
-                }
-                ui.add_space(4.0);
-                ui.label(RichText::new(&summary).color(ACCENT));
-                ui.add_space(4.0);
-                let msg = Self::grid_settings_panel(
-                    ui,
-                    &mut self.client_grid,
-                    "grid_clientlogs",
-                    &mut self.client_grid_settings,
-                    &workspace::table_layout_file(),
-                );
-                Self::show_grid(ui, &mut self.client_grid, "grid_clientlogs");
-                ui.collapsing(
-                    format!("Не разобрано строк: {} (вклад других игроков и т.п.)", rest),
-                    |ui| {
-                        let mut raw = raw.clone();
-                        egui::ScrollArea::vertical()
-                            .max_height(200.0)
-                            .show(ui, |ui| {
-                                ui.add(
-                                    egui::TextEdit::multiline(&mut raw)
-                                        .desired_rows(10)
-                                        .clip_text(true)
-                                        .interactive(false),
-                                );
-                            });
-                    },
-                );
-                msg
-            });
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(&summary).color(ACCENT));
+                    ui.add_space(4.0);
+                    let msg = Self::grid_settings_panel(
+                        ui,
+                        &mut self.client_grid,
+                        "grid_clientlogs",
+                        &mut self.client_grid_settings,
+                        &workspace::table_layout_file(),
+                    );
+                    Self::show_grid(ui, &mut self.client_grid, "grid_clientlogs");
+                    ui.collapsing(
+                        format!("Не разобрано строк: {} (вклад других игроков и т.п.)", rest),
+                        |ui| {
+                            let mut raw = raw.clone();
+                            egui::ScrollArea::vertical()
+                                .max_height(200.0)
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut raw)
+                                            .desired_rows(10)
+                                            .clip_text(true)
+                                            .interactive(false),
+                                    );
+                                });
+                        },
+                    );
+                    msg
+                },
+            );
             if let Some(m) = card_msg {
                 self.say(m);
             }
@@ -8277,40 +9297,44 @@ impl App {
             let shown_text = visible_text.clone();
             let total = visible_total;
             let cut = visible_cut;
-            Self::card(ui, &format!("Содержимое: {}", source_title), |ui| {
-                let mut snap = false;
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("сделать снимок").clicked() {
-                        snap = true;
-                    }
-                    ui.label(RichText::new(&info).small().color(MUTED));
-                });
-                if snap {
-                    snapshot = true;
-                }
-                if cut {
-                    ui.label(
-                        RichText::new(format!(
-                            "показаны последние {} строк из {}",
-                            total, total
-                        ))
-                        .small()
-                        .color(MUTED),
-                    );
-                }
-                let mut shown = shown_text.clone();
-                ui.add_space(2.0);
-                egui::ScrollArea::vertical()
-                    .max_height(460.0)
-                    .show(ui, |ui| {
-                        ui.add(
-                            egui::TextEdit::multiline(&mut shown)
-                                .desired_rows(22)
-                                .clip_text(true)
-                                .interactive(false),
-                        );
+            Self::card(
+                ui,
+                &format!("Содержимое: {}", source_title),
+                |ui| {
+                    let mut snap = false;
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("сделать снимок").clicked() {
+                            snap = true;
+                        }
+                        ui.label(RichText::new(&info).small().color(MUTED));
                     });
-            });
+                    if snap {
+                        snapshot = true;
+                    }
+                    if cut {
+                        ui.label(
+                            RichText::new(format!(
+                                "показаны последние {} строк из {}",
+                                total, total
+                            ))
+                            .small()
+                            .color(MUTED),
+                        );
+                    }
+                    let mut shown = shown_text.clone();
+                    ui.add_space(2.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(460.0)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::TextEdit::multiline(&mut shown)
+                                    .desired_rows(22)
+                                    .clip_text(true)
+                                    .interactive(false),
+                            );
+                        });
+                },
+            );
         }
 
         if refresh {
@@ -8342,19 +9366,22 @@ impl App {
             }
         }
 
-        Self::card(ui, "Что это даёт и чего не даёт", |ui| {
-            ui.label(
-                RichText::new(
-                    "Полезно: FightStat подтверждает ID и имена монстров и суммы урона, \
+        Self::card(
+            ui,
+            "Что это даёт и чего не даёт",
+            |ui| {
+                ui.label(
+                    RichText::new(
+                        "Полезно: FightStat подтверждает ID и имена монстров и суммы урона, \
                      Tasks.log — названия заданий, debugchat — текст чата. \
                      Это проверка и дополнение к разбору трафика.\n\
                      Не даёт: серверных команд и событий других игроков — их клиент не получает. \
                      Полный поток, адресованный клиенту, пишет pwcap (покрытие 99.6–100%).",
-                )
-                .color(MUTED),
-            );
-            ui.add_space(3.0);
-            ui.label(
+                    )
+                    .color(MUTED),
+                );
+                ui.add_space(3.0);
+                ui.label(
                 RichText::new(
                     "debugchat_*.log появляется только после `d dumpchatlog` или bDumpChatLog=1; \
                      s2ccmd.log пишет лишь необработанные команды и обычно пуст.",
@@ -8362,7 +9389,8 @@ impl App {
                 .small()
                 .color(MUTED),
             );
-        });
+            },
+        );
 
         self.log_ui(ui);
     }
@@ -8663,10 +9691,11 @@ impl App {
                     });
                 }
                 View::Table {
-                    header,
-                    rows,
+                    mut header,
+                    mut rows,
                     truncated,
                 } => {
+                    format_entity_timestamps(path, &mut header, &mut rows);
                     self.report_grid.set_rows(header, rows);
                     Self::card(ui, "Таблица отчёта", |ui| {
                         if truncated {
@@ -8858,5 +9887,44 @@ impl App {
                     }
                 });
         });
+    }
+}
+
+#[cfg(test)]
+mod table_time_tests {
+    use super::{format_entity_timestamps, observation_display_value};
+    use std::path::Path;
+
+    #[test]
+    fn entities_timestamp_is_formatted_but_other_tables_are_unchanged() {
+        let mut header = vec!["id".into(), "Время".into()];
+        let mut rows = vec![
+            vec!["7".into(), "1735689600".into()],
+            vec!["8".into(), "".into()],
+        ];
+        format_entity_timestamps(Path::new("entities.csv"), &mut header, &mut rows);
+        assert_eq!(header[1], "Время (UTC)");
+        assert_eq!(rows[0][1], "2025-01-01 00:00:00 UTC");
+        assert_eq!(rows[1][1], "");
+
+        let mut other_header = vec!["Время".into()];
+        let mut other_rows = vec![vec!["1735689600".into()]];
+        format_entity_timestamps(Path::new("guilds.csv"), &mut other_header, &mut other_rows);
+        assert_eq!(other_header[0], "Время");
+        assert_eq!(other_rows[0][0], "1735689600");
+    }
+
+    #[test]
+    fn entity_observation_time_is_formatted_in_base_view() {
+        let observation = crate::base::Observation {
+            parser: "tables.entities".into(),
+            field: "Время".into(),
+            value: "1735689600".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            observation_display_value(&observation),
+            "2025-01-01 00:00:00 UTC"
+        );
     }
 }

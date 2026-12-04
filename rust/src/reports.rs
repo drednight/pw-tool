@@ -356,13 +356,13 @@ mod tests {
         ));
         // Служебные папки (ключи, настройки) — не разборы.
         assert!(!report_file(&root.join("Ключи").join("keys.csv"), root));
-        assert!(!report_file(
-            &root.join("Настройки").join("что.csv"),
-            root
-        ));
+        assert!(!report_file(&root.join("Настройки").join("что.csv"), root));
         // А вот эти — обычные разборы.
         assert!(report_file(&root.join("Отчёты").join("чат.csv"), root));
-        assert!(report_file(&root.join("Таблицы").join("персонажи.csv"), root));
+        assert!(report_file(
+            &root.join("Таблицы").join("персонажи.csv"),
+            root
+        ));
     }
 
     #[test]

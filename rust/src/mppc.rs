@@ -127,12 +127,7 @@ fn decode_chunk_inner(data: &[u8], out: &mut Vec<u8>, resync: bool) -> (usize, u
 /// Единственная разница с `decode_chunk_inner` — считаются отдельно
 /// испорченные блоки после первого удачного: по ним видно, что выравнивание
 /// ключа верное, а поток просто начинается не с начала.
-fn decode_chunk_detail(
-    data: &[u8],
-    out: &mut Vec<u8>,
-    resync: bool,
-    st: &mut ChunkStats,
-) {
+fn decode_chunk_detail(data: &[u8], out: &mut Vec<u8>, resync: bool, st: &mut ChunkStats) {
     decode_chunk_detail_bounds(data, out, resync, st, None);
 }
 

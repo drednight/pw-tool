@@ -14,6 +14,9 @@
 //   * `characters`   — канонические персонажи;
 //   * `guilds`       — канонические гильдии;
 //   * `facts`        — канонические факты (урон, удары и т.п.).
+//   * `skills`, `skill_strings`, `skill_names` — каталог навыков, локализация
+//                                               и подписи с источником;
+//   * `monsters`     — каталог монстров.
 //
 // Происхождение — главное отличие от прежней базы: по любому значению можно
 // сказать, откуда оно взялось, и открыть нужное место в потоке.
@@ -21,7 +24,7 @@
 // Схема помечена версией в `PRAGMA user_version`: при изменении структуры
 // версия поднимается, и миграция выполняется по шагам.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -30,7 +33,18 @@ use crate::sqlite::{Conn, Value};
 /// Имя файла базы в папке базы.
 pub const DB_FILE: &str = "pwtool.db";
 /// Текущая версия схемы.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 3;
+
+/// Строка каталога названий умений с уровнем достоверности и источником.
+#[derive(Clone, Debug)]
+pub struct SkillNameRow {
+    pub id: u32,
+    pub name: String,
+    pub source: String,
+    pub status: String,
+    pub priority: i64,
+    pub source_id: u32,
+}
 
 // ─────────────────────────────── наблюдения ───────────────────────────────
 
@@ -89,12 +103,68 @@ pub struct ObservationRow {
     pub session_key: String,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct CharacterFieldValue {
+    pub character_id: u32,
+    pub field: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MeritObservation {
+    pub character_id: u32,
+    pub value: String,
+    pub session: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GuildUnityObservation {
+    pub guild_id: u32,
+    pub value: String,
+    pub session: String,
+}
+
 // ─────────────────────────────── сама база ───────────────────────────────
 
 /// Открытая база.
 pub struct Base {
     conn: Conn,
     path: PathBuf,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DatabaseImportReport {
+    pub added_sessions: usize,
+    pub duplicate_sessions: usize,
+    pub added_observations: usize,
+    pub added_characters: usize,
+    pub added_guilds: usize,
+    pub added_facts: usize,
+    pub conflicts: Vec<String>,
+    pub conflict_count: usize,
+    pub unmerged_facts: usize,
+}
+
+fn record_import_conflicts(
+    report: &mut DatabaseImportReport,
+    source: &str,
+    table: &str,
+    rows: Vec<Vec<Value>>,
+) {
+    for row in rows {
+        report.conflict_count += 1;
+        if report.conflicts.len() < 1000 {
+            report.conflicts.push(format!(
+                "{} [{}:{}] {}: {} -> {}",
+                source,
+                table,
+                row.first().map(Value::as_text).unwrap_or_default(),
+                row.get(1).map(Value::as_text).unwrap_or_default(),
+                row.get(2).map(Value::as_text).unwrap_or_default(),
+                row.get(3).map(Value::as_text).unwrap_or_default()
+            ));
+        }
+    }
 }
 
 impl Base {
@@ -144,6 +214,10 @@ impl Base {
                 merit text not null default '',
                 seen integer not null default 0
              );
+             create table if not exists excluded_characters (
+                id integer primary key,
+                excluded_at text not null default ''
+             );
              create table if not exists guilds (
                 id integer primary key,
                 name text not null default '',
@@ -185,9 +259,51 @@ impl Base {
                 observation_id integer not null,
                 primary key (fact_kind, fact_key, observation_id)
              );
+             create table if not exists skills (
+                id integer primary key,
+                id_hex text not null default '',
+                name_rus text not null default '',
+                name_en text not null default '',
+                name_raw text not null default '',
+                icon text not null default '',
+                icon_pack text not null default '',
+                hits integer not null default 0,
+                total_damage integer not null default 0,
+                known_name integer not null default 0,
+                known_icon integer not null default 0,
+                sources text not null default '',
+                name_str text not null default ''
+             );
+             create table if not exists skill_strings (
+                id integer primary key,
+                network_id integer,
+                name_rus text not null default '',
+                desc_rus text not null default '',
+                facts text not null default ''
+             );
+             create table if not exists skill_names (
+                id integer not null,
+                name text not null,
+                source text not null,
+                status text not null,
+                priority integer not null,
+                source_id integer not null default 0,
+                primary key (id, source)
+             );
+             create table if not exists monsters (
+                id integer primary key,
+                name text not null default '',
+                group_name text not null default '',
+                level integer not null default 0,
+                hp integer not null default 0,
+                phys_attack text not null default '',
+                magic_attack text not null default '',
+                max_damage integer not null default 0
+             );
              create index if not exists obs_session on observations(session_id);
              create index if not exists obs_entity on observations(entity, entity_key);
              create index if not exists obs_fact on fact_sources(fact_kind, fact_key);
+             create index if not exists skill_names_id on skill_names(id, priority);
             ",
         )?;
         // Версия схемы — чтобы миграции знали, откуда пришли данные.
@@ -222,10 +338,7 @@ impl Base {
         self.conn.query(
             "insert into meta(key, value) values(?, ?)
              on conflict(key) do update set value = excluded.value",
-            &[
-                Value::Text(key.to_string()),
-                Value::Text(value.to_string()),
-            ],
+            &[Value::Text(key.to_string()), Value::Text(value.to_string())],
         )?;
         Ok(())
     }
@@ -277,10 +390,9 @@ impl Base {
     /// Все поглощённые записи: (ключ, имя, путь).
     /// Все поглощённые записи: ключ, папка и имя.
     pub fn sessions(&self) -> Result<Vec<(String, String, String)>, String> {
-        let rows = self.conn.query(
-            "select key, path, name from sessions order by id",
-            &[],
-        )?;
+        let rows = self
+            .conn
+            .query("select key, path, name from sessions order by id", &[])?;
         Ok(rows
             .into_iter()
             .map(|r| (r[0].as_text(), r[1].as_text(), r[2].as_text()))
@@ -310,6 +422,775 @@ impl Base {
     pub fn clear_sessions(&self) -> Result<(), String> {
         self.conn.exec("delete from sessions")?;
         Ok(())
+    }
+
+    /// Очистить пересобираемые данные, сохранив каталоги и исключённые ID.
+    pub fn clear_rebuild_data(&self) -> Result<(), String> {
+        self.conn.begin()?;
+        let result = (|| -> Result<(), String> {
+            self.conn.exec(
+                "delete from fact_sources;
+                 delete from observations;
+                 delete from sessions;
+                 delete from facts;
+                 delete from guilds;
+                 delete from characters",
+            )?;
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let _ = self.conn.rollback();
+            return Err(error);
+        }
+        self.conn.commit()?;
+        Ok(())
+    }
+
+    /// Добавить содержимое другой совместимой базы, не изменяя исходный файл.
+    ///
+    /// Записи с одинаковым ключом содержимого импортируются один раз.
+    /// Конфликтующие канонические значения сохраняются в отчёте, а наблюдения
+    /// и их связи с фактами переносятся вместе с происхождением.
+    pub fn merge_database(&self, source_path: &Path) -> Result<DatabaseImportReport, String> {
+        let source_path = source_path
+            .canonicalize()
+            .map_err(|error| format!("не удалось открыть {}: {}", source_path.display(), error))?;
+        if self.path.canonicalize().ok().as_deref() == Some(source_path.as_path()) {
+            return Err("нельзя объединить базу с самой собой".into());
+        }
+
+        let source = Conn::open_read_only(&source_path)
+            .map_err(|error| format!("{}: {}", source_path.display(), error))?;
+        let version = source
+            .scalar("pragma user_version", &[])?
+            .as_i64()
+            .unwrap_or_default();
+        if version != SCHEMA_VERSION {
+            return Err(format!(
+                "{}: версия схемы {} несовместима с текущей ({})",
+                source_path.display(),
+                version,
+                SCHEMA_VERSION
+            ));
+        }
+        let integrity = source.query("pragma quick_check", &[])?;
+        if integrity.len() != 1 || integrity[0].first().map(Value::as_text).as_deref() != Some("ok")
+        {
+            return Err(format!(
+                "{}: проверка целостности SQLite не пройдена",
+                source_path.display()
+            ));
+        }
+        let schema = source.query(
+            "select name, type, coalesce(sql, '') from sqlite_master
+             where name not like 'sqlite_%'",
+            &[],
+        )?;
+        let required = [
+            "sessions",
+            "characters",
+            "excluded_characters",
+            "guilds",
+            "facts",
+            "observations",
+            "fact_sources",
+            "skills",
+            "skill_strings",
+            "skill_names",
+            "monsters",
+        ];
+        for name in required {
+            let Some(table) = schema
+                .iter()
+                .find(|row| row.first().map(Value::as_text).as_deref() == Some(name))
+            else {
+                return Err(format!(
+                    "{}: в базе отсутствует таблица {}",
+                    source_path.display(),
+                    name
+                ));
+            };
+            if table.get(1).map(Value::as_text).as_deref() != Some("table")
+                || table
+                    .get(2)
+                    .map(Value::as_text)
+                    .unwrap_or_default()
+                    .to_ascii_lowercase()
+                    .contains("create virtual table")
+            {
+                return Err(format!(
+                    "{}: неподдерживаемая структура таблицы {}",
+                    source_path.display(),
+                    name
+                ));
+            }
+        }
+        drop(source);
+
+        self.conn
+            .attach_read_only(&source_path, "incoming")
+            .map_err(|error| format!("{}: {}", source_path.display(), error))?;
+        let transaction = self.conn.begin();
+        let result = match transaction {
+            Ok(()) => self.merge_attached_database(&source_path),
+            Err(error) => Err(error),
+        };
+        let result = match result {
+            Ok(report) => match self.conn.commit() {
+                Ok(()) => Ok(report),
+                Err(error) => {
+                    let _ = self.conn.rollback();
+                    Err(error)
+                }
+            },
+            Err(error) => {
+                let _ = self.conn.rollback();
+                Err(error)
+            }
+        };
+        let detached = self.conn.query("detach database incoming", &[]);
+        match (result, detached) {
+            (Ok(report), Ok(_)) => Ok(report),
+            (Err(error), Ok(_)) => Err(error),
+            (Ok(_), Err(error)) => Err(format!(
+                "данные объединены, но базу не удалось отключить: {}",
+                error
+            )),
+            (Err(error), Err(detach_error)) => Err(format!(
+                "{}; не удалось отключить исходную базу: {}",
+                error, detach_error
+            )),
+        }
+    }
+
+    fn merge_attached_database(&self, source_path: &Path) -> Result<DatabaseImportReport, String> {
+        let source = source_path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| source_path.display().to_string());
+        let mut report = DatabaseImportReport::default();
+
+        let orphan_observations = self.conn.scalar(
+            "select count(*) from incoming.observations o
+             left join incoming.sessions s on s.id = o.session_id
+             where s.id is null",
+            &[],
+        )?;
+        if orphan_observations.as_i64().unwrap_or(0) > 0 {
+            return Err(format!(
+                "{}: найдены наблюдения без связанной записи",
+                source_path.display()
+            ));
+        }
+        let orphan_fact_sources = self.conn.scalar(
+            "select count(*) from incoming.fact_sources f
+             left join incoming.observations o on o.id = f.observation_id
+             where o.id is null",
+            &[],
+        )?;
+        if orphan_fact_sources.as_i64().unwrap_or(0) > 0 {
+            return Err(format!(
+                "{}: найдены связи фактов без исходных наблюдений",
+                source_path.display()
+            ));
+        }
+
+        self.conn.query(
+            "create temp table if not exists pwtool_merge_sessions (
+                source_id integer primary key,
+                key text not null,
+                path text not null,
+                name text not null,
+                absorbed_at text not null
+             )",
+            &[],
+        )?;
+        self.conn.exec("delete from temp.pwtool_merge_sessions")?;
+        let source_sessions = self
+            .conn
+            .scalar("select count(*) from incoming.sessions", &[])?;
+        self.conn.query(
+            "insert into temp.pwtool_merge_sessions(source_id, key, path, name, absorbed_at)
+             select s.id,
+                    case when trim(s.key) = '' then 'path:' || s.path else s.key end,
+                    s.path, s.name, s.absorbed_at
+             from incoming.sessions s
+             where not exists (
+                 select 1 from main.sessions d
+                 where d.key = case when trim(s.key) = '' then 'path:' || s.path else s.key end
+             )",
+            &[],
+        )?;
+        report.added_sessions = self
+            .conn
+            .scalar("select count(*) from temp.pwtool_merge_sessions", &[])?
+            .as_i64()
+            .unwrap_or(0)
+            .max(0) as usize;
+        report.duplicate_sessions = (source_sessions.as_i64().unwrap_or(0).max(0) as usize)
+            .saturating_sub(report.added_sessions);
+        self.conn.query(
+            "insert into main.sessions(key, path, name, absorbed_at)
+             select key, path, name, absorbed_at from temp.pwtool_merge_sessions",
+            &[],
+        )?;
+
+        let before = self.counts()?;
+
+        let character_conflicts = self.conn.query(
+            "select cast(a.id as text), 'Никнейм', a.nickname, b.nickname
+             from main.characters a join incoming.characters b on b.id = a.id
+             where a.nickname <> '' and b.nickname <> '' and a.nickname <> b.nickname
+             union all
+             select cast(a.id as text), 'Класс', a.class, b.class
+             from main.characters a join incoming.characters b on b.id = a.id
+             where a.class <> '' and b.class <> '' and a.class <> b.class
+             union all
+             select cast(a.id as text), 'Клан', a.clan, b.clan
+             from main.characters a join incoming.characters b on b.id = a.id
+             where a.clan <> '' and b.clan <> '' and a.clan <> b.clan
+             union all
+             select cast(a.id as text), 'Уровень', a.level, b.level
+             from main.characters a join incoming.characters b on b.id = a.id
+             where a.level <> '' and b.level <> '' and a.level <> b.level
+             union all
+             select cast(a.id as text), 'Должность', a.post, b.post
+             from main.characters a join incoming.characters b on b.id = a.id
+             where a.post <> '' and b.post <> '' and a.post <> b.post
+             union all
+             select cast(a.id as text), 'Доблесть', a.merit, b.merit
+             from main.characters a join incoming.characters b on b.id = a.id
+             where a.merit <> '' and b.merit <> '' and a.merit <> b.merit",
+            &[],
+        )?;
+        record_import_conflicts(&mut report, &source, "персонажи", character_conflicts);
+        let guild_conflicts = self.conn.query(
+            "select cast(a.id as text), 'Название', a.name, b.name
+             from main.guilds a join incoming.guilds b on b.id = a.id
+             where a.name <> '' and b.name <> '' and a.name <> b.name
+             union all
+             select cast(a.id as text), 'Участников', a.members, b.members
+             from main.guilds a join incoming.guilds b on b.id = a.id
+             where a.members <> '' and b.members <> '' and a.members <> b.members",
+            &[],
+        )?;
+        record_import_conflicts(&mut report, &source, "гильдии", guild_conflicts);
+
+        let skill_conflicts = self.conn.query(
+            "select cast(a.id as text), 'Название', a.name_rus, b.name_rus
+             from main.skills a join incoming.skills b on b.id = a.id
+             where a.name_rus <> '' and b.name_rus <> '' and a.name_rus <> b.name_rus
+             union all
+             select cast(a.id as text), 'Английское название', a.name_en, b.name_en
+             from main.skills a join incoming.skills b on b.id = a.id
+             where a.name_en <> '' and b.name_en <> '' and a.name_en <> b.name_en
+             union all
+             select cast(a.id as text), 'Иконка', a.icon, b.icon
+             from main.skills a join incoming.skills b on b.id = a.id
+             where a.icon <> '' and b.icon <> '' and a.icon <> b.icon
+             union all
+             select cast(a.id as text), 'Строковая подпись', a.name_str, b.name_str
+             from main.skills a join incoming.skills b on b.id = a.id
+             where a.name_str <> '' and b.name_str <> '' and a.name_str <> b.name_str
+             union all
+             select cast(a.id as text), 'Число ударов', cast(a.hits as text), cast(b.hits as text)
+             from main.skills a join incoming.skills b on b.id = a.id
+             where a.hits <> b.hits
+             union all
+             select cast(a.id as text), 'Суммарный урон',
+                    cast(a.total_damage as text), cast(b.total_damage as text)
+             from main.skills a join incoming.skills b on b.id = a.id
+             where a.total_damage <> b.total_damage",
+            &[],
+        )?;
+        record_import_conflicts(&mut report, &source, "умения", skill_conflicts);
+        let monster_conflicts = self.conn.query(
+            "select cast(a.id as text), 'Название', a.name, b.name
+             from main.monsters a join incoming.monsters b on b.id = a.id
+             where a.name <> '' and b.name <> '' and a.name <> b.name
+             union all
+             select cast(a.id as text), 'Группа', a.group_name, b.group_name
+             from main.monsters a join incoming.monsters b on b.id = a.id
+             where a.group_name <> '' and b.group_name <> '' and a.group_name <> b.group_name
+             union all
+             select cast(a.id as text), 'Уровень', cast(a.level as text), cast(b.level as text)
+             from main.monsters a join incoming.monsters b on b.id = a.id
+             where a.level <> 0 and b.level <> 0 and a.level <> b.level
+             union all
+             select cast(a.id as text), 'Здоровье', cast(a.hp as text), cast(b.hp as text)
+             from main.monsters a join incoming.monsters b on b.id = a.id
+             where a.hp <> 0 and b.hp <> 0 and a.hp <> b.hp
+             union all
+             select cast(a.id as text), 'Физическая атака', a.phys_attack, b.phys_attack
+             from main.monsters a join incoming.monsters b on b.id = a.id
+             where a.phys_attack <> '' and b.phys_attack <> '' and a.phys_attack <> b.phys_attack
+             union all
+             select cast(a.id as text), 'Магическая атака', a.magic_attack, b.magic_attack
+             from main.monsters a join incoming.monsters b on b.id = a.id
+             where a.magic_attack <> '' and b.magic_attack <> '' and a.magic_attack <> b.magic_attack
+             union all
+             select cast(a.id as text), 'Максимальный урон',
+                    cast(a.max_damage as text), cast(b.max_damage as text)
+             from main.monsters a join incoming.monsters b on b.id = a.id
+             where a.max_damage <> 0 and b.max_damage <> 0 and a.max_damage <> b.max_damage",
+            &[],
+        )?;
+        record_import_conflicts(&mut report, &source, "монстры", monster_conflicts);
+
+        self.conn.query(
+            "insert or ignore into main.excluded_characters(id, excluded_at)
+             select id, excluded_at from incoming.excluded_characters",
+            &[],
+        )?;
+        self.conn.query(
+            "insert or ignore into main.characters(
+                id, nickname, class, clan, level, post, merit, seen)
+             select c.id, c.nickname, c.class, c.clan, c.level, c.post, c.merit, c.seen
+             from incoming.characters c
+             where not exists (
+                 select 1 from main.excluded_characters e where e.id = c.id
+             )",
+            &[],
+        )?;
+        self.conn.query(
+            "update main.characters
+             set nickname = case when nickname = '' then (
+                     select s.nickname from incoming.characters s where s.id = main.characters.id
+                 ) else nickname end,
+                 class = case when class = '' then (
+                     select s.class from incoming.characters s where s.id = main.characters.id
+                 ) else class end,
+                 clan = case when clan = '' then (
+                     select s.clan from incoming.characters s where s.id = main.characters.id
+                 ) else clan end,
+                 level = case when level = '' then (
+                     select s.level from incoming.characters s where s.id = main.characters.id
+                 ) else level end,
+                 post = case when post = '' then (
+                     select s.post from incoming.characters s where s.id = main.characters.id
+                 ) else post end,
+                 merit = case when merit = '' then (
+                     select s.merit from incoming.characters s where s.id = main.characters.id
+                 ) else merit end,
+                 seen = max(seen, (
+                     select s.seen from incoming.characters s where s.id = main.characters.id
+                 ))
+             where id in (select id from incoming.characters)
+               and id not in (select id from main.excluded_characters)",
+            &[],
+        )?;
+        self.conn.query(
+            "insert or ignore into main.guilds(id, name, members, seen)
+             select id, name, members, seen from incoming.guilds",
+            &[],
+        )?;
+        self.conn.query(
+            "update main.guilds
+             set name = case when name = '' then (
+                     select s.name from incoming.guilds s where s.id = main.guilds.id
+                 ) else name end,
+                 members = case when members = '' then (
+                     select s.members from incoming.guilds s where s.id = main.guilds.id
+                 ) else members end,
+                 seen = max(seen, (
+                     select s.seen from incoming.guilds s where s.id = main.guilds.id
+                 ))
+             where id in (select id from incoming.guilds)",
+            &[],
+        )?;
+
+        self.conn.query(
+            "insert or ignore into main.skills(
+                id, id_hex, name_rus, name_en, name_raw, icon, icon_pack, hits,
+                total_damage, known_name, known_icon, sources, name_str)
+             select id, id_hex, name_rus, name_en, name_raw, icon, icon_pack, hits,
+                    total_damage, known_name, known_icon, sources, name_str
+             from incoming.skills",
+            &[],
+        )?;
+        self.conn.query(
+            "update main.skills
+             set id_hex = case when id_hex = '' then (
+                     select s.id_hex from incoming.skills s where s.id = main.skills.id
+                 ) else id_hex end,
+                 name_rus = case when name_rus = '' then (
+                     select s.name_rus from incoming.skills s where s.id = main.skills.id
+                 ) else name_rus end,
+                 name_en = case when name_en = '' then (
+                     select s.name_en from incoming.skills s where s.id = main.skills.id
+                 ) else name_en end,
+                 name_raw = case when name_raw = '' then (
+                     select s.name_raw from incoming.skills s where s.id = main.skills.id
+                 ) else name_raw end,
+                 icon = case when icon = '' then (
+                     select s.icon from incoming.skills s where s.id = main.skills.id
+                 ) else icon end,
+                 icon_pack = case when icon_pack = '' then (
+                     select s.icon_pack from incoming.skills s where s.id = main.skills.id
+                 ) else icon_pack end,
+                 hits = max(hits, (
+                     select s.hits from incoming.skills s where s.id = main.skills.id
+                 )),
+                 total_damage = max(total_damage, (
+                     select s.total_damage from incoming.skills s where s.id = main.skills.id
+                 )),
+                 known_name = max(known_name, (
+                     select s.known_name from incoming.skills s where s.id = main.skills.id
+                 )),
+                 known_icon = max(known_icon, (
+                     select s.known_icon from incoming.skills s where s.id = main.skills.id
+                 )),
+                 sources = case when sources = '' then (
+                     select s.sources from incoming.skills s where s.id = main.skills.id
+                 ) else sources end,
+                 name_str = case when name_str = '' then (
+                     select s.name_str from incoming.skills s where s.id = main.skills.id
+                 ) else name_str end
+             where id in (select id from incoming.skills)",
+            &[],
+        )?;
+        let skill_string_conflicts = self.conn.query(
+            "select cast(a.id as text), 'Название', a.name_rus, b.name_rus
+             from main.skill_strings a join incoming.skill_strings b on b.id = a.id
+             where a.name_rus <> '' and b.name_rus <> '' and a.name_rus <> b.name_rus
+             union all
+             select cast(a.id as text), 'Описание', a.desc_rus, b.desc_rus
+             from main.skill_strings a join incoming.skill_strings b on b.id = a.id
+             where a.desc_rus <> '' and b.desc_rus <> '' and a.desc_rus <> b.desc_rus
+             union all
+             select cast(a.id as text), 'Факты', a.facts, b.facts
+             from main.skill_strings a join incoming.skill_strings b on b.id = a.id
+             where a.facts <> '' and b.facts <> '' and a.facts <> b.facts",
+            &[],
+        )?;
+        record_import_conflicts(
+            &mut report,
+            &source,
+            "строки локализации умений",
+            skill_string_conflicts,
+        );
+        self.conn.query(
+            "insert or ignore into main.skill_strings(id, network_id, name_rus, desc_rus, facts)
+             select id, network_id, name_rus, desc_rus, facts from incoming.skill_strings",
+            &[],
+        )?;
+        self.conn.query(
+            "update main.skill_strings
+             set network_id = coalesce(network_id, (
+                     select s.network_id from incoming.skill_strings s
+                     where s.id = main.skill_strings.id
+                 )),
+                 name_rus = case when name_rus = '' then (
+                     select s.name_rus from incoming.skill_strings s
+                     where s.id = main.skill_strings.id
+                 ) else name_rus end,
+                 desc_rus = case when desc_rus = '' then (
+                     select s.desc_rus from incoming.skill_strings s
+                     where s.id = main.skill_strings.id
+                 ) else desc_rus end,
+                 facts = case when facts = '' then (
+                     select s.facts from incoming.skill_strings s
+                     where s.id = main.skill_strings.id
+                 ) else facts end
+             where id in (select id from incoming.skill_strings)",
+            &[],
+        )?;
+        let skill_name_conflicts = self.conn.query(
+            "select cast(a.id as text), a.source, a.name, b.name
+             from main.skill_names a join incoming.skill_names b
+               on b.id = a.id and b.source = a.source
+             where a.name <> b.name or a.status <> b.status or a.priority <> b.priority",
+            &[],
+        )?;
+        record_import_conflicts(
+            &mut report,
+            &source,
+            "названия умений",
+            skill_name_conflicts,
+        );
+        self.conn.query(
+            "insert or ignore into main.skill_names(id, name, source, status, priority, source_id)
+             select id, name, source, status, priority, source_id from incoming.skill_names",
+            &[],
+        )?;
+        self.conn.query(
+            "insert or ignore into main.monsters(
+                id, name, group_name, level, hp, phys_attack, magic_attack, max_damage)
+             select id, name, group_name, level, hp, phys_attack, magic_attack, max_damage
+             from incoming.monsters",
+            &[],
+        )?;
+        self.conn.query(
+            "update main.monsters
+             set name = case when name = '' then (
+                     select s.name from incoming.monsters s where s.id = main.monsters.id
+                 ) else name end,
+                 group_name = case when group_name = '' then (
+                     select s.group_name from incoming.monsters s where s.id = main.monsters.id
+                 ) else group_name end,
+                 level = case when level = 0 then (
+                     select s.level from incoming.monsters s where s.id = main.monsters.id
+                 ) else level end,
+                 hp = case when hp = 0 then (
+                     select s.hp from incoming.monsters s where s.id = main.monsters.id
+                 ) else hp end,
+                 phys_attack = case when phys_attack = '' then (
+                     select s.phys_attack from incoming.monsters s where s.id = main.monsters.id
+                 ) else phys_attack end,
+                 magic_attack = case when magic_attack = '' then (
+                     select s.magic_attack from incoming.monsters s where s.id = main.monsters.id
+                 ) else magic_attack end,
+                 max_damage = case when max_damage = 0 then (
+                     select s.max_damage from incoming.monsters s where s.id = main.monsters.id
+                 ) else max_damage end
+             where id in (select id from incoming.monsters)",
+            &[],
+        )?;
+
+        let current_observation_id = self
+            .conn
+            .scalar("select coalesce(max(id), 0) from main.observations", &[])?
+            .as_i64()
+            .unwrap_or(0);
+        let source_observation_id = self
+            .conn
+            .scalar(
+                "select coalesce(max(id), 0) from incoming.observations",
+                &[],
+            )?
+            .as_i64()
+            .unwrap_or(0);
+        let observation_id_offset = current_observation_id
+            .checked_add(1)
+            .ok_or("слишком большой ID наблюдения")?;
+        observation_id_offset
+            .checked_add(source_observation_id)
+            .ok_or("ID наблюдений при объединении выходит за пределы SQLite")?;
+        self.conn.query(
+            "insert into main.observations(
+                id, session_id, parser, entity, entity_key, field, value, num, unit,
+                stream, packet_id, packet_offset, packet_len, offset, length, time,
+                skill, target, direction)
+             select ? + o.id, d.id, o.parser, o.entity, o.entity_key, o.field, o.value,
+                    o.num, o.unit, o.stream, o.packet_id, o.packet_offset, o.packet_len,
+                    o.offset, o.length, o.time, o.skill, o.target, o.direction
+             from incoming.observations o
+             join temp.pwtool_merge_sessions n on n.source_id = o.session_id
+             join main.sessions d on d.key = n.key
+             order by o.id",
+            &[Value::Int(observation_id_offset)],
+        )?;
+        self.conn.query(
+            "insert or ignore into main.fact_sources(fact_kind, fact_key, observation_id)
+             select f.fact_kind, f.fact_key, ? + f.observation_id
+             from incoming.fact_sources f
+             join incoming.observations o on o.id = f.observation_id
+             join temp.pwtool_merge_sessions n on n.source_id = o.session_id",
+            &[Value::Int(observation_id_offset)],
+        )?;
+
+        let facts_with_sources = self.conn.query(
+            "select f.fact_kind, f.fact_key,
+                    case when f.fact_kind = 'ударов' then count(*)
+                         else sum(coalesce(o.num, cast(o.value as real))) end,
+                    count(distinct o.session_id), coalesce(max(d.unit), '')
+             from incoming.fact_sources f
+             join incoming.observations o on o.id = f.observation_id
+             join temp.pwtool_merge_sessions n on n.source_id = o.session_id
+             left join incoming.facts d
+               on d.kind = f.fact_kind and d.key = f.fact_key
+             group by f.fact_kind, f.fact_key",
+            &[],
+        )?;
+        for row in facts_with_sources {
+            let value = row.get(2).and_then(Value::as_f64).unwrap_or(0.0);
+            let seen = row.get(3).and_then(Value::as_i64).unwrap_or(0);
+            self.conn.query(
+                "insert into main.facts(kind, key, value, unit, seen)
+                 values(?, ?, ?, ?, ?)
+                 on conflict(kind, key) do update set
+                    value = facts.value + excluded.value,
+                    unit = case when facts.unit = '' then excluded.unit else facts.unit end,
+                    seen = facts.seen + excluded.seen",
+                &[
+                    row.first().cloned().unwrap_or(Value::Null),
+                    row.get(1).cloned().unwrap_or(Value::Null),
+                    Value::Real(value),
+                    row.get(4).cloned().unwrap_or(Value::Text(String::new())),
+                    Value::Int(seen),
+                ],
+            )?;
+        }
+        let all_source_sessions_new =
+            report.added_sessions == source_sessions.as_i64().unwrap_or(0).max(0) as usize;
+        let incomplete_source_facts = self.conn.query(
+            "select f.kind, f.key, f.value, f.unit, f.seen,
+                    case when f.kind = 'ударов' then count(fs.observation_id)
+                         else sum(coalesce(o.num, cast(o.value as real))) end,
+                    count(distinct o.session_id)
+             from incoming.facts f
+             join incoming.fact_sources fs
+               on fs.fact_kind = f.kind and fs.fact_key = f.key
+             join incoming.observations o on o.id = fs.observation_id
+             group by f.kind, f.key
+             having abs(f.value - case when f.kind = 'ударов' then count(fs.observation_id)
+                       else sum(coalesce(o.num, cast(o.value as real))) end) > 0.000001",
+            &[],
+        )?;
+        for row in incomplete_source_facts {
+            let kind = row.first().map(Value::as_text).unwrap_or_default();
+            let key = row.get(1).map(Value::as_text).unwrap_or_default();
+            let total = row.get(2).and_then(Value::as_f64).unwrap_or(0.0);
+            let linked = row.get(5).and_then(Value::as_f64).unwrap_or(0.0);
+            let remainder = total - linked;
+            if all_source_sessions_new && report.added_sessions > 0 && remainder > 0.0 {
+                let linked_seen = row.get(6).and_then(Value::as_i64).unwrap_or(0);
+                let total_seen = row.get(4).and_then(Value::as_i64).unwrap_or(0);
+                self.conn.query(
+                    "insert into main.facts(kind, key, value, unit, seen)
+                     values(?, ?, ?, ?, ?)
+                     on conflict(kind, key) do update set
+                        value = facts.value + excluded.value,
+                        unit = case when facts.unit = '' then excluded.unit else facts.unit end,
+                        seen = facts.seen + excluded.seen",
+                    &[
+                        Value::Text(kind.clone()),
+                        Value::Text(key.clone()),
+                        Value::Real(remainder),
+                        row.get(3).cloned().unwrap_or(Value::Text(String::new())),
+                        Value::Int(total_seen.saturating_sub(linked_seen)),
+                    ],
+                )?;
+            } else {
+                report.unmerged_facts += 1;
+                record_import_conflicts(
+                    &mut report,
+                    &source,
+                    "неполные факты",
+                    vec![vec![
+                        Value::Text(format!("{}:{}", kind, key)),
+                        Value::Text("агрегат / связанная часть".into()),
+                        Value::Real(linked),
+                        Value::Text(format!(
+                            "{} (остаток {} не объединён: нельзя определить повторы)",
+                            total, remainder
+                        )),
+                    ]],
+                );
+            }
+        }
+        let unlinked_facts = self.conn.query(
+            "select f.kind, f.key, f.value, f.unit, f.seen
+             from incoming.facts f
+             where not exists (
+                 select 1 from incoming.fact_sources s
+                 where s.fact_kind = f.kind and s.fact_key = f.key
+             )",
+            &[],
+        )?;
+        for row in unlinked_facts {
+            let kind = row.first().map(Value::as_text).unwrap_or_default();
+            let key = row.get(1).map(Value::as_text).unwrap_or_default();
+            let unit = row.get(3).map(Value::as_text).unwrap_or_default();
+            let value = row.get(2).and_then(Value::as_f64).unwrap_or(0.0);
+            let seen = row.get(4).and_then(Value::as_i64).unwrap_or(0);
+            if all_source_sessions_new && report.added_sessions > 0 {
+                self.conn.query(
+                    "insert into main.facts(kind, key, value, unit, seen)
+                     values(?, ?, ?, ?, ?)
+                     on conflict(kind, key) do update set
+                        value = facts.value + excluded.value,
+                        unit = case when facts.unit = '' then excluded.unit else facts.unit end,
+                        seen = facts.seen + excluded.seen",
+                    &[
+                        Value::Text(kind),
+                        Value::Text(key),
+                        Value::Real(value),
+                        Value::Text(unit),
+                        Value::Int(seen),
+                    ],
+                )?;
+            } else if source_sessions.as_i64().unwrap_or(0) == 0 {
+                let existing = self.conn.query(
+                    "select value, unit, seen from main.facts where kind = ? and key = ?",
+                    &[Value::Text(kind.clone()), Value::Text(key.clone())],
+                )?;
+                if existing.is_empty() {
+                    self.conn.query(
+                        "insert into main.facts(kind, key, value, unit, seen)
+                         values(?, ?, ?, ?, ?)",
+                        &[
+                            Value::Text(kind),
+                            Value::Text(key),
+                            Value::Real(value),
+                            Value::Text(unit),
+                            Value::Int(seen),
+                        ],
+                    )?;
+                } else {
+                    report.unmerged_facts += 1;
+                    record_import_conflicts(
+                        &mut report,
+                        &source,
+                        "факты без происхождения",
+                        vec![vec![
+                            Value::Text(format!("{}:{}", kind, key)),
+                            Value::Text("агрегат без сессий".into()),
+                            existing[0].first().cloned().unwrap_or(Value::Null),
+                            Value::Text(format!(
+                                "{} (пропущен: невозможно исключить повторы)",
+                                value
+                            )),
+                        ]],
+                    );
+                }
+            } else {
+                report.unmerged_facts += 1;
+                record_import_conflicts(
+                    &mut report,
+                    &source,
+                    "факты без происхождения",
+                    vec![vec![
+                        Value::Text(format!("{}:{}", kind, key)),
+                        Value::Text("агрегат".into()),
+                        Value::Real(value),
+                        Value::Text("пропущен: невозможно исключить повторы".into()),
+                    ]],
+                );
+            }
+        }
+
+        self.conn.exec(
+            "delete from main.fact_sources
+             where observation_id in (
+                select id from main.observations
+                where entity = 'character'
+                  and entity_key in (select cast(id as text) from main.excluded_characters)
+             );
+             delete from main.observations
+             where entity = 'character'
+               and entity_key in (select cast(id as text) from main.excluded_characters);
+             delete from main.characters
+             where id in (select id from main.excluded_characters);
+             update main.characters
+             set seen = max(seen, (
+                select count(distinct o.session_id) from main.observations o
+                where o.entity = 'character' and o.entity_key = cast(main.characters.id as text)
+                  and o.field = 'Никнейм'
+             ));
+             update main.guilds
+             set seen = max(seen, (
+                select count(distinct o.session_id) from main.observations o
+                where o.entity = 'guild' and o.entity_key = cast(main.guilds.id as text)
+             ))",
+        )?;
+
+        let after = self.counts()?;
+        report.added_characters = after.0.saturating_sub(before.0);
+        report.added_guilds = after.1.saturating_sub(before.1);
+        report.added_facts = after.2.saturating_sub(before.2);
+        report.added_observations = after.3.saturating_sub(before.3);
+        Ok(report)
     }
 
     /// Найти или создать запись по ключу; вернуть её номер.
@@ -348,7 +1229,9 @@ impl Base {
     pub fn characters(&self) -> Result<BTreeMap<u32, crate::db::Character>, String> {
         let rows = self.conn.query(
             "select id, nickname, class, clan, level, post, merit, seen
-             from characters order by id",
+             from characters
+             where id not in (select id from excluded_characters)
+             order by id",
             &[],
         )?;
         let mut out = BTreeMap::new();
@@ -375,13 +1258,211 @@ impl Base {
         Ok(out)
     }
 
+    /// ID, которые пользователь исключил из накопительной базы.
+    pub fn excluded_character_ids(&self) -> Result<BTreeSet<u32>, String> {
+        let rows = self.conn.query("select id from excluded_characters", &[])?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| row[0].as_i64())
+            .filter(|id| *id > 0 && *id <= u32::MAX as i64)
+            .map(|id| id as u32)
+            .collect())
+    }
+
+    /// Уникальные ники персонажей по источникам, в порядке записей.
+    pub fn character_nickname_history(&self) -> Result<BTreeMap<u32, Vec<String>>, String> {
+        let rows = self.conn.query(
+            "select o.entity_key, o.value
+             from observations o
+             join sessions s on s.id = o.session_id
+             where o.entity = 'character' and o.field = 'Никнейм'
+             order by s.name, o.id",
+            &[],
+        )?;
+        let mut history: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+        for row in rows {
+            let Some(id) = row[0].as_text().parse::<u32>().ok() else {
+                continue;
+            };
+            let nickname = row[1].as_text();
+            if nickname.is_empty() {
+                continue;
+            }
+            let names = history.entry(id).or_default();
+            if !names.iter().any(|name| name == &nickname) {
+                names.push(nickname);
+            }
+        }
+        Ok(history)
+    }
+
+    /// История профиля и текущие показатели, упорядоченные по времени записи.
+    ///
+    /// Поля координат и технические ID объекта не являются характеристиками
+    /// персонажа и исключены из результата.
+    pub fn character_field_values(&self) -> Result<Vec<CharacterFieldValue>, String> {
+        let rows = self.conn.query(
+            "select o.entity_key, o.field, o.value
+             from observations o
+             join sessions s on s.id = o.session_id
+             where o.entity = 'character'
+               and o.entity_key not in (
+                   select cast(id as text) from excluded_characters
+               )
+               and o.field not in (
+                   'ID сущности в пакете', 'Пакет', 'Время', 'Цель',
+                   'ID объекта', 'Координата X', 'Координата Y', 'Координата Z',
+                   'Дистанция', 'Количество баффов'
+               )
+               and trim(o.value) <> ''
+             order by s.name, o.id",
+            &[],
+        )?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| {
+                let character_id = row[0].as_text().parse::<u32>().ok()?;
+                (character_id > 0).then(|| CharacterFieldValue {
+                    character_id,
+                    field: row[1].as_text(),
+                    value: row[2].as_text(),
+                })
+            })
+            .collect())
+    }
+
+    /// Сохранённые значения доблести с именем записи для недельной агрегации.
+    pub fn merit_observations(&self) -> Result<Vec<MeritObservation>, String> {
+        let rows = self.conn.query(
+            "select o.entity_key, o.value, s.name
+             from observations o
+             join sessions s on s.id = o.session_id
+             where o.entity = 'character'
+               and o.field = 'Доблесть'
+               and o.entity_key not in (
+                   select cast(id as text) from excluded_characters
+               )
+             order by s.name, o.id",
+            &[],
+        )?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| {
+                let character_id = row[0].as_text().parse::<u32>().ok()?;
+                (character_id > 0).then(|| MeritObservation {
+                    character_id,
+                    value: row[1].as_text(),
+                    session: row[2].as_text(),
+                })
+            })
+            .collect())
+    }
+
+    /// Сохранённые рейтинги единства с именем записи для недельной агрегации.
+    /// Заголовок «Фонд» читается для совместимости со старыми таблицами.
+    pub fn guild_unity_observations(&self) -> Result<Vec<GuildUnityObservation>, String> {
+        let rows = self.conn.query(
+            "select o.entity_key, o.value, s.name
+             from observations o
+             join sessions s on s.id = o.session_id
+             where o.entity = 'guild'
+               and o.field in ('Рейтинг единства', 'Фонд')
+             order by s.name, o.id",
+            &[],
+        )?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| {
+                let guild_id = row[0].as_text().parse::<u32>().ok()?;
+                (guild_id > 0).then(|| GuildUnityObservation {
+                    guild_id,
+                    value: row[1].as_text(),
+                    session: row[2].as_text(),
+                })
+            })
+            .collect())
+    }
+
+    /// Уникальные имена из чата/поля зрения, которые пока нельзя связать с ID.
+    pub fn character_candidates(&self) -> Result<Vec<(String, String, usize)>, String> {
+        let rows = self.conn.query(
+            "select entity_key, group_concat(distinct parser), count(distinct session_id)
+             from observations
+             where entity = 'character_candidate'
+             group by entity_key
+             order by lower(entity_key)",
+            &[],
+        )?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                (
+                    row[0].as_text(),
+                    row[1].as_text(),
+                    row[2].as_i64().unwrap_or(0).max(0) as usize,
+                )
+            })
+            .collect())
+    }
+
+    /// Связать имена-кандидаты с персонажем, только если имя однозначно.
+    pub fn link_character_candidates(&self) -> Result<usize, String> {
+        let mut ids_by_name: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
+        for (id, character) in self.characters()? {
+            if !character.nickname.is_empty() {
+                ids_by_name
+                    .entry(character.nickname)
+                    .or_default()
+                    .insert(id);
+            }
+        }
+        for (id, names) in self.character_nickname_history()? {
+            for name in names {
+                ids_by_name.entry(name).or_default().insert(id);
+            }
+        }
+        let candidates = self.conn.query(
+            "select distinct entity_key from observations
+             where entity = 'character_candidate'",
+            &[],
+        )?;
+        let mut linked = 0;
+        self.conn.begin()?;
+        let result = (|| -> Result<(), String> {
+            for row in candidates {
+                let name = row[0].as_text();
+                let Some(ids) = ids_by_name.get(&name) else {
+                    continue;
+                };
+                if ids.len() != 1 {
+                    continue;
+                }
+                let id = ids.iter().next().copied().unwrap_or_default();
+                self.conn.query(
+                    "update observations set entity = 'character', entity_key = ?
+                     where entity = 'character_candidate' and entity_key = ?",
+                    &[Value::Text(id.to_string()), Value::Text(name)],
+                )?;
+                linked += 1;
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let _ = self.conn.rollback();
+            return Err(error);
+        }
+        self.conn.commit()?;
+        Ok(linked)
+    }
+
     /// Записать персонажей (заменяет содержимое таблицы).
-    pub fn save_characters(
-        &self,
-        map: &BTreeMap<u32, crate::db::Character>,
-    ) -> Result<(), String> {
+    pub fn save_characters(&self, map: &BTreeMap<u32, crate::db::Character>) -> Result<(), String> {
+        let excluded = self.excluded_character_ids()?;
         self.conn.exec("delete from characters")?;
         for c in map.values() {
+            if excluded.contains(&c.id) {
+                continue;
+            }
             self.conn.query(
                 "insert into characters(id, nickname, class, clan, level, post, merit, seen)
                  values(?, ?, ?, ?, ?, ?, ?, ?)",
@@ -397,6 +1478,45 @@ impl Base {
                 ],
             )?;
         }
+        Ok(())
+    }
+
+    /// Удалить персонажа и его поля, полученные парсером.
+    pub fn delete_character(&self, id: u32) -> Result<(), String> {
+        if id == 0 {
+            return Err("нельзя исключить персонажа с ID 0".into());
+        }
+        self.conn.begin()?;
+        let result = (|| -> Result<(), String> {
+            self.conn.query(
+                "insert into excluded_characters(id, excluded_at) values(?, ?)
+                 on conflict(id) do nothing",
+                &[Value::Int(id as i64), Value::Text(now_text())],
+            )?;
+            let key = Value::Text(id.to_string());
+            self.conn.query(
+                "delete from fact_sources
+                 where observation_id in (
+                    select id from observations
+                    where entity = 'character' and entity_key = ?
+                 )",
+                std::slice::from_ref(&key),
+            )?;
+            self.conn.query(
+                "delete from observations where entity = 'character' and entity_key = ?",
+                std::slice::from_ref(&key),
+            )?;
+            self.conn.query(
+                "delete from characters where id = ?",
+                &[Value::Int(id as i64)],
+            )?;
+            Ok(())
+        })();
+        if let Err(e) = result {
+            let _ = self.conn.rollback();
+            return Err(e);
+        }
+        self.conn.commit()?;
         Ok(())
     }
 
@@ -443,6 +1563,220 @@ impl Base {
             )?;
         }
         Ok(())
+    }
+
+    /// Прочитать названия навыков с отметками источника и достоверности.
+    pub fn skill_names(&self) -> Result<Vec<SkillNameRow>, String> {
+        let rows = self.conn.query(
+            "select id, name, source, status, priority, source_id
+             from skill_names order by id, priority desc, source_id, name",
+            &[],
+        )?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|r| {
+                let id = r[0].as_i64()?.try_into().ok()?;
+                let source_id = r[5].as_i64()?.try_into().ok()?;
+                Some(SkillNameRow {
+                    id,
+                    name: r[1].as_text(),
+                    source: r[2].as_text(),
+                    status: r[3].as_text(),
+                    priority: r[4].as_i64().unwrap_or(0),
+                    source_id,
+                })
+            })
+            .collect())
+    }
+
+    /// Заменить индекс имён навыков, например при импорте CSV-источников.
+    pub fn replace_skill_names(&self, rows: &[SkillNameRow]) -> Result<(), String> {
+        self.conn.exec("delete from skill_names")?;
+        self.add_skill_names(rows)
+    }
+
+    /// Добавить подписи к каталогу, не заменяя уже импортированные источники.
+    pub fn add_skill_names(&self, rows: &[SkillNameRow]) -> Result<(), String> {
+        for row in rows {
+            self.conn.query(
+                "insert or ignore into skill_names(id, name, source, status, priority, source_id)
+                 values(?, ?, ?, ?, ?, ?)",
+                &[
+                    Value::Int(row.id as i64),
+                    Value::Text(row.name.clone()),
+                    Value::Text(row.source.clone()),
+                    Value::Text(row.status.clone()),
+                    Value::Int(row.priority),
+                    Value::Int(row.source_id as i64),
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Импортировать полный исходный каталог `skills.db`.
+    pub fn import_skill_database(&self, path: &Path) -> Result<(), String> {
+        let source = Conn::open(path)?;
+        let skills = source.query(
+            "select skill_id, skill_id_hex, name_rus, name_en, name_raw, icon, icon_pack,
+                    hits, total_damage, known_name, known_icon, sources, name_str
+             from skills order by skill_id",
+            &[],
+        )?;
+        let strings = source.query(
+            "select skill_id, name_rus, desc_rus, facts from skillstr order by skill_id",
+            &[],
+        )?;
+
+        self.conn.begin()?;
+        let result = (|| -> Result<(), String> {
+            self.conn
+                .exec("delete from skill_names; delete from skill_strings; delete from skills")?;
+            for row in &skills {
+                self.conn.query(
+                    "insert into skills(
+                        id, id_hex, name_rus, name_en, name_raw, icon, icon_pack, hits,
+                        total_damage, known_name, known_icon, sources, name_str)
+                     values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    &[
+                        Value::Int(row[0].as_i64().unwrap_or(0)),
+                        Value::Text(row[1].as_text()),
+                        Value::Text(row[2].as_text()),
+                        Value::Text(row[3].as_text()),
+                        Value::Text(row[4].as_text()),
+                        Value::Text(row[5].as_text()),
+                        Value::Text(row[6].as_text()),
+                        Value::Int(row[7].as_i64().unwrap_or(0)),
+                        Value::Int(row[8].as_i64().unwrap_or(0)),
+                        Value::Int(row[9].as_i64().unwrap_or(0)),
+                        Value::Int(row[10].as_i64().unwrap_or(0)),
+                        Value::Text(row[11].as_text()),
+                        Value::Text(row[12].as_text()),
+                    ],
+                )?;
+                let name = row[2].as_text();
+                if !name.trim().is_empty() {
+                    let id = row[0].as_i64().unwrap_or(0);
+                    let known = row[9].as_i64().unwrap_or(0) != 0;
+                    self.conn.query(
+                        "insert or ignore into skill_names(
+                            id, name, source, status, priority, source_id)
+                         values(?, ?, 'skills.db:skills', ?, 3, ?)",
+                        &[
+                            Value::Int(id),
+                            Value::Text(name),
+                            Value::Text(if known {
+                                "точно".to_string()
+                            } else {
+                                "из skills.db, не подтверждено".to_string()
+                            }),
+                            Value::Int(id),
+                        ],
+                    )?;
+                }
+            }
+            for row in &strings {
+                let id = row[0].as_i64().unwrap_or(0);
+                let network_id = (id > 0 && id % 10 == 0).then_some(id / 10);
+                self.conn.query(
+                    "insert into skill_strings(id, network_id, name_rus, desc_rus, facts)
+                     values(?, ?, ?, ?, ?)",
+                    &[
+                        Value::Int(id),
+                        network_id.map(Value::Int).unwrap_or(Value::Null),
+                        Value::Text(row[1].as_text()),
+                        Value::Text(row[2].as_text()),
+                        Value::Text(row[3].as_text()),
+                    ],
+                )?;
+                if let Some(network_id) = network_id {
+                    let name = row[1].as_text();
+                    if !name.trim().is_empty() {
+                        self.conn.query(
+                            "insert or ignore into skill_names(
+                                id, name, source, status, priority, source_id)
+                             values(?, ?, 'skills.db:skillstr', '×10, не подтверждено', 2, ?)",
+                            &[Value::Int(network_id), Value::Text(name), Value::Int(id)],
+                        )?;
+                    }
+                }
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            let _ = self.conn.rollback();
+            return Err(e);
+        }
+        self.conn.commit()?;
+        Ok(())
+    }
+
+    /// Прочитать справочник монстров.
+    pub fn monsters(&self) -> Result<BTreeMap<u32, crate::monsters::Monster>, String> {
+        let rows = self.conn.query(
+            "select id, name, group_name, level, hp, phys_attack, magic_attack, max_damage
+             from monsters order by id",
+            &[],
+        )?;
+        let mut out = BTreeMap::new();
+        for row in rows {
+            let Some(id) = row[0].as_i64().and_then(|n| u32::try_from(n).ok()) else {
+                continue;
+            };
+            out.insert(
+                id,
+                crate::monsters::Monster {
+                    id,
+                    name: row[1].as_text(),
+                    group: row[2].as_text(),
+                    level: row[3].as_i64().unwrap_or(0).max(0) as u32,
+                    hp: row[4].as_i64().unwrap_or(0).max(0) as u64,
+                    phys_attack: row[5].as_text(),
+                    magic_attack: row[6].as_text(),
+                    max_damage: row[7].as_i64().unwrap_or(0).max(0) as u64,
+                },
+            );
+        }
+        Ok(out)
+    }
+
+    /// Заменить справочник монстров.
+    pub fn replace_monsters(
+        &self,
+        monsters: &BTreeMap<u32, crate::monsters::Monster>,
+    ) -> Result<(), String> {
+        self.conn.exec("delete from monsters")?;
+        for monster in monsters.values() {
+            self.conn.query(
+                "insert into monsters(
+                    id, name, group_name, level, hp, phys_attack, magic_attack, max_damage)
+                 values(?, ?, ?, ?, ?, ?, ?, ?)",
+                &[
+                    Value::Int(monster.id as i64),
+                    Value::Text(monster.name.clone()),
+                    Value::Text(monster.group.clone()),
+                    Value::Int(monster.level as i64),
+                    Value::Int(monster.hp as i64),
+                    Value::Text(monster.phys_attack.clone()),
+                    Value::Text(monster.magic_attack.clone()),
+                    Value::Int(monster.max_damage as i64),
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Число записей в каталогах навыков и монстров.
+    pub fn catalog_counts(&self) -> Result<(usize, usize, usize, usize), String> {
+        let one = |sql: &str| -> Result<usize, String> {
+            Ok(self.conn.scalar(sql, &[])?.as_i64().unwrap_or(0).max(0) as usize)
+        };
+        Ok((
+            one("select count(*) from skills")?,
+            one("select count(*) from skill_strings")?,
+            one("select count(*) from skill_names")?,
+            one("select count(*) from monsters")?,
+        ))
     }
 
     // ─────────────────────────────── факты ───────────────────────────────
@@ -498,11 +1832,7 @@ impl Base {
     // ─────────────────────────────── наблюдения ───────────────────────────
 
     /// Добавить наблюдение; вернуть его номер.
-    pub fn add_observation(
-        &self,
-        session_id: i64,
-        o: &Observation,
-    ) -> Result<i64, String> {
+    pub fn add_observation(&self, session_id: i64, o: &Observation) -> Result<i64, String> {
         self.conn.query(
             "insert into observations(
                 session_id, parser, entity, entity_key, field, value, num, unit,
@@ -550,12 +1880,7 @@ impl Base {
     }
 
     /// Указать, какие наблюдения подтверждают факт.
-    pub fn link_fact_sources(
-        &self,
-        kind: &str,
-        key: &str,
-        ids: &[i64],
-    ) -> Result<(), String> {
+    pub fn link_fact_sources(&self, kind: &str, key: &str, ids: &[i64]) -> Result<(), String> {
         for id in ids {
             self.conn.query(
                 "insert or ignore into fact_sources(fact_kind, fact_key, observation_id)
@@ -608,10 +1933,7 @@ impl Base {
              join sessions s on s.id = o.session_id
              where f.fact_kind = ? and f.fact_key = ?
              order by o.id",
-            &[
-                Value::Text(kind.to_string()),
-                Value::Text(key.to_string()),
-            ],
+            &[Value::Text(kind.to_string()), Value::Text(key.to_string())],
         )?;
         Ok(rows.into_iter().map(observation_row).collect())
     }
@@ -784,6 +2106,309 @@ mod tests {
     }
 
     #[test]
+    fn profile_and_merit_queries_use_stable_character_observations() {
+        let dir = temp_dir("character_profile");
+        if !crate::sqlite::available() {
+            return;
+        }
+        let base = Base::open(&dir).expect("открытие");
+        let session = base
+            .session_id("profile-session", &dir, "2026-11-23_08-00-00")
+            .expect("запись");
+        base.add_observations(
+            session,
+            &[
+                Observation {
+                    entity: "character".into(),
+                    entity_key: "7".into(),
+                    field: "Класс".into(),
+                    value: "Воин".into(),
+                    ..Default::default()
+                },
+                Observation {
+                    entity: "character".into(),
+                    entity_key: "7".into(),
+                    field: "HP".into(),
+                    value: "100".into(),
+                    ..Default::default()
+                },
+                Observation {
+                    entity: "character".into(),
+                    entity_key: "7".into(),
+                    field: "Координата X".into(),
+                    value: "12".into(),
+                    ..Default::default()
+                },
+                Observation {
+                    entity: "character".into(),
+                    entity_key: "7".into(),
+                    field: "Доблесть".into(),
+                    value: "4".into(),
+                    ..Default::default()
+                },
+                Observation {
+                    entity: "character_candidate".into(),
+                    entity_key: "Без ID".into(),
+                    field: "Никнейм".into(),
+                    value: "Без ID".into(),
+                    ..Default::default()
+                },
+            ],
+        )
+        .expect("наблюдения");
+
+        let profile = base.character_field_values().expect("профиль");
+        assert!(profile
+            .iter()
+            .any(|value| value.character_id == 7 && value.field == "HP" && value.value == "100"));
+        assert!(!profile.iter().any(|value| value.field == "Координата X"));
+        assert!(!profile.iter().any(|value| value.character_id != 7));
+        let merit = base.merit_observations().expect("доблесть");
+        assert_eq!(merit.len(), 1);
+        assert_eq!(merit[0].character_id, 7);
+        assert_eq!(merit[0].session, "2026-11-23_08-00-00");
+        drop(base);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn guild_unity_query_reads_normalized_and_legacy_fields() {
+        let dir = temp_dir("guild_unity");
+        if !crate::sqlite::available() {
+            return;
+        }
+        let base = Base::open(&dir).expect("открытие");
+        for (name, field, value) in [
+            ("2026-11-23_08-00-00", "Фонд", "17"),
+            ("2026-11-24_08-00-00", "Рейтинг единства", "23"),
+        ] {
+            let session = base.session_id(name, &dir, name).expect("создать запись");
+            base.add_observation(
+                session,
+                &Observation {
+                    entity: "guild".into(),
+                    entity_key: "41".into(),
+                    field: field.into(),
+                    value: value.into(),
+                    ..Default::default()
+                },
+            )
+            .expect("наблюдение");
+        }
+
+        let observations = base.guild_unity_observations().expect("история рейтинга");
+        assert_eq!(observations.len(), 2);
+        assert_eq!(observations[0].value, "17");
+        assert_eq!(observations[1].value, "23");
+        assert_eq!(observations[1].session, "2026-11-24_08-00-00");
+        drop(base);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn объединение_баз_сохраняет_происхождение_и_не_дублирует_записи() {
+        let target_dir = temp_dir("merge_target");
+        let source_dir = temp_dir("merge_source с пробелом");
+        if !crate::sqlite::available() {
+            return;
+        }
+        let target = Base::open(&target_dir).expect("целевая база");
+        let source = Base::open(&source_dir).expect("исходная база");
+
+        let mut target_characters = BTreeMap::new();
+        target_characters.insert(
+            7,
+            crate::db::Character {
+                id: 7,
+                nickname: "Старый".into(),
+                ..Default::default()
+            },
+        );
+        target
+            .save_characters(&target_characters)
+            .expect("персонаж назначения");
+        target
+            .conn
+            .exec("insert into skills(id, name_rus) values(1, '')")
+            .expect("пустая строка каталога");
+        let target_session = target
+            .session_id("shared-session", &target_dir, "общая")
+            .expect("общая сессия");
+        target
+            .add_observation(
+                target_session,
+                &Observation {
+                    entity: "character".into(),
+                    entity_key: "7".into(),
+                    field: "Никнейм".into(),
+                    value: "Старый".into(),
+                    ..Default::default()
+                },
+            )
+            .expect("наблюдение назначения");
+
+        let mut source_characters = BTreeMap::new();
+        source_characters.insert(
+            7,
+            crate::db::Character {
+                id: 7,
+                nickname: "Новый".into(),
+                ..Default::default()
+            },
+        );
+        source_characters.insert(
+            8,
+            crate::db::Character {
+                id: 8,
+                nickname: "Добавленный".into(),
+                ..Default::default()
+            },
+        );
+        source
+            .save_characters(&source_characters)
+            .expect("персонажи источника");
+        source
+            .conn
+            .exec(
+                "insert into skills(id, name_rus) values(1, 'Название'), (2, 'Новое умение');
+                 insert into skill_strings(id, name_rus, desc_rus)
+                    values(1, 'Название из строки', 'Описание');
+                 insert into monsters(id, name, level) values(1, 'Монстр', 10)",
+            )
+            .expect("каталоги источника");
+        let shared_session = source
+            .session_id("shared-session", &source_dir, "общая")
+            .expect("общая сессия источника");
+        source
+            .add_observation(
+                shared_session,
+                &Observation {
+                    entity: "character".into(),
+                    entity_key: "7".into(),
+                    field: "Никнейм".into(),
+                    value: "Новый".into(),
+                    ..Default::default()
+                },
+            )
+            .expect("дублируемое наблюдение");
+        let unique_session = source
+            .session_id("unique-session", &source_dir, "новая")
+            .expect("новая сессия");
+        source
+            .add_observation(
+                unique_session,
+                &Observation {
+                    entity: "character".into(),
+                    entity_key: "8".into(),
+                    field: "Никнейм".into(),
+                    value: "Добавленный".into(),
+                    ..Default::default()
+                },
+            )
+            .expect("наблюдение персонажа");
+        let hit_id = source
+            .add_observation(
+                unique_session,
+                &Observation {
+                    entity: "hit".into(),
+                    entity_key: "1".into(),
+                    field: "урон".into(),
+                    value: "125".into(),
+                    num: Some(125.0),
+                    ..Default::default()
+                },
+            )
+            .expect("наблюдение удара");
+        source
+            .link_fact_sources("урон_навыка", "11", &[hit_id])
+            .expect("происхождение факта");
+        let mut source_facts = BTreeMap::new();
+        source_facts.insert(
+            ("урон_навыка".into(), "11".into()),
+            crate::db::Fact {
+                kind: "урон_навыка".into(),
+                key: "11".into(),
+                value: 150.0,
+                unit: "урон".into(),
+                seen: 1,
+            },
+        );
+        source.save_facts(&source_facts).expect("факт источника");
+
+        let source_counts = source.counts().expect("счётчики источника");
+        let report = target.merge_database(source.path()).expect("объединение");
+
+        assert_eq!(report.added_sessions, 1);
+        assert_eq!(report.duplicate_sessions, 1);
+        assert_eq!(report.added_observations, 2);
+        assert_eq!(report.conflict_count, 2);
+        assert_eq!(report.unmerged_facts, 1);
+        assert!(report
+            .conflicts
+            .iter()
+            .any(|conflict| conflict.contains("неполные факты")));
+        assert_eq!(report.added_characters, 1);
+        assert_eq!(target.counts().unwrap().3, 3);
+        assert_eq!(source.counts().unwrap(), source_counts);
+        assert_eq!(
+            target.characters().unwrap().get(&7).unwrap().nickname,
+            "Старый"
+        );
+        assert_eq!(
+            target.characters().unwrap().get(&8).unwrap().nickname,
+            "Добавленный"
+        );
+        assert_eq!(
+            target
+                .conn
+                .scalar("select name_rus from skills where id = 1", &[])
+                .unwrap()
+                .as_text(),
+            "Название"
+        );
+        assert_eq!(
+            target
+                .conn
+                .scalar("select count(*) from skills", &[])
+                .unwrap()
+                .as_i64(),
+            Some(2)
+        );
+        assert_eq!(
+            target
+                .conn
+                .scalar("select desc_rus from skill_strings where id = 1", &[])
+                .unwrap()
+                .as_text(),
+            "Описание"
+        );
+        assert_eq!(
+            target
+                .conn
+                .scalar("select name from monsters where id = 1", &[])
+                .unwrap()
+                .as_text(),
+            "Монстр"
+        );
+        let facts = target.facts().unwrap();
+        assert_eq!(
+            facts
+                .get(&("урон_навыка".into(), "11".into()))
+                .unwrap()
+                .value,
+            125.0
+        );
+        let fact_observations = target.observations_of_fact("урон_навыка", "11").unwrap();
+        assert_eq!(fact_observations.len(), 1);
+        assert_eq!(fact_observations[0].session_key, "unique-session");
+
+        drop(source);
+        drop(target);
+        let _ = fs::remove_dir_all(&target_dir);
+        let _ = fs::remove_dir_all(&source_dir);
+    }
+
+    #[test]
     fn персонажи_пишутся_и_читаются() {
         let dir = temp_dir("chars");
         if !crate::sqlite::available() {
@@ -810,6 +2435,159 @@ mod tests {
         assert_eq!(c.nickname, "Вася");
         assert_eq!(c.clan, "Клан");
         assert_eq!(c.seen, 3);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn удаление_персонажа_удаляет_его_наблюдения_и_связи() {
+        let dir = temp_dir("delete_character");
+        if !crate::sqlite::available() {
+            return;
+        }
+        let base = Base::open(&dir).expect("открытие");
+        let mut characters = BTreeMap::new();
+        characters.insert(
+            123,
+            crate::db::Character {
+                id: 123,
+                nickname: "повреждённая запись".into(),
+                ..Default::default()
+            },
+        );
+        base.save_characters(&characters).expect("персонаж");
+        let sid = base.session_id("key", &dir, "запись").expect("сессия");
+        let observation = Observation {
+            parser: "tables.clan".into(),
+            entity: "character".into(),
+            entity_key: "123".into(),
+            field: "Никнейм".into(),
+            value: "повреждённая запись".into(),
+            ..Default::default()
+        };
+        let observation_id = base.add_observation(sid, &observation).expect("наблюдение");
+        base.link_fact_sources("test", "123", &[observation_id])
+            .expect("связь");
+
+        base.delete_character(123).expect("удаление");
+
+        assert!(!base.characters().expect("персонажи").contains_key(&123));
+        assert!(base
+            .observations_of("character", "123")
+            .expect("наблюдения")
+            .is_empty());
+        assert!(base
+            .observations_of_fact("test", "123")
+            .expect("связи")
+            .is_empty());
+        assert!(base
+            .excluded_character_ids()
+            .expect("исключённые")
+            .contains(&123));
+        base.save_characters(&characters)
+            .expect("исключение сохраняется при повторной записи");
+        assert!(!base.characters().expect("персонажи").contains_key(&123));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn история_никнеймов_связывает_однозначные_кандидаты() {
+        let dir = temp_dir("nickname_history");
+        if !crate::sqlite::available() {
+            return;
+        }
+        let base = Base::open(&dir).expect("открытие");
+        let mut characters = BTreeMap::new();
+        characters.insert(
+            7,
+            crate::db::Character {
+                id: 7,
+                nickname: "Новый".into(),
+                ..Default::default()
+            },
+        );
+        base.save_characters(&characters).expect("персонаж");
+        let sid = base.session_id("key", &dir, "запись").expect("сессия");
+        base.add_observation(
+            sid,
+            &Observation {
+                parser: "tables.clan".into(),
+                entity: "character".into(),
+                entity_key: "7".into(),
+                field: "Никнейм".into(),
+                value: "Старый".into(),
+                ..Default::default()
+            },
+        )
+        .expect("старый ник");
+        base.add_observation(
+            sid,
+            &Observation {
+                parser: "chat".into(),
+                entity: "character_candidate".into(),
+                entity_key: "Старый".into(),
+                field: "Никнейм".into(),
+                value: "Старый".into(),
+                ..Default::default()
+            },
+        )
+        .expect("кандидат из чата");
+
+        assert_eq!(
+            base.character_nickname_history()
+                .expect("история")
+                .get(&7)
+                .unwrap(),
+            &vec!["Старый".to_string()]
+        );
+        assert_eq!(base.link_character_candidates().expect("связать"), 1);
+        assert!(base
+            .observations_of("character_candidate", "Старый")
+            .expect("кандидаты")
+            .is_empty());
+        assert_eq!(
+            base.observations_of("character", "7")
+                .expect("персонаж")
+                .len(),
+            2
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn импорт_каталога_умений_сохраняет_точное_имя_и_кандидат() {
+        let dir = temp_dir("skills");
+        if !crate::sqlite::available() {
+            return;
+        }
+        let source_path = dir.join("skills.db");
+        let source = Conn::open(&source_path).expect("исходная база");
+        source
+            .exec(
+                "create table skills(
+                    skill_id integer primary key, skill_id_hex text, name_rus text,
+                    name_en text, name_raw text, icon text, icon_pack text, hits integer,
+                    total_damage integer, known_name integer, known_icon integer,
+                    sources text, name_str text
+                 );
+                 create table skillstr(
+                    skill_id integer primary key, name_rus text, desc_rus text, facts text
+                 );
+                 insert into skills values(42, '0x002A', 'Точное имя', '', '', '', '', 1, 2, 1, 0, 'test', '');
+                 insert into skillstr values(420, 'Кандидат', 'Описание', '{}');",
+            )
+            .expect("данные источника");
+        drop(source);
+
+        let base = Base::open(&dir).expect("открытие базы");
+        base.import_skill_database(&source_path)
+            .expect("импорт умений");
+        assert_eq!(base.catalog_counts().expect("счётчики"), (1, 1, 2, 0));
+        let rows = base.skill_names().expect("имена");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, "Точное имя");
+        assert_eq!(rows[0].priority, 3);
+        assert_eq!(rows[1].name, "Кандидат");
+        assert_eq!(rows[1].priority, 2);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -845,7 +2623,9 @@ mod tests {
         assert_eq!(rows[0].observation.packet_offset, Some(4096));
         assert_eq!(rows[0].observation.offset, Some(4104));
         assert_eq!(rows[0].session, "запись 1");
-        let fact_rows = base.observations_of_fact("урон_навыка", "12").expect("факт");
+        let fact_rows = base
+            .observations_of_fact("урон_навыка", "12")
+            .expect("факт");
         assert_eq!(fact_rows.len(), 1);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -902,7 +2682,10 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].observation.field, "Никнейм");
         assert_eq!(found[0].observation.packet_id, Some(7));
-        assert!(base.search_value("Несуществующее", 10).expect("поиск").is_empty());
+        assert!(base
+            .search_value("Несуществующее", 10)
+            .expect("поиск")
+            .is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 }

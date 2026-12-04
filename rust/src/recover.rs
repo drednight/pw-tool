@@ -420,11 +420,7 @@ fn xor_window(buf: &mut [u8], filled: &mut usize, cipher: &[u8], ks: &[u8], need
 
 /// Расшифровать поток целиком по ключевому потоку.
 fn xor_all(cipher: &[u8], ks: &[u8]) -> Vec<u8> {
-    cipher
-        .iter()
-        .zip(ks.iter())
-        .map(|(a, b)| a ^ b)
-        .collect()
+    cipher.iter().zip(ks.iter()).map(|(a, b)| a ^ b).collect()
 }
 
 /// Перебрать все ключи из кэша и все сдвиги — найти тот, после которого

@@ -468,10 +468,7 @@ pub fn recover_key(pcap: &Path, dir: &Path) -> Result<RecoverOutcome, String> {
     }
 
     if sessions.is_empty() {
-        return Err(format!(
-            "в {} нет соединений порта 29000",
-            pcap.display()
-        ));
+        return Err(format!("в {} нет соединений порта 29000", pcap.display()));
     }
 
     // Ключи из кэша.
@@ -560,14 +557,17 @@ pub fn recover_key(pcap: &Path, dir: &Path) -> Result<RecoverOutcome, String> {
             let saved_c = dir.join("c2s_восстановленный.bin");
             match fs::write(&saved_c, &c2s) {
                 Ok(()) => {
-                    out.lines.push(format!("поток клиента сохранён: {}", saved_c.display()));
+                    out.lines
+                        .push(format!("поток клиента сохранён: {}", saved_c.display()));
                     out.saved = Some(saved_c);
                 }
                 Err(e) => out.lines.push(format!("поток клиента не сохранён: {}", e)),
             }
             let saved_s = dir.join("s2c_восстановленный.bin");
             match fs::write(&saved_s, &s2c) {
-                Ok(()) => out.lines.push(format!("поток сервера сохранён: {}", saved_s.display())),
+                Ok(()) => out
+                    .lines
+                    .push(format!("поток сервера сохранён: {}", saved_s.display())),
                 Err(e) => out.lines.push(format!("поток сервера не сохранён: {}", e)),
             }
             return Ok(out);
@@ -787,14 +787,17 @@ pub fn post_process(dir: &Path) -> PostResult {
                 if let Some(cov) = crate::sessions::coverage_in(dir) {
                     res.coverage = Some(cov);
                     match crate::sessions::save_coverage(dir, &cov) {
-                        Ok((md, csv)) => res
-                            .lines
-                            .push(format!("покрытие: {} (и {})", md.display(), csv.display())),
+                        Ok((md, csv)) => res.lines.push(format!(
+                            "покрытие: {} (и {})",
+                            md.display(),
+                            csv.display()
+                        )),
                         Err(e) => res.lines.push(format!("покрытие: {}", e)),
                     }
                 }
                 // 3б) чат: `чат_весь.csv` рядом с потоком.
-                let chat_lines = crate::chatextract::extract_to_csv(&dir.join(crate::sessions::S2C));
+                let chat_lines =
+                    crate::chatextract::extract_to_csv(&dir.join(crate::sessions::S2C));
                 if chat_lines > 0 {
                     res.lines.push(format!(
                         "чат: {} реплик ({})",
@@ -820,7 +823,8 @@ pub fn post_process(dir: &Path) -> PostResult {
             }
         }
     } else {
-        res.lines.push(format!("исходная запись не найдена: {}", pcap.display()));
+        res.lines
+            .push(format!("исходная запись не найдена: {}", pcap.display()));
         None
     };
 
@@ -1141,8 +1145,7 @@ pub fn capture_live(
         let mut last_ok: HashMap<net::ConnKey, Decoded> = HashMap::new();
         // Соединения, которые уже не расшифровались: о неудаче сообщаем
         // один раз, иначе журнал забивается одинаковыми строками.
-        let mut failed: std::collections::HashSet<net::ConnKey> =
-            std::collections::HashSet::new();
+        let mut failed: std::collections::HashSet<net::ConnKey> = std::collections::HashSet::new();
         let mut last_report = Instant::now();
         while let Ok((conn, to_server, seq, psh, syn, payload)) = seg_rx.recv() {
             let s = sessions.entry(conn).or_insert_with(|| {
@@ -1322,9 +1325,7 @@ pub fn capture_live(
                                 crate::gnet::ClientOpen::Token => {
                                     "открытый токен 0x451 — вход на игровой сервер"
                                 }
-                                crate::gnet::ClientOpen::Login => {
-                                    "пакет входа 03 41 — рукопожатие"
-                                }
+                                crate::gnet::ClientOpen::Login => "пакет входа 03 41 — рукопожатие",
                             };
                             let _ = note!("{}: {}", conn_str(&seg.conn), what);
                         }

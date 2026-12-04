@@ -385,11 +385,7 @@ mod tests {
 
     #[test]
     fn header_and_comments_are_ignored_when_parsing() {
-        let text = format!(
-            "{}\n# просто комментарий\n\n{}\n",
-            HEADER,
-            render(&key())
-        );
+        let text = format!("{}\n# просто комментарий\n\n{}\n", HEADER, render(&key()));
         let parsed = parse(&text);
         assert_eq!(parsed.len(), 1, "должна остаться одна запись");
         assert_eq!(parsed[0].cli_seq, 7);
@@ -408,12 +404,12 @@ mod tests {
 
     #[test]
     fn broken_lines_are_skipped_not_fatal() {
-        let text = format!(
-            "{}\nерунда\nconn=|||\n{}\n",
-            HEADER,
-            render(&key())
-        );
+        let text = format!("{}\nерунда\nconn=|||\n{}\n", HEADER, render(&key()));
         let parsed = parse(&text);
-        assert_eq!(parsed.len(), 1, "битые строки пропускаются, хорошая читается");
+        assert_eq!(
+            parsed.len(),
+            1,
+            "битые строки пропускаются, хорошая читается"
+        );
     }
 }

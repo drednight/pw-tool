@@ -96,6 +96,22 @@ pub fn format_datetime(unix: i64) -> String {
     format!("{:02}.{:02}.{:04} {:02}:{:02}:{:02}", d, m, y, h, mi, s)
 }
 
+/// "2026-11-27 12:59:03 UTC".
+pub fn format_datetime_utc(unix: i64) -> String {
+    let days = unix.div_euclid(86400);
+    let secs = unix.rem_euclid(86400);
+    let (y, m, d) = civil_from_days(days);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+        y,
+        m,
+        d,
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
+}
+
 /// "27.11.2026"
 pub fn format_date(unix: i64) -> String {
     let (y, m, d, _, _, _) = parts(unix);
@@ -141,5 +157,24 @@ pub fn plural(n: usize, one: &str, few: &str, many: &str) -> String {
         format!("{} {}", n, few)
     } else {
         format!("{} {}", n, many)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utc_datetime_handles_epoch_and_negative_seconds() {
+        assert_eq!(format_datetime_utc(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(format_datetime_utc(-1), "1969-12-31 23:59:59 UTC");
+    }
+
+    #[test]
+    fn utc_datetime_formats_calendar_date() {
+        assert_eq!(
+            format_datetime_utc(1_735_689_600),
+            "2025-01-01 00:00:00 UTC"
+        );
     }
 }

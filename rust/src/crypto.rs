@@ -144,8 +144,7 @@ impl Rc4 {
             let j = self.j.wrapping_add(self.s[i as usize]);
             self.j = j;
             self.s.swap(i as usize, j as usize);
-            let k =
-                self.s[(self.s[i as usize].wrapping_add(self.s[j as usize])) as usize];
+            let k = self.s[(self.s[i as usize].wrapping_add(self.s[j as usize])) as usize];
             out.push(b ^ k);
         }
         out

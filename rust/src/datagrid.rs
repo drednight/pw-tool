@@ -1,6 +1,6 @@
 // Красивая таблица: липкая шапка, чередование строк, выравнивание чисел,
 // сортировка по клику, поиск, выделение строки, экспорт в CSV и настройка
-// внешнего вида/колонок пользователем (сохраняется в PWtool\table_layout.ini).
+// внешнего вида/колонок пользователем (сохраняется в PWtool\Настройки\table_layout.ini).
 //
 // Решения таблицы (что показывать, в каком порядке, какой ширины колонки)
 // вынесены в `gridlogic.rs` — там нет egui, и их можно проверять тестами.
@@ -15,7 +15,7 @@ use eframe::egui::{self, Color32, FontId, Pos2, Rect, RichText, Sense, Vec2};
 use crate::csv;
 use crate::fmt;
 use crate::gridlogic::{self, Empty};
-use crate::theme::HEADING;
+use crate::theme::{tint, HEADING};
 
 // Геометрия таблицы — из общей темы (theme.rs).
 pub const PAD: f32 = crate::theme::CELL_PAD;
@@ -56,6 +56,13 @@ pub struct DataGrid {
     pub accent: Vec<Option<Color32>>,
     /// Разделять тысячи при показе чисел.
     pub thousands: bool,
+    /// Выделенная ячейка: (строка, колонка исходного заголовка).
+    pub selected_cell: Option<(usize, usize)>,
+    /// Пояснение к колонке — показывается в подсказке над шапкой.
+    pub hints: Vec<String>,
+    /// Последнее скопированное значение — видно, что именно ушло в буфер.
+    pub last_copy: String,
+    last_copy_at: Option<std::time::Instant>,
     /// Всё, что пользователь может настроить сам.
     pub prefs: GridPrefs,
     /// Пользователь перетащил границу колонки — вид надо сохранить.
@@ -81,6 +88,10 @@ impl DataGrid {
             empty_text: "Данных нет".into(),
             accent: Vec::new(),
             thousands: true,
+            selected_cell: None,
+            hints: Vec::new(),
+            last_copy: String::new(),
+            last_copy_at: None,
             prefs: GridPrefs::default(),
             layout_dirty: false,
             last_widths: Vec::new(),
@@ -110,8 +121,15 @@ impl DataGrid {
             self.prefs.order.clear();
             self.prefs.hidden.clear();
             self.prefs.widths.clear();
+            self.hints.clear();
+            self.selected_cell = None;
         }
         self.prefs.sync(self.header.len());
+    }
+
+    /// Пояснение к колонкам: одна строка на колонку, пусто — нет подсказки.
+    pub fn set_hints(&mut self, hints: Vec<String>) {
+        self.hints = hints;
     }
 
     /// Сбросить вид таблицы к умолчаниям.
@@ -121,16 +139,18 @@ impl DataGrid {
         self.prefs.sync(n);
     }
 
-    pub fn load_layout(&mut self, path: &Path, id: &str) {
+    pub fn load_layout(&mut self, path: &Path, id: &str) -> bool {
         let Ok(text) = fs::read_to_string(path) else {
-            return;
+            return false;
         };
         let mut inside = false;
+        let mut found = false;
         let mut p = GridPrefs::default();
         for line in text.lines() {
             let l = line.trim();
             if l.starts_with('[') && l.ends_with(']') {
                 inside = l[1..l.len() - 1].trim() == id;
+                found |= inside;
                 continue;
             }
             if !inside || l.is_empty() || l.starts_with('#') || l.starts_with(';') {
@@ -153,8 +173,12 @@ impl DataGrid {
                 _ => {}
             }
         }
+        if !found {
+            return false;
+        }
         p.sync(self.header.len());
         self.prefs = p;
+        true
     }
 
     pub fn save_layout(&self, path: &Path, id: &str) -> Result<(), String> {
@@ -290,6 +314,9 @@ impl DataGrid {
         let area_h = plan.area_h;
         let grid_id = ui.make_persistent_id(id);
         let mut copied_row: Option<String> = None;
+        let mut copied_cell: Option<String> = None;
+        let mut picked_cell: Option<(usize, usize)> = None;
+        let mut picked_row: Option<usize> = None;
 
         egui::ScrollArea::both()
             .id_salt(id)
@@ -322,8 +349,11 @@ impl DataGrid {
                 ui.allocate_exact_size(Vec2::new(total_w, content_h), Sense::hover());
 
                 // Подложка и границы таблицы.
-                ui.painter()
-                    .rect_filled(Rect::from_min_size(origin, Vec2::new(total_w, content_h)), 8.0, BG);
+                ui.painter().rect_filled(
+                    Rect::from_min_size(origin, Vec2::new(total_w, content_h)),
+                    8.0,
+                    BG,
+                );
                 ui.painter().rect_stroke(
                     Rect::from_min_size(origin, Vec2::new(total_w, content_h)),
                     8.0,
@@ -346,11 +376,36 @@ impl DataGrid {
                         grid_id.clone().with(("row", *row_idx)),
                         Sense::click(),
                     );
-                    if resp.clicked() {
-                        self.selected = Some(*row_idx);
+                    let Some(row) = self.rows.get(*row_idx) else {
+                        continue;
+                    };
+                    // Какая ячейка под курсором: по ней и копируем значение.
+                    let mut hover_cell: Option<usize> = None;
+                    if resp.hovered() {
+                        if let Some(p) = ui.ctx().pointer_hover_pos() {
+                            let mut hx = origin.x;
+                            for (k, &col) in cols.iter().enumerate() {
+                                let w = widths.get(k).copied().unwrap_or(0.0);
+                                if p.x >= hx && p.x < hx + w {
+                                    hover_cell = Some(col);
+                                    break;
+                                }
+                                hx += w;
+                            }
+                        }
                     }
                     if resp.double_clicked() {
-                        copied_row = self.selected_row_text();
+                        // Двойной клик по строке — копировать строку целиком.
+                        copied_row = Some(row.join("\t"));
+                    } else if resp.clicked() {
+                        picked_row = Some(*row_idx);
+                        if let Some(col) = hover_cell {
+                            // Обычный клик по ячейке — копировать только её.
+                            picked_cell = Some((*row_idx, col));
+                            if let Some(v) = row.get(col) {
+                                copied_cell = Some(v.clone());
+                            }
+                        }
                     }
                     let selected = self.selected == Some(*row_idx);
                     let bg = if selected {
@@ -372,12 +427,22 @@ impl DataGrid {
                         );
                     }
 
-                    let Some(row) = self.rows.get(*row_idx) else {
-                        continue;
-                    };
                     let mut x = origin.x;
                     for (k, &col) in cols.iter().enumerate() {
                         let Some(w) = widths.get(k) else { break };
+                        if resp.hovered() && hover_cell == Some(col) {
+                            ui.painter().rect_filled(
+                                Rect::from_min_size(Pos2::new(x, y), Vec2::new(*w, row_h)),
+                                0.0,
+                                tint(ACCENT, 26),
+                            );
+                        } else if self.selected_cell == Some((*row_idx, col)) {
+                            ui.painter().rect_filled(
+                                Rect::from_min_size(Pos2::new(x, y), Vec2::new(*w, row_h)),
+                                0.0,
+                                tint(ACCENT, 42),
+                            );
+                        }
                         let numeric = self.numeric.get(col).copied().unwrap_or(false);
                         let text = row
                             .get(col)
@@ -484,20 +549,38 @@ impl DataGrid {
                             egui::Stroke::new(2.0, ACCENT),
                         );
                     }
-                    // Подсказка с полным названием колонки.
-                    resp.on_hover_text(format!(
-                        "{}  ·  клик — сортировка{}",
-                        title,
-                        if active {
-                            if self.sort_desc {
-                                " (по убыванию)"
+                    // Подсказка: название колонки, её смысл и сортировка.
+                    let hint = self.hints.get(col).map(String::as_str).unwrap_or("");
+                    resp.on_hover_text(if hint.is_empty() {
+                        format!(
+                            "{}  ·  клик — сортировка{}",
+                            title,
+                            if active {
+                                if self.sort_desc {
+                                    " (по убыванию)"
+                                } else {
+                                    " (по возрастанию)"
+                                }
                             } else {
-                                " (по возрастанию)"
+                                ""
                             }
-                        } else {
-                            ""
-                        }
-                    ));
+                        )
+                    } else {
+                        format!(
+                            "{}\n{}\nклик — сортировка{}",
+                            title,
+                            hint,
+                            if active {
+                                if self.sort_desc {
+                                    " (по убыванию)"
+                                } else {
+                                    " (по возрастанию)"
+                                }
+                            } else {
+                                ""
+                            }
+                        )
+                    });
                     hx += w;
 
                     // Граница между колонками — её можно тянуть мышью.
@@ -507,11 +590,8 @@ impl DataGrid {
                             Pos2::new(grip_x - 3.0, header_y),
                             Vec2::new(6.0, head_h),
                         );
-                        let gr = ui.interact(
-                            grip,
-                            grid_id.clone().with(("grip", col)),
-                            Sense::drag(),
-                        );
+                        let gr =
+                            ui.interact(grip, grid_id.clone().with(("grip", col)), Sense::drag());
                         if gr.dragged() {
                             let cur = self.prefs.user_width(col).unwrap_or(*w);
                             let next = (cur + gr.drag_delta().x).clamp(48.0, 900.0);
@@ -533,7 +613,24 @@ impl DataGrid {
                 }
             });
 
+        if let Some(r) = picked_row {
+            self.selected = Some(r);
+        }
+        if let Some((r, c)) = picked_cell {
+            self.selected_cell = Some((r, c));
+            self.last_copy = self
+                .rows
+                .get(r)
+                .and_then(|row| row.get(c))
+                .cloned()
+                .unwrap_or_default();
+            self.last_copy_at = Some(std::time::Instant::now());
+        }
         if let Some(text) = copied_row {
+            ui.ctx().copy_text(text);
+            self.last_copy = "строка целиком".into();
+            self.last_copy_at = Some(std::time::Instant::now());
+        } else if let Some(text) = copied_cell {
             ui.ctx().copy_text(text);
         }
         self.show_footer_line(ui, view.len());
@@ -565,21 +662,36 @@ impl DataGrid {
                 });
                 ui.add_space(4.0);
                 ui.label(RichText::new(hint).small().color(TEXT_DIM));
-                if reason == Empty::NoMatch && ui.small_button("сбросить фильтр").clicked() {
+                if reason == Empty::NoMatch && ui.small_button("сбросить фильтр").clicked()
+                {
                     self.filter.clear();
                 }
             });
     }
 
-    /// Строка под таблицей: сколько показано и что выбрано.
+    /// Строка под таблицей: сколько показано, что скопировано и как копировать.
     fn show_footer_line(&self, ui: &mut egui::Ui, shown: usize) {
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(format!("показано {} из {}", shown, self.rows.len()))
                     .small()
                     .color(TEXT_DIM),
             );
+            // Недавнее копирование видно сразу: иначе непонятно, сработал ли клик.
+            let fresh = self
+                .last_copy_at
+                .map(|t| t.elapsed().as_secs() < 5)
+                .unwrap_or(false);
+            if fresh && !self.last_copy.is_empty() {
+                ui.add_space(10.0);
+                let shown_copy: String = self.last_copy.chars().take(60).collect();
+                ui.label(
+                    RichText::new(format!("✓ скопировано: {}", shown_copy))
+                        .small()
+                        .color(crate::theme::GOOD),
+                );
+            }
             if let Some(row) = self.selected.and_then(|i| self.rows.get(i)) {
                 ui.add_space(10.0);
                 let text = row
@@ -598,7 +710,7 @@ impl DataGrid {
             }
             ui.add_space(10.0);
             ui.label(
-                RichText::new("двойной клик по строке — скопировать")
+                RichText::new("клик по ячейке — скопировать значение · двойной клик по строке — скопировать строку")
                     .small()
                     .color(crate::theme::FAINT),
             );

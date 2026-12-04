@@ -1,9 +1,8 @@
 // Просмотр чата из готового разбора боя.
 //
-// Источник — `PWtool\Разбор боя\чат_весь.csv` (деfilled UTF-16 -> UTF-8, время
-// восстановлено по MPPC-блокам). Здесь нет догадок о каналах: числовой код
-// показывается как есть, а человеческое имя берётся только из пользовательской
-// таблицы `chat_channels.csv`, где источник записи указан явно.
+// Источник — `PWtool\Разбор боя\чат_весь.csv` (UTF-16 декодирован, время
+// восстановлено по MPPC-блокам). Числовые коды каналов сохраняются; имя
+// показывается только с явной пометкой, если оно основано на наблюдениях.
 //
 // Смайлы: из `interfaces.pck` подтверждены 33 элемента панели `FaceCmd_01..33`
 // с русскими названиями в локализации. Это icon ID интерфейса, а НЕ сетевой
@@ -202,6 +201,7 @@ impl Log {
         &self,
         indices: &[usize],
         emotes: &[Emote],
+        aliases: &[Alias],
         show_markup: bool,
     ) -> Vec<Vec<String>> {
         indices
@@ -211,7 +211,7 @@ impl Log {
                 vec![
                     m.time.clone(),
                     m.kind.clone(),
-                    m.channel.clone(),
+                    channel_label(&m.kind, &m.channel, aliases),
                     m.id.clone(),
                     m.author.clone(),
                     display_text(&m.text, emotes, show_markup),
@@ -235,16 +235,39 @@ fn numeric_id(s: &str) -> (u8, u64) {
     }
 }
 
-/// Коды, реально встреченные в разборе. Названия не придумываются.
+/// Названия каналов, встреченных в записях.
+///
+/// Точную привязку кодов к каналам даёт только сама игра, поэтому
+/// «мировой» и «клан» помечены как предположение: в записях код 0 ведёт
+/// себя как общий чат, а код 3 — как клановый. Остальные коды остаются
+/// «Канал N», и любое название можно заменить своим в
+/// `PWtool\Отчёты\chat_channels.csv`.
 pub fn default_aliases() -> Vec<Alias> {
     let mut out = Vec::new();
+    let presumed = "предположительно (по наблюдениям в записях)";
+    let source = "чат_весь.csv (поле «канал»)";
+    for (kind, id, label) in [
+        ("реплика игрока", "0", "Мировой чат"),
+        ("реплика игрока", "3", "Клан / гильдия"),
+        ("короткая реплика", "0", "Мировой чат"),
+        ("короткая реплика", "3", "Клан / гильдия"),
+    ] {
+        out.push(Alias {
+            kind: kind.into(),
+            id: id.into(),
+            label: label.into(),
+            status: presumed.into(),
+            source: source.into(),
+        });
+    }
+    // Старый формат отчёта: тип числом (1 — обычный чат, 8 — прочие).
     for id in ["0", "1", "2", "3", "4", "5", "10"] {
         out.push(Alias {
             kind: "1".into(),
             id: id.into(),
             label: format!("Канал {}", id),
-            status: "название не подтверждено".into(),
-            source: "чат_весь.csv (type 1, sub)".into(),
+            status: "старый формат отчёта".into(),
+            source: "чат_весь.csv (type 1)".into(),
         });
     }
     for id in [
@@ -254,7 +277,7 @@ pub fn default_aliases() -> Vec<Alias> {
             kind: "8".into(),
             id: id.into(),
             label: format!("Тип 8 · {}", id),
-            status: "название не подтверждено".into(),
+            status: "старый формат отчёта".into(),
             source: "чат_весь.csv (type 8, p[7])".into(),
         });
     }
@@ -308,16 +331,23 @@ pub fn alias<'a>(kind: &str, id: &str, aliases: &'a [Alias]) -> Option<&'a Alias
 
 /// Подпись канала для комбобокса и ленты.
 pub fn channel_label(kind: &str, id: &str, aliases: &[Alias]) -> String {
+    if kind.contains("систем") {
+        return "Система".to_string();
+    }
     alias(kind, id, aliases)
         .map(|a| {
             if a.status.starts_with("подтвер") {
                 format!("{} ({})", a.label, id)
+            } else if a.status.starts_with("предполож") {
+                format!("{}? ({})", a.label, id)
             } else {
                 format!("{} [неизв.]", a.label)
             }
         })
         .unwrap_or_else(|| {
-            if kind == "1" {
+            if kind.contains("систем") {
+                "Система".to_string()
+            } else if kind == "1" || kind.contains("реплика") {
                 format!("Канал {} [неизв.]", id)
             } else {
                 format!("Тип {} · {} [неизв.]", kind, id)
@@ -329,10 +359,13 @@ pub fn channel_label(kind: &str, id: &str, aliases: &[Alias]) -> String {
 pub fn channel_info(kind: &str, id: &str, aliases: &[Alias]) -> String {
     match alias(kind, id, aliases) {
         Some(a) => format!(
-            "{}\nтип {} · код {}\n{}\n{}",
+            "{}\nтип «{}» · код {}\n{}\n{}",
             a.label, kind, id, a.status, a.source
         ),
-        None => format!("тип {} · код {} [неизв.]\nисточник не найден", kind, id),
+        None => format!(
+            "тип «{}» · код {}\nназвание не подтверждено — его можно задать в PWtool\\Отчёты\\chat_channels.csv",
+            kind, id
+        ),
     }
 }
 
@@ -520,6 +553,27 @@ pub fn channel_reference() -> BTreeMap<&'static str, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guessed_channels_are_marked_and_unknown_codes_stay_unknown() {
+        let aliases = default_aliases();
+        assert_eq!(
+            channel_label("реплика игрока", "0", &aliases),
+            "Мировой чат? (0)"
+        );
+        assert_eq!(
+            channel_label("реплика игрока", "3", &aliases),
+            "Клан / гильдия? (3)"
+        );
+        assert_eq!(
+            channel_label("реплика игрока", "7", &aliases),
+            "Канал 7 [неизв.]"
+        );
+        assert_eq!(
+            channel_label("системное сообщение", "0", &aliases),
+            "Система"
+        );
+    }
 
     #[test]
     fn csv_quotes_and_semicolons() {

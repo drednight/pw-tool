@@ -4,67 +4,67 @@
 // `datagrid.rs` — другой, и страницы выглядели будто из разных программ.
 // Теперь всё берётся отсюда: правишь один раз — меняется всё приложение.
 //
-// Тема тёмная одна: интерфейс, в котором приходится читать длинные таблицы,
-// логи и отчёты, иначе глаза устают.
+// Тема построена как рабочий прибор: глубокий графит, поверхности холодного
+// металла и мягкий бирюзовый сигнал для активных элементов.
 
 use eframe::egui::{self, Color32, FontId, Stroke, Vec2};
 
 // ── Поверхности ────────────────────────────────────────────────
 // От самой глубокой (фон окна) к самой светлой (наведение курсора).
 /// Чем выше уровень, тем ближе к пользователю.
-pub const BG: Color32 = Color32::from_rgb(11, 13, 19);
-pub const NAV: Color32 = Color32::from_rgb(15, 18, 25);
-pub const CARD: Color32 = Color32::from_rgb(20, 24, 32);
-pub const TILE: Color32 = Color32::from_rgb(28, 33, 43);
-pub const TILE_HOVER: Color32 = Color32::from_rgb(38, 45, 58);
-pub const CARD_BORDER: Color32 = Color32::from_rgb(41, 47, 60);
-pub const BORDER_STRONG: Color32 = Color32::from_rgb(59, 68, 85);
+pub const BG: Color32 = Color32::from_rgb(13, 18, 21);
+pub const NAV: Color32 = Color32::from_rgb(16, 24, 28);
+pub const CARD: Color32 = Color32::from_rgb(22, 32, 35);
+pub const TILE: Color32 = Color32::from_rgb(29, 42, 45);
+pub const TILE_HOVER: Color32 = Color32::from_rgb(38, 55, 58);
+pub const CARD_BORDER: Color32 = Color32::from_rgb(44, 61, 63);
+pub const BORDER_STRONG: Color32 = Color32::from_rgb(62, 82, 83);
 
 // ── Акцент и смысловые цвета ───────────────────────────────────
 /// Основной акцент: кнопки, активный раздел, ссылки.
-pub const ACCENT: Color32 = Color32::from_rgb(96, 165, 250);
+pub const ACCENT: Color32 = Color32::from_rgb(102, 207, 191);
 /// Второй акцент: разборы, отчёты, «умные» блоки.
-pub const ACCENT_2: Color32 = Color32::from_rgb(167, 139, 250);
+pub const ACCENT_2: Color32 = Color32::from_rgb(145, 180, 185);
 /// Успех: разобрано, работает, найдено.
-pub const GOOD: Color32 = Color32::from_rgb(90, 200, 130);
+pub const GOOD: Color32 = Color32::from_rgb(108, 199, 151);
 /// Внимание: не полностью, не хватает ключа.
-pub const WARN: Color32 = Color32::from_rgb(255, 190, 80);
+pub const WARN: Color32 = Color32::from_rgb(239, 174, 90);
 /// Ошибка: не разобрано, сломано.
-pub const BAD: Color32 = Color32::from_rgb(240, 120, 120);
+pub const BAD: Color32 = Color32::from_rgb(224, 119, 111);
 /// Справка: нейтральная подсказка.
-pub const INFO: Color32 = Color32::from_rgb(94, 206, 214);
+pub const INFO: Color32 = Color32::from_rgb(126, 188, 204);
 
 // ── Таблицы ────────────────────────────────────────────────────
 /// Фон сетки таблицы.
-pub const GRID_BG: Color32 = Color32::from_rgb(20, 24, 32);
+pub const GRID_BG: Color32 = Color32::from_rgb(18, 27, 30);
 /// Строка заголовка таблицы.
-pub const GRID_HEAD: Color32 = Color32::from_rgb(30, 35, 46);
+pub const GRID_HEAD: Color32 = Color32::from_rgb(30, 44, 47);
 /// Чередующаяся строка — чуть темнее фона.
-pub const GRID_ZEBRA: Color32 = Color32::from_rgb(23, 27, 36);
+pub const GRID_ZEBRA: Color32 = Color32::from_rgb(22, 32, 35);
 /// Выделенная строка.
 ///
 /// В egui 0.37 `from_rgba_unmultiplied` — обычная функция, а не const,
 /// поэтому для констант есть отдельный вариант `_const`.
-pub const GRID_SELECTED: Color32 = Color32::from_rgba_unmultiplied_const(96, 165, 250, 90);
+pub const GRID_SELECTED: Color32 = Color32::from_rgba_unmultiplied_const(67, 151, 139, 105);
 
 // ── Текст ──────────────────────────────────────────────────────
 /// Заголовки и важные значения.
-pub const HEADING: Color32 = Color32::from_rgb(234, 240, 250);
+pub const HEADING: Color32 = Color32::from_rgb(230, 238, 236);
 /// Обычный текст.
-pub const TEXT: Color32 = Color32::from_rgb(205, 213, 228);
+pub const TEXT: Color32 = Color32::from_rgb(204, 216, 213);
 /// Пояснения и подписи.
-pub const MUTED: Color32 = Color32::from_rgb(142, 153, 172);
+pub const MUTED: Color32 = Color32::from_rgb(151, 170, 167);
 /// Едва заметный текст: подписи колонок, счётчики.
-pub const FAINT: Color32 = Color32::from_rgb(104, 114, 132);
+pub const FAINT: Color32 = Color32::from_rgb(128, 147, 145);
 
 // ── Текст на цветной подложке ──────────────────────────────────
 // Кнопка залита смысловым цветом — текст на ней должен быть тёмным.
-pub const ON_COLOR: Color32 = Color32::from_rgb(8, 14, 24);
-pub const ON_COLOR_GREEN: Color32 = Color32::from_rgb(8, 20, 14);
-pub const ON_COLOR_RED: Color32 = Color32::from_rgb(24, 8, 8);
+pub const ON_COLOR: Color32 = Color32::from_rgb(9, 23, 21);
+pub const ON_COLOR_GREEN: Color32 = Color32::from_rgb(8, 22, 16);
+pub const ON_COLOR_RED: Color32 = Color32::from_rgb(24, 10, 9);
 
 /// Текст обычной строки журнала.
-pub const LOG_TEXT: Color32 = Color32::from_rgb(200, 210, 225);
+pub const LOG_TEXT: Color32 = Color32::from_rgb(198, 212, 209);
 
 // ── Категориальная палитра ─────────────────────────────────────
 // Плитки показателей и коды локаций должны различаться между собой,
@@ -122,9 +122,9 @@ pub const FS_HUGE: f32 = 26.0;
 
 // ── Геометрия ──────────────────────────────────────────────────
 /// Радиус карточек.
-pub const R_CARD: f32 = 12.0;
+pub const R_CARD: f32 = 8.0;
 /// Радиус кнопок и полей ввода.
-pub const R_CTRL: f32 = 7.0;
+pub const R_CTRL: f32 = 5.0;
 /// Радиус плашек (по сути круг).
 pub const R_PILL: f32 = 999.0;
 /// Отступ между карточками.
@@ -134,9 +134,9 @@ pub const PAD: f32 = 14.0;
 /// Внутренний отпуск ячейки таблицы.
 pub const CELL_PAD: f32 = 12.0;
 /// Высота строки заголовка таблицы.
-pub const GRID_HEADER_H: f32 = 32.0;
+pub const GRID_HEADER_H: f32 = 34.0;
 /// Высота строки таблицы.
-pub const GRID_ROW_H: f32 = 26.0;
+pub const GRID_ROW_H: f32 = 28.0;
 
 /// Цвет с прозрачностью — для подложек и мягких подсветок.
 pub fn tint(c: Color32, alpha: u8) -> Color32 {
@@ -169,7 +169,7 @@ pub fn install(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG;
     visuals.window_fill = CARD;
-    visuals.extreme_bg_color = Color32::from_rgb(8, 10, 14);
+    visuals.extreme_bg_color = Color32::from_rgb(9, 14, 17);
     visuals.faint_bg_color = TILE;
     visuals.hyperlink_color = ACCENT;
     visuals.selection.bg_fill = tint(ACCENT, 70);
@@ -182,24 +182,24 @@ pub fn install(ctx: &egui::Context) {
     visuals.widgets.noninteractive.corner_radius = egui::CornerRadius::from(R_CTRL);
 
     // Кнопки: спокойные в покое, заметные при наведении.
-    visuals.widgets.inactive.bg_fill = Color32::from_rgb(38, 44, 57);
-    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(38, 44, 57);
+    visuals.widgets.inactive.bg_fill = TILE;
+    visuals.widgets.inactive.weak_bg_fill = TILE;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
     visuals.widgets.inactive.corner_radius = egui::CornerRadius::from(R_CTRL);
 
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(52, 61, 78);
-    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(52, 61, 78);
+    visuals.widgets.hovered.bg_fill = TILE_HOVER;
+    visuals.widgets.hovered.weak_bg_fill = TILE_HOVER;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, HEADING);
 
     visuals.widgets.active.bg_fill = ACCENT;
     visuals.widgets.active.weak_bg_fill = ACCENT;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0, Color32::from_rgb(10, 14, 22));
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0, ON_COLOR);
 
-    visuals.widgets.open.bg_fill = Color32::from_rgb(45, 53, 68);
-    visuals.widgets.open.weak_bg_fill = Color32::from_rgb(45, 53, 68);
+    visuals.widgets.open.bg_fill = TILE_HOVER;
+    visuals.widgets.open.weak_bg_fill = TILE_HOVER;
 
     ctx.set_visuals(visuals);
 
@@ -218,10 +218,10 @@ pub fn install(ctx: &egui::Context) {
         // рядах. По умолчанию egui переносит только в вертикальных, и
         // длинная строка в ряду вылезала за карточку.
         s.wrap_mode = Some(egui::TextWrapMode::Wrap);
-        s.spacing.item_spacing = Vec2::new(8.0, 6.0);
-        s.spacing.button_padding = Vec2::new(12.0, 6.0);
+        s.spacing.item_spacing = Vec2::new(9.0, 7.0);
+        s.spacing.button_padding = Vec2::new(11.0, 6.0);
         s.spacing.window_margin = egui::Margin::same(12);
-        s.spacing.interact_size.y = 22.0;
+        s.spacing.interact_size.y = 24.0;
     });
 }
 

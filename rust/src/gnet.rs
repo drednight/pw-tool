@@ -440,10 +440,7 @@ impl Session {
         // проходил как расшифровка (оценка 89 из 100 при полном мусоре).
         let proto = verify(&s2c);
         if !proto.is_real() {
-            return Err(format!(
-                "ключ из кэша не подошёл ({})",
-                proto.why_not()
-            ));
+            return Err(format!("ключ из кэша не подошёл ({})", proto.why_not()));
         }
         let bad = bad.max(bad_after_good);
         let mut rc = Rc4::new(&key.key_c);
@@ -633,17 +630,15 @@ fn server_plain_prefix(buf: &[u8]) -> usize {
 
 fn srand_offset(buf: &[u8]) -> Option<usize> {
     let base = hello_len(buf).unwrap_or(0);
-    if buf.len() >= base + 20 && buf[base] == 0x02 && buf[base + 1] == 0x12 && buf[base + 2] == 0x10 {
+    if buf.len() >= base + 20 && buf[base] == 0x02 && buf[base + 1] == 0x12 && buf[base + 2] == 0x10
+    {
         Some(base)
     } else {
         None
     }
 }
 
-fn encrypted_chunks(
-    chunks: &[(u32, Vec<u8>, f64)],
-    prefix: usize,
-) -> Vec<(u32, Vec<u8>, f64)> {
+fn encrypted_chunks(chunks: &[(u32, Vec<u8>, f64)], prefix: usize) -> Vec<(u32, Vec<u8>, f64)> {
     let mut out = Vec::new();
     let mut left = prefix;
     for (seq, d, ts) in chunks {
@@ -1186,7 +1181,11 @@ mod tests {
         let p = verify(&buf);
         assert_eq!(p.magic, 0, "в шуме не бывает сессионных пакетов");
         assert!(!p.is_real(), "шум не должен проходить проверку");
-        assert!(p.why_not().contains("сессионн"), "объяснение: {}", p.why_not());
+        assert!(
+            p.why_not().contains("сессионн"),
+            "объяснение: {}",
+            p.why_not()
+        );
     }
 
     #[test]
@@ -1298,10 +1297,7 @@ mod tests {
         assert_eq!(enc[1].0, 105);
         assert_eq!(enc[1].1, vec![0x06, 0x07]);
 
-        let cli: Vec<(u32, Vec<u8>)> = vec![
-            (10, vec![0xAA; 49]),
-            (59, vec![0xBB, 0xCC]),
-        ];
+        let cli: Vec<(u32, Vec<u8>)> = vec![(10, vec![0xAA; 49]), (59, vec![0xBB, 0xCC])];
         let enc = encrypted_client_chunks(&cli, 49);
         assert_eq!(enc.len(), 1);
         assert_eq!(enc[0].0, 59);

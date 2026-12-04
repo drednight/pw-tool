@@ -73,11 +73,7 @@ pub fn compare(a: &[Vec<String>], b: &[Vec<String>]) -> Vec<RowChange> {
 }
 
 /// То же, но с явно указанным столбцом-ключом.
-pub fn compare_with_key(
-    a: &[Vec<String>],
-    b: &[Vec<String>],
-    key_col: usize,
-) -> Vec<RowChange> {
+pub fn compare_with_key(a: &[Vec<String>], b: &[Vec<String>], key_col: usize) -> Vec<RowChange> {
     let key_of = |r: &Vec<String>| {
         r.get(key_col)
             .map(|s| s.trim().to_string())
@@ -258,7 +254,11 @@ mod tests {
         ];
         let b = vec![
             vec!["449093".to_string(), "6".to_string(), "Murr".to_string()],
-            vec!["449093".to_string(), "619".to_string(), "Другой".to_string()],
+            vec![
+                "449093".to_string(),
+                "619".to_string(),
+                "Другой".to_string(),
+            ],
         ];
         let out = compare(&a, &b);
         // Совпадение по ID, а не по сцене: одна строка совпала, другая нет.

@@ -56,7 +56,11 @@ impl Fit {
             self.percent().round() as i64
         );
         if !self.missing.is_empty() {
-            let list: Vec<String> = self.missing.iter().map(|id| format!("0x{:04X}", id)).collect();
+            let list: Vec<String> = self
+                .missing
+                .iter()
+                .map(|id| format!("0x{:04X}", id))
+                .collect();
             s.push_str(" Без названия: ");
             s.push_str(&list.join(", "));
             s.push('.');

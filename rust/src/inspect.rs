@@ -271,7 +271,10 @@ impl Snapshot {
                 "      \"rows_total\": {},\n      \"rows_shown\": {},\n",
                 g.rows_total, g.rows_shown
             ));
-            s.push_str(&format!("      \"filter\": {},\n", json_str(&g.filter.trim())));
+            s.push_str(&format!(
+                "      \"filter\": {},\n",
+                json_str(&g.filter.trim())
+            ));
             let sort = match &g.sort {
                 Some((c, desc)) => format!("{{\"column\": {}, \"desc\": {}}}", json_str(c), desc),
                 None => "null".to_string(),
@@ -323,7 +326,11 @@ impl Snapshot {
                 s.push(']');
             }
             s.push_str("]\n");
-            s.push_str(if i + 1 == self.grids.len() { "    }\n" } else { "    },\n" });
+            s.push_str(if i + 1 == self.grids.len() {
+                "    }\n"
+            } else {
+                "    },\n"
+            });
         }
         s.push_str("  ],\n");
         s.push_str("  \"tree\": [\n");
@@ -337,7 +344,11 @@ impl Snapshot {
         s.push_str("  ],\n");
         s.push_str("  \"log\": [\n");
         for (i, line) in self.log.iter().enumerate() {
-            s.push_str(&format!("    {}{}\n", json_str(line), if i + 1 < self.log.len() { "," } else { "" }));
+            s.push_str(&format!(
+                "    {}{}\n",
+                json_str(line),
+                if i + 1 < self.log.len() { "," } else { "" }
+            ));
         }
         s.push_str("  ]\n");
         s.push_str("}\n");
@@ -354,7 +365,9 @@ impl Snapshot {
         s.push_str("<title>PWtool — снимок интерфейса</title><style>\n");
         s.push_str(HTML_CSS);
         s.push_str("</style></head><body>\n<div class=\"win\">\n");
-        s.push_str("  <div class=\"top\"><span class=\"logo\">PWtool</span><span class=\"sep\"></span>\n");
+        s.push_str(
+            "  <div class=\"top\"><span class=\"logo\">PWtool</span><span class=\"sep\"></span>\n",
+        );
         s.push_str(&format!(
             "    <span class=\"crumb\">снимок &nbsp;/&nbsp; <b>{}</b></span>\n",
             html_escape(&self.place_label())
@@ -451,11 +464,7 @@ impl Snapshot {
         let mut s = String::new();
         let _ = writeln!(s, "# PWtool: снимок интерфейса");
         let _ = writeln!(s);
-        fn section(
-            s: &mut String,
-            title: &str,
-            pairs: &[(String, String)],
-        ) {
+        fn section(s: &mut String, title: &str, pairs: &[(String, String)]) {
             let _ = writeln!(s, "## {}", title);
             let _ = writeln!(s);
             if !pairs.is_empty() {
@@ -475,7 +484,11 @@ impl Snapshot {
             for g in &self.grids {
                 let _ = writeln!(s, "### {}", md_cell(&g.title));
                 let _ = writeln!(s);
-                let _ = writeln!(s, "- строк: {} всего, {} показано", g.rows_total, g.rows_shown);
+                let _ = writeln!(
+                    s,
+                    "- строк: {} всего, {} показано",
+                    g.rows_total, g.rows_shown
+                );
                 let _ = writeln!(
                     s,
                     "- высота: область {:.0} px, содержимое {:.0} px, строка {:.0} px",
@@ -618,11 +631,7 @@ fn json_node(node: &LayoutNode, indent: usize, out: &mut String) {
     let pad = "  ".repeat(indent);
     let inner = "  ".repeat(indent + 1);
     out.push_str(&format!("{}{{\n", pad));
-    out.push_str(&format!(
-        "{}\"kind\": {},\n",
-        inner,
-        json_str(&node.kind)
-    ));
+    out.push_str(&format!("{}\"kind\": {},\n", inner, json_str(&node.kind)));
     out.push_str(&format!("{}\"title\": {},\n", inner, json_str(&node.title)));
     out.push_str(&format!("{}\"details\": {{", inner));
     for (i, (k, v)) in node.details.iter().enumerate() {
@@ -691,11 +700,7 @@ fn html_node(node: &LayoutNode, depth: usize, out: &mut String) {
             if i > 0 {
                 out.push_str(" · ");
             }
-            out.push_str(&format!(
-                "{}: {}",
-                html_escape(k),
-                html_escape(v)
-            ));
+            out.push_str(&format!("{}: {}", html_escape(k), html_escape(v)));
         }
         out.push_str("</span>");
     }
@@ -892,11 +897,7 @@ mod tests {
         let mut s = Snapshot::new();
         let mut g = grid();
         g.set_sample(
-            &[vec![
-                "1".to_string(),
-                "ник".to_string(),
-                "100".to_string(),
-            ]],
+            &[vec!["1".to_string(), "ник".to_string(), "100".to_string()]],
             &[0, 2],
             8,
         );

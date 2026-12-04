@@ -52,7 +52,7 @@ impl Book {
         )
     }
 
-    pub fn load() -> Self {
+    pub fn load_csv() -> Self {
         let mut book = Self::default();
         let path = Self::path();
         let Ok((header, rows)) = read_csv(&path) else {
@@ -94,6 +94,34 @@ impl Book {
             );
         }
         book
+    }
+
+    pub fn load_from_base() -> Self {
+        let dir = workspace::root().join(crate::db::DIR);
+        match crate::base::Base::open(&dir) {
+            Ok(store) => {
+                if let Err(e) = crate::db::Database::sync_catalogs(&store) {
+                    eprintln!("не удалось обновить справочник монстров: {}", e);
+                    return Self::load_csv();
+                }
+                match store.monsters() {
+                    Ok(by_id) if !by_id.is_empty() => Self { by_id },
+                    Ok(_) => Self::load_csv(),
+                    Err(e) => {
+                        eprintln!("не удалось прочитать справочник монстров: {}", e);
+                        Self::load_csv()
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("не удалось открыть базу для справочника монстров: {}", e);
+                Self::load_csv()
+            }
+        }
+    }
+
+    pub fn load() -> Self {
+        Self::load_csv()
     }
 
     pub fn name(&self, id: u32) -> Option<&str> {

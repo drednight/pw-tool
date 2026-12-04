@@ -19,7 +19,9 @@ use std::ffi::c_void;
 use std::fs;
 use std::path::PathBuf;
 
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, HMODULE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, HANDLE, HMODULE, INVALID_HANDLE_VALUE,
+};
 use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, Process32FirstW, Process32NextW,
@@ -547,9 +549,9 @@ fn process_modules(proc: &Process) -> Vec<(u64, u32, String)> {
             continue;
         }
         let mut buf = [0u16; 260];
-        let len = unsafe {
-            GetModuleFileNameExW(proc.handle, base, buf.as_mut_ptr(), buf.len() as u32)
-        } as usize;
+        let len =
+            unsafe { GetModuleFileNameExW(proc.handle, base, buf.as_mut_ptr(), buf.len() as u32) }
+                as usize;
         if len == 0 || len >= buf.len() {
             continue;
         }
@@ -1186,6 +1188,7 @@ pub fn save(snap: &Snapshot) -> Result<PathBuf, String> {
          - чтение памяти может требовать прав администратора и может быть запрещено правилами сервера.\n",
     );
     fs::write(dir.join("client_snapshot.md"), md).map_err(|e| e.to_string())?;
+    crate::db::absorb_probe_snapshot(&dir)?;
     Ok(dir)
 }
 

@@ -216,15 +216,33 @@ fn parse_stamp(name: &str) -> Option<i64> {
     let h: i64 = time[0].parse().ok()?;
     let mi: i64 = time[1].parse().ok()?;
     let s: i64 = time[2].parse().ok()?;
-    // Месяц и день настоящие: иначе имя папки вроде «2026-99-01» дало бы
-    // чужое время, и записи в списке встали бы не по порядку.
-    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+    if !(1..=9999).contains(&y)
+        || !(1..=12).contains(&mo)
+        || !(0..=23).contains(&h)
+        || !(0..=59).contains(&mi)
+        || !(0..=59).contains(&s)
+    {
+        return None;
+    }
+    let leap_year = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let days_in_month = match mo {
+        2 if leap_year => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1..=days_in_month).contains(&d) {
         return None;
     }
     // Считаем время как UTC: для сортировки и подписей это не важно, а
     // календарные вычисления без chrono делать нечем.
     let days = crate::time::days_from_civil(y, mo as u32, d as u32);
     Some(days * 86_400 + h * 3600 + mi * 60 + s)
+}
+
+/// Календарный день записи, не зависящий от локального часового пояса.
+pub fn record_day(name: &str) -> Option<i64> {
+    Some(parse_stamp(name)?.div_euclid(86_400))
 }
 
 /// Размер папки вместе с содержимым.
@@ -408,7 +426,8 @@ fn migrate_one(dir: &Path, m: &mut Migration) -> bool {
             crate::time::format_stamp(crate::time::now_unix())
         );
         if let Err(e) = fs::write(&desc, body) {
-            m.notes.push(format!("{}/{}: {}", dir_name(dir), DESCRIPTION, e));
+            m.notes
+                .push(format!("{}/{}: {}", dir_name(dir), DESCRIPTION, e));
         } else {
             changed = true;
         }
@@ -568,15 +587,10 @@ impl Coverage {
 
     /// CSV с покрытием по каждому потоку.
     pub fn csv_rows(&self) -> (Vec<String>, Vec<Vec<String>>) {
-        let header: Vec<String> = [
-            "показатель",
-            "байты",
-            "процент",
-            "пакеты",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+        let header: Vec<String> = ["показатель", "байты", "процент", "пакеты"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         let rows = vec![
             vec![
                 "известный тип пакета".to_string(),
@@ -699,6 +713,20 @@ mod tests {
         assert_eq!(crate::time::days_from_civil(2026, 11, 27), days);
         assert_eq!(v % 86_400, 18 * 3600 + 30 * 60);
         assert!(parse_stamp("не дата").is_none());
+        assert!(parse_stamp("2026-02-31_12-00-00").is_none());
+        assert!(parse_stamp("2026-11-27_24-00-00").is_none());
+    }
+
+    #[test]
+    fn record_day_uses_calendar_date() {
+        assert_eq!(
+            record_day("2026-11-23_00-00-00"),
+            Some(crate::time::days_from_civil(2026, 11, 23))
+        );
+        assert_eq!(
+            record_day("2026-11-30_00-00-00"),
+            record_day("2026-11-30_23-59-59")
+        );
     }
 
     #[test]

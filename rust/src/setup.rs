@@ -133,10 +133,7 @@ pub fn build() -> Wizard {
     //    правило создать нельзя, а при захвате оно создаётся само.
     let fw = crate::actions::firewall_state();
     let (action, note) = match &fw {
-        pwcap::capture::Firewall::Ready => (
-            "Разрешить входящие пакеты".to_string(),
-            fw.hint(),
-        ),
+        pwcap::capture::Firewall::Ready => ("Разрешить входящие пакеты".to_string(), fw.hint()),
         pwcap::capture::Firewall::NotAdmin => (
             "Запустить PWtool от имени администратора".to_string(),
             fw.hint(),
@@ -264,7 +261,10 @@ pub fn digest() -> Digest {
             .map(|x| x.as_secs() as i64)
             .unwrap_or(0);
         d.updated = crate::time::format_datetime(secs);
-        d.notes.push(format!("последнее изменение: {} ({})", newest_path, d.updated));
+        d.notes.push(format!(
+            "последнее изменение: {} ({})",
+            newest_path, d.updated
+        ));
     }
 
     if d.sessions == 0 {
@@ -279,7 +279,8 @@ pub fn digest() -> Digest {
         d.notes.push(format!("готовых разборов: {}", d.reports));
     }
     if d.bytes > 0 {
-        d.notes.push(format!("занято места: {}", human_bytes(d.bytes)));
+        d.notes
+            .push(format!("занято места: {}", human_bytes(d.bytes)));
     }
     d
 }

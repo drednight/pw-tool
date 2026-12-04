@@ -25,6 +25,8 @@ const SQLITE_DONE: c_int = 101;
 
 const SQLITE_OPEN_READWRITE: c_int = 0x0000_0002;
 const SQLITE_OPEN_CREATE: c_int = 0x0000_0004;
+const SQLITE_OPEN_READONLY: c_int = 0x0000_0001;
+const SQLITE_OPEN_URI: c_int = 0x0000_0040;
 const SQLITE_OPEN_FULLMUTEX: c_int = 0x0001_0000;
 
 const SQLITE_INTEGER: c_int = 1;
@@ -80,8 +82,20 @@ struct Api {
     open_v2: unsafe extern "C" fn(*const c_char, *mut Handle, c_int, *const c_char) -> c_int,
     close_v2: unsafe extern "C" fn(Handle) -> c_int,
     errmsg: unsafe extern "C" fn(Handle) -> *const c_char,
-    exec: unsafe extern "C" fn(Handle, *const c_char, *mut c_void, *mut c_void, *mut *mut c_char) -> c_int,
-    prepare_v2: unsafe extern "C" fn(Handle, *const c_char, c_int, *mut Handle, *mut *const c_char) -> c_int,
+    exec: unsafe extern "C" fn(
+        Handle,
+        *const c_char,
+        *mut c_void,
+        *mut c_void,
+        *mut *mut c_char,
+    ) -> c_int,
+    prepare_v2: unsafe extern "C" fn(
+        Handle,
+        *const c_char,
+        c_int,
+        *mut Handle,
+        *mut *const c_char,
+    ) -> c_int,
     step: unsafe extern "C" fn(Handle) -> c_int,
     finalize: unsafe extern "C" fn(Handle) -> c_int,
     reset: unsafe extern "C" fn(Handle) -> c_int,
@@ -271,26 +285,86 @@ fn resolve(handle: *mut c_void) -> Result<Api, String> {
     }
 
     Ok(Api {
-        open_v2: sym!("sqlite3_open_v2", unsafe extern "C" fn(*const c_char, *mut Handle, c_int, *const c_char) -> c_int),
+        open_v2: sym!(
+            "sqlite3_open_v2",
+            unsafe extern "C" fn(*const c_char, *mut Handle, c_int, *const c_char) -> c_int
+        ),
         close_v2: sym!("sqlite3_close_v2", unsafe extern "C" fn(Handle) -> c_int),
-        errmsg: sym!("sqlite3_errmsg", unsafe extern "C" fn(Handle) -> *const c_char),
-        exec: sym!("sqlite3_exec", unsafe extern "C" fn(Handle, *const c_char, *mut c_void, *mut c_void, *mut *mut c_char) -> c_int),
-        prepare_v2: sym!("sqlite3_prepare_v2", unsafe extern "C" fn(Handle, *const c_char, c_int, *mut Handle, *mut *const c_char) -> c_int),
+        errmsg: sym!(
+            "sqlite3_errmsg",
+            unsafe extern "C" fn(Handle) -> *const c_char
+        ),
+        exec: sym!(
+            "sqlite3_exec",
+            unsafe extern "C" fn(
+                Handle,
+                *const c_char,
+                *mut c_void,
+                *mut c_void,
+                *mut *mut c_char,
+            ) -> c_int
+        ),
+        prepare_v2: sym!(
+            "sqlite3_prepare_v2",
+            unsafe extern "C" fn(
+                Handle,
+                *const c_char,
+                c_int,
+                *mut Handle,
+                *mut *const c_char,
+            ) -> c_int
+        ),
         step: sym!("sqlite3_step", unsafe extern "C" fn(Handle) -> c_int),
         finalize: sym!("sqlite3_finalize", unsafe extern "C" fn(Handle) -> c_int),
         reset: sym!("sqlite3_reset", unsafe extern "C" fn(Handle) -> c_int),
-        bind_text: sym!("sqlite3_bind_text", unsafe extern "C" fn(Handle, c_int, *const c_char, c_int, *mut c_void) -> c_int),
-        bind_int64: sym!("sqlite3_bind_int64", unsafe extern "C" fn(Handle, c_int, i64) -> c_int),
-        bind_double: sym!("sqlite3_bind_double", unsafe extern "C" fn(Handle, c_int, c_double) -> c_int),
-        bind_null: sym!("sqlite3_bind_null", unsafe extern "C" fn(Handle, c_int) -> c_int),
-        column_count: sym!("sqlite3_column_count", unsafe extern "C" fn(Handle) -> c_int),
-        column_type: sym!("sqlite3_column_type", unsafe extern "C" fn(Handle, c_int) -> c_int),
-        column_text: sym!("sqlite3_column_text", unsafe extern "C" fn(Handle, c_int) -> *const c_char),
-        column_int64: sym!("sqlite3_column_int64", unsafe extern "C" fn(Handle, c_int) -> i64),
-        column_double: sym!("sqlite3_column_double", unsafe extern "C" fn(Handle, c_int) -> c_double),
-        libversion: sym!("sqlite3_libversion", unsafe extern "C" fn() -> *const c_char),
-        last_insert_rowid: sym!("sqlite3_last_insert_rowid", unsafe extern "C" fn(Handle) -> i64),
-        busy_timeout: sym!("sqlite3_busy_timeout", unsafe extern "C" fn(Handle, c_int) -> c_int),
+        bind_text: sym!(
+            "sqlite3_bind_text",
+            unsafe extern "C" fn(Handle, c_int, *const c_char, c_int, *mut c_void) -> c_int
+        ),
+        bind_int64: sym!(
+            "sqlite3_bind_int64",
+            unsafe extern "C" fn(Handle, c_int, i64) -> c_int
+        ),
+        bind_double: sym!(
+            "sqlite3_bind_double",
+            unsafe extern "C" fn(Handle, c_int, c_double) -> c_int
+        ),
+        bind_null: sym!(
+            "sqlite3_bind_null",
+            unsafe extern "C" fn(Handle, c_int) -> c_int
+        ),
+        column_count: sym!(
+            "sqlite3_column_count",
+            unsafe extern "C" fn(Handle) -> c_int
+        ),
+        column_type: sym!(
+            "sqlite3_column_type",
+            unsafe extern "C" fn(Handle, c_int) -> c_int
+        ),
+        column_text: sym!(
+            "sqlite3_column_text",
+            unsafe extern "C" fn(Handle, c_int) -> *const c_char
+        ),
+        column_int64: sym!(
+            "sqlite3_column_int64",
+            unsafe extern "C" fn(Handle, c_int) -> i64
+        ),
+        column_double: sym!(
+            "sqlite3_column_double",
+            unsafe extern "C" fn(Handle, c_int) -> c_double
+        ),
+        libversion: sym!(
+            "sqlite3_libversion",
+            unsafe extern "C" fn() -> *const c_char
+        ),
+        last_insert_rowid: sym!(
+            "sqlite3_last_insert_rowid",
+            unsafe extern "C" fn(Handle) -> i64
+        ),
+        busy_timeout: sym!(
+            "sqlite3_busy_timeout",
+            unsafe extern "C" fn(Handle, c_int) -> c_int
+        ),
         free: sym!("sqlite3_free", unsafe extern "C" fn(*mut c_void)),
     })
 }
@@ -314,7 +388,10 @@ impl Conn {
             (api.open_v2)(
                 c.as_ptr(),
                 &mut handle,
-                SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
+                SQLITE_OPEN_READWRITE
+                    | SQLITE_OPEN_CREATE
+                    | SQLITE_OPEN_FULLMUTEX
+                    | SQLITE_OPEN_URI,
                 std::ptr::null(),
             )
         };
@@ -332,6 +409,53 @@ impl Conn {
         // Ждать, если файл занят другой копией программы.
         unsafe { (api.busy_timeout)(handle, 5000) };
         Ok(Conn { handle, api })
+    }
+
+    /// Открыть существующую базу только для чтения.
+    pub fn open_read_only(path: &Path) -> Result<Conn, String> {
+        let api = api()?;
+        let name = path.to_string_lossy().into_owned();
+        let c = CString::new(name.clone()).map_err(|_| "путь содержит нули".to_string())?;
+        let mut handle: Handle = std::ptr::null_mut();
+        let rc = unsafe {
+            (api.open_v2)(
+                c.as_ptr(),
+                &mut handle,
+                SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_URI,
+                std::ptr::null(),
+            )
+        };
+        if rc != SQLITE_OK {
+            let msg = if handle.is_null() {
+                format!("не удалось открыть {} только для чтения", name)
+            } else {
+                unsafe { cstr((api.errmsg)(handle)) }
+            };
+            if !handle.is_null() {
+                unsafe { (api.close_v2)(handle) };
+            }
+            return Err(msg);
+        }
+        unsafe { (api.busy_timeout)(handle, 5000) };
+        Ok(Conn { handle, api })
+    }
+
+    /// Подключить базу по пути только для чтения. Имя схемы должно быть
+    /// статическим идентификатором, а путь передаётся параметром SQL.
+    pub fn attach_read_only(&self, path: &Path, schema: &str) -> Result<(), String> {
+        if schema.is_empty()
+            || !schema
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        {
+            return Err("недопустимое имя подключаемой базы".into());
+        }
+        let uri = read_only_file_uri(path)?;
+        self.query(
+            &format!("attach database ? as {}", schema),
+            &[Value::Text(uri)],
+        )?;
+        Ok(())
     }
 
     /// Открыть базу в памяти — только для тестов.
@@ -450,6 +574,27 @@ impl Conn {
     }
 }
 
+fn read_only_file_uri(path: &Path) -> Result<String, String> {
+    let path = path
+        .canonicalize()
+        .map_err(|error| format!("не удалось открыть путь {}: {}", path.display(), error))?;
+    let path = path.to_string_lossy().replace('\\', "/");
+    let uri_path = if path.starts_with('/') {
+        format!("file://{}", path)
+    } else {
+        format!("file:///{}", path)
+    };
+    let mut encoded = String::with_capacity(uri_path.len());
+    for byte in uri_path.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b':' | b'-' | b'_' | b'.' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{:02X}", byte));
+        }
+    }
+    Ok(format!("{}?mode=ro", encoded))
+}
+
 impl Drop for Conn {
     fn drop(&mut self) {
         unsafe { (self.api.close_v2)(self.handle) };
@@ -542,7 +687,6 @@ impl<'a> Stmt<'a> {
     fn err(&self) -> String {
         unsafe { cstr((self.api.errmsg)(self.handle)) }
     }
-
 }
 
 impl<'a> Drop for Stmt<'a> {
@@ -609,7 +753,9 @@ mod tests {
             conn.query("insert into t values (?)", &[Value::Text(v.into())])
                 .expect("вставка");
         }
-        let rows = conn.query("select a from t order by a", &[]).expect("выборка");
+        let rows = conn
+            .query("select a from t order by a", &[])
+            .expect("выборка");
         let got: Vec<String> = rows.into_iter().map(|r| r[0].as_text()).collect();
         assert_eq!(got, vec!["два", "один", "три"]);
     }

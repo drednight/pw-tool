@@ -95,15 +95,18 @@ pub fn to_csv(lines: &[Line], time_map: &[(usize, f64)]) -> String {
     out.push('\n');
     for l in lines {
         let time = time_at(time_map, l.offset);
-        out.push_str(&[
-            csv_field(&time),
-            csv_field(kind_name(l.kind)),
-            csv_field(&l.channel.to_string()),
-            csv_field(""),
-            csv_field(&l.author),
-            csv_field(&l.text),
-            csv_field(&l.offset.to_string()),
-        ].join(";"));
+        out.push_str(
+            &[
+                csv_field(&time),
+                csv_field(kind_name(l.kind)),
+                csv_field(&l.channel.to_string()),
+                csv_field(""),
+                csv_field(&l.author),
+                csv_field(&l.text),
+                csv_field(&l.offset.to_string()),
+            ]
+            .join(";"),
+        );
         out.push('\n');
     }
     out
@@ -193,7 +196,11 @@ mod tests {
             text: "а;б".into(),
         };
         let out = to_csv(&[line], &[]);
-        assert!(out.contains("\"а;б\""), "поля с ';' должны быть в кавычках: {}", out);
+        assert!(
+            out.contains("\"а;б\""),
+            "поля с ';' должны быть в кавычках: {}",
+            out
+        );
     }
 
     #[test]

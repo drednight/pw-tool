@@ -177,7 +177,11 @@ pub fn diff(a: &Snapshot, b: &Snapshot) -> Difference {
             }
         }
     }
-    d.grew.sort_by(|x, y| y.1.abs().partial_cmp(&x.1.abs()).unwrap_or(std::cmp::Ordering::Equal));
+    d.grew.sort_by(|x, y| {
+        y.1.abs()
+            .partial_cmp(&x.1.abs())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     d.grew.truncate(20);
 
     // Таблицы.
@@ -201,10 +205,7 @@ pub fn diff(a: &Snapshot, b: &Snapshot) -> Difference {
     d.packet_delta = b.packets as i64 - a.packets as i64;
 
     // Резюме.
-    d.summary.push(format!(
-        "записей: {} → {}",
-        a.name, b.name
-    ));
+    d.summary.push(format!("записей: {} → {}", a.name, b.name));
     d.summary.push(format!(
         "пакетов: {} → {} ({:+})",
         a.packets, b.packets, d.packet_delta
@@ -217,14 +218,16 @@ pub fn diff(a: &Snapshot, b: &Snapshot) -> Difference {
         d.gone_types.len()
     ));
     if let Some(delta) = d.coverage_delta {
-        d.summary.push(format!("покрытие: {:+.2} процентных пункта", delta));
+        d.summary
+            .push(format!("покрытие: {:+.2} процентных пункта", delta));
     }
     d.summary.push(format!(
         "оценка расшифровки: {} → {} ({:+})",
         a.score, b.score, d.score_delta
     ));
     if !d.table_changes.is_empty() {
-        d.summary.push(format!("таблиц изменилось: {}", d.table_changes.len()));
+        d.summary
+            .push(format!("таблиц изменилось: {}", d.table_changes.len()));
     }
     d
 }
@@ -286,10 +289,7 @@ pub fn markdown(a: &Snapshot, b: &Snapshot, d: &Difference) -> String {
     if !d.table_changes.is_empty() {
         s.push_str("\nТаблицы:\n\n");
         for (name, delta) in &d.table_changes {
-            s.push_str(&format!(
-                "- {}: {:+} строк\n",
-                name, delta
-            ));
+            s.push_str(&format!("- {}: {:+} строк\n", name, delta));
         }
     }
     s
@@ -352,7 +352,8 @@ pub fn type_delta(a: &Snapshot, b: &Snapshot) -> TypeDelta {
     }
     d.appeared.sort_unstable();
     d.vanished.sort_unstable();
-    d.grew.sort_by(|x, y| y.1.partial_cmp(&x.1).unwrap_or(std::cmp::Ordering::Equal));
+    d.grew
+        .sort_by(|x, y| y.1.partial_cmp(&x.1).unwrap_or(std::cmp::Ordering::Equal));
     d.grew.truncate(20);
     d
 }

@@ -80,10 +80,7 @@ pub fn build(dir: &Path) -> Vec<Event> {
                 time: h.time,
                 kind: Kind::Hit,
                 offset: h.offset,
-                text: format!(
-                    "{} удар навыком {}: {} урона",
-                    dir_name, h.skill, h.damage
-                ),
+                text: format!("{} удар навыком {}: {} урона", dir_name, h.skill, h.damage),
                 detail: format!("цель {}", h.target),
             });
         }
@@ -242,7 +239,12 @@ pub fn anomalies(s2c: &[u8]) -> Vec<Anomaly> {
                 out.push(Anomaly {
                     kind: AnomalyKind::Burst,
                     offset: bucket * window,
-                    detail: format!("{} пакетов в {} КБ (в {} раз больше среднего)", n, window / 1024, (*n as f64 / avg).round() as i64),
+                    detail: format!(
+                        "{} пакетов в {} КБ (в {} раз больше среднего)",
+                        n,
+                        window / 1024,
+                        (*n as f64 / avg).round() as i64
+                    ),
                     weight: *n,
                 });
             }

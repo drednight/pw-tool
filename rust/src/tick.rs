@@ -292,8 +292,8 @@ mod tests {
     fn short_form_is_parsed() {
         // Тело из настоящей записи: 21 байт, счётчик 0xee89.
         let body = [
-            0xff, 0xff, 0xff, 0xff, 0x01, 0x00, 0x00, 0xea, 0xa8, 0x01, 0x04, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0xb9, 0x89, 0xee, 0x00, 0x00,
+            0xff, 0xff, 0xff, 0xff, 0x01, 0x00, 0x00, 0xea, 0xa8, 0x01, 0x04, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0xb9, 0x89, 0xee, 0x00, 0x00,
         ];
         let t = parse(&body).expect("короткая форма должна разбираться");
         assert_eq!(t.records, 1);
@@ -306,9 +306,9 @@ mod tests {
     fn extended_form_is_parsed() {
         // 37 байт: та же вёрстка хвоста, 16 байт середины.
         let body = [
-            0xff, 0xff, 0xff, 0xff, 0x02, 0x00, 0x00, 0xea, 0xa3, 0x01, 0x04, 0xed, 0x03,
-            0x01, 0x00, 0x00, 0x01, 0x03, 0xed, 0x00, 0x00, 0x00, 0x00, 0xea, 0xa8, 0x01, 0x04,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0xb9, 0x8b, 0x10, 0x00, 0x00,
+            0xff, 0xff, 0xff, 0xff, 0x02, 0x00, 0x00, 0xea, 0xa3, 0x01, 0x04, 0xed, 0x03, 0x01,
+            0x00, 0x00, 0x01, 0x03, 0xed, 0x00, 0x00, 0x00, 0x00, 0xea, 0xa8, 0x01, 0x04, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0xb9, 0x8b, 0x10, 0x00, 0x00,
         ];
         let t = parse(&body).expect("расширенная форма должна разбираться");
         assert_eq!(t.records, 2);
@@ -332,7 +332,10 @@ mod tests {
         body[0..4].copy_from_slice(&MAGIC);
         body[7..16].copy_from_slice(&SIG);
         body[4] = 0;
-        assert!(parse(&body).is_none(), "нулевое число записей не принимается");
+        assert!(
+            parse(&body).is_none(),
+            "нулевое число записей не принимается"
+        );
         body[4] = 3;
         assert!(parse(&body).is_none(), "три записи не принимаются");
         body[4] = 1;
@@ -345,9 +348,17 @@ mod tests {
         let mut body = [0u8; 37];
         body[0..4].copy_from_slice(&MAGIC);
         body[4] = 2;
-        body[7..23].copy_from_slice(&[0xea, 0xa3, 0x01, 0x04, 0xed, 0x03, 0x01, 0x00, 0x00, 0x01, 0x03, 0xed, 0x00, 0x00, 0x00, 0x00]);
-        body[23..37].copy_from_slice(&[0xea, 0xa8, 0x01, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0xb9, 0x8b, 0x10, 0x00, 0x00]);
-        assert!(parse(&body).is_some(), "правильная расширенная форма принимается");
+        body[7..23].copy_from_slice(&[
+            0xea, 0xa3, 0x01, 0x04, 0xed, 0x03, 0x01, 0x00, 0x00, 0x01, 0x03, 0xed, 0x00, 0x00,
+            0x00, 0x00,
+        ]);
+        body[23..37].copy_from_slice(&[
+            0xea, 0xa8, 0x01, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0xb9, 0x8b, 0x10, 0x00, 0x00,
+        ]);
+        assert!(
+            parse(&body).is_some(),
+            "правильная расширенная форма принимается"
+        );
         // Лишний байт в середине — уже не та форма.
         let mut longer = body.to_vec();
         longer.push(0);
@@ -355,7 +366,10 @@ mod tests {
         // Ненулевые последние 4 байта середины — тоже не та форма.
         let mut dirty = body;
         dirty[19..23].copy_from_slice(&[0x01, 0x00, 0x00, 0x00]);
-        assert!(parse(&dirty).is_none(), "ненулевой хвост середины не принимается");
+        assert!(
+            parse(&dirty).is_none(),
+            "ненулевой хвост середины не принимается"
+        );
     }
 
     #[test]
@@ -384,7 +398,9 @@ mod tests {
         assert_eq!(ticks.iter().filter(|t| t.records == 2).count(), 12);
         // Счётчик монотонен по модулю 2^16 и шагает на 1280 (5 секунд).
         let raw: Vec<u16> = ticks.iter().map(|t| t.tick).collect();
-        let steps: Vec<u16> = (1..raw.len()).map(|i| raw[i].wrapping_sub(raw[i - 1])).collect();
+        let steps: Vec<u16> = (1..raw.len())
+            .map(|i| raw[i].wrapping_sub(raw[i - 1]))
+            .collect();
         let exact = steps.iter().filter(|d| **d == 1280).count();
         assert!(
             exact * 100 / steps.len() >= 90,
@@ -396,7 +412,10 @@ mod tests {
         assert!(
             steps.iter().all(|d| *d <= 1280 + 256),
             "приращения не должны быть больше шага плюс секунда: {:?}",
-            steps.iter().filter(|d| **d > 1280 + 256).collect::<Vec<_>>()
+            steps
+                .iter()
+                .filter(|d| **d > 1280 + 256)
+                .collect::<Vec<_>>()
         );
     }
 
@@ -406,8 +425,8 @@ mod tests {
         let Some(buf) = capture("../PWtool/Записи/2026-12-03_16-18-06/s2c.bin") else {
             return;
         };
-        let map_path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../PWtool/Записи/2026-12-03_16-18-06/s2c_time.csv");
+        let map_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../PWtool/Записи/2026-12-03_16-18-06/s2c_time.csv");
         let map = crate::chatextract::load_time_map(&map_path);
         assert!(!map.is_empty(), "нужна карта времени");
         let s = summarize(&buf, &map);
@@ -431,7 +450,9 @@ mod tests {
         assert_eq!(ticks.len(), 28, "тиков: {}", ticks.len());
         assert!(ticks.iter().all(|t| t.records == 1));
         let raw: Vec<u16> = ticks.iter().map(|t| t.tick).collect();
-        let steps: Vec<u16> = (1..raw.len()).map(|i| raw[i].wrapping_sub(raw[i - 1])).collect();
+        let steps: Vec<u16> = (1..raw.len())
+            .map(|i| raw[i].wrapping_sub(raw[i - 1]))
+            .collect();
         assert!(
             steps.iter().filter(|d| **d == 1280).count() >= steps.len() * 9 / 10,
             "шаг 1280 должен преобладать"

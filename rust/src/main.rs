@@ -9,46 +9,47 @@ mod base;
 mod batch;
 mod characters;
 mod chat;
-mod chatwire;
 mod chatextract;
+mod chatwire;
 mod clientlogs;
-mod crypto;
 mod compare;
+mod crypto;
 mod csv;
 mod damage;
-mod dictfit;
-mod db;
 mod datagrid;
+mod db;
+mod dbmerge;
+mod dictfit;
 mod dump;
 mod events;
 mod export;
 mod faction;
 mod fileview;
+mod fixed;
 mod fmt;
 mod gnet;
 mod gridlogic;
 mod gui;
-mod integrity;
 mod history;
 mod inspect;
+mod integrity;
 mod keys;
 mod monitor;
 mod monsters;
 mod mppc;
-mod fixed;
 mod net;
 mod objtab;
 mod opcodes;
 mod probe;
 mod recover;
 mod reports;
-mod sessions;
 #[cfg(test)]
 mod selftest;
+mod sessions;
 mod setup;
 mod sidebyside;
-mod sqlite;
 mod skill_names;
+mod sqlite;
 mod tables;
 mod theme;
 mod tick;
@@ -87,11 +88,7 @@ fn main() {
 
     let args: Vec<String> = env::args().skip(1).collect();
     let gui_mode = args.is_empty();
-    let result = if gui_mode {
-        gui::run()
-    } else {
-        console(&args)
-    };
+    let result = if gui_mode { gui::run() } else { console(&args) };
     if let Err(e) = result {
         eprintln!("ошибка: {}", e);
         // Пауза нужна только графическому окну: в консольном режиме она
@@ -195,6 +192,8 @@ fn help() {
                                      без аргументов — из всех записей и снимков
   pwtool base                     сводка по общей базе (SQLite) и её путь
   pwtool base rebuild             пересобрать базу по всем записям
+  pwtool base catalogs            импортировать справочники навыков и монстров
+  pwtool base remove-character ID удалить персонажа и его наблюдения
   pwtool base absorb <запись>     поглотить запись в базу (персонажи, гильдии, факты)
   pwtool base rows [число]        показать наблюдения с происхождением значений
   pwtool base where <значение>    найти, откуда взялось значение в базе
@@ -436,7 +435,10 @@ fn console(a: &[String]) -> Result<(), String> {
                 for m in found.iter().take(50) {
                     println!(
                         "  [{}] {}:{} — {}",
-                        m.session, m.file, m.line, m.text.trim()
+                        m.session,
+                        m.file,
+                        m.line,
+                        m.text.trim()
                     );
                 }
                 if found.len() > 50 {
@@ -526,7 +528,8 @@ fn console(a: &[String]) -> Result<(), String> {
                 println!("подозрительных мест не найдено");
             }
             let md = events::markdown(&list);
-            let out = workspace::ensure_dir(&workspace::reports_dir()).join("что_стоит_посмотреть.md");
+            let out =
+                workspace::ensure_dir(&workspace::reports_dir()).join("что_стоит_посмотреть.md");
             let _ = fs::write(&out, md);
             println!("отчёт: {}", out.display());
         }
@@ -536,9 +539,8 @@ fn console(a: &[String]) -> Result<(), String> {
             let path = PathBuf::from(raw);
             let (pcap, dir) = if path.is_dir() {
                 // Запись может лежать под другим именем — ищем любую .pcap.
-                let p = sessions::find_pcap(&path).ok_or_else(|| {
-                    format!("в папке {} нет исходной записи", path.display())
-                })?;
+                let p = sessions::find_pcap(&path)
+                    .ok_or_else(|| format!("в папке {} нет исходной записи", path.display()))?;
                 (p, path)
             } else {
                 let d = path.parent().map(|x| x.to_path_buf()).unwrap_or_default();
@@ -583,10 +585,7 @@ fn console(a: &[String]) -> Result<(), String> {
             #[cfg(windows)]
             {
                 let fw = pwcap::capture::refresh_firewall_rule();
-                println!(
-                    "  правило брандмауэра для входящих кадров: {}",
-                    fw.hint()
-                );
+                println!("  правило брандмауэра для входящих кадров: {}", fw.hint());
                 if !fw.ready() {
                     let exe = std::env::current_exe()
                         .map(|p| p.to_string_lossy().into_owned())
@@ -760,8 +759,11 @@ fn console(a: &[String]) -> Result<(), String> {
             for (k, v) in by_kind {
                 println!("  тип {}: {}", k, v);
             }
-            let authors: std::collections::BTreeSet<&str> =
-                lines.iter().map(|l| l.author.as_str()).filter(|a| !a.is_empty()).collect();
+            let authors: std::collections::BTreeSet<&str> = lines
+                .iter()
+                .map(|l| l.author.as_str())
+                .filter(|a| !a.is_empty())
+                .collect();
             println!("авторов: {}", authors.len());
             println!("{}", out.display());
         }
@@ -779,9 +781,9 @@ fn console(a: &[String]) -> Result<(), String> {
                 "урон: всего {}, исходящий {}, входящий {}",
                 an.total, an.outgoing_total, an.incoming_total
             );
-            let names = skill_names::Book::load();
+            let names = skill_names::Book::load_from_base();
             let wids = monsters::WidMap::load_latest();
-            let book = monsters::Book::load();
+            let book = monsters::Book::load_from_base();
             for (stream, wid) in &an.player_wids {
                 println!(
                     "локальный игрок: {} — 0x{:08X} {}",
@@ -992,7 +994,7 @@ fn console(a: &[String]) -> Result<(), String> {
             }
         }
         Some("monsters") => {
-            let book = monsters::Book::load();
+            let book = monsters::Book::load_from_base();
             if book.by_id.is_empty() {
                 return Err(format!(
                     "не найден справочник {} — положите monsters.csv (разделитель «;»)",
@@ -1062,7 +1064,10 @@ fn console(a: &[String]) -> Result<(), String> {
             let map = chatextract::load_time_map(&dir.join("s2c_time.csv"));
             let s = tick::summarize(&bytes, &map);
             if s.count == 0 {
-                println!("тиков не найдено: в потоке нет пакетов типа {}", tick::T_TICK);
+                println!(
+                    "тиков не найдено: в потоке нет пакетов типа {}",
+                    tick::T_TICK
+                );
                 return Ok(());
             }
             println!("тиков: {}", s.count);
@@ -1156,10 +1161,12 @@ fn base_console(a: &[String]) -> Result<(), String> {
         None | Some("info") => {
             let store = base::Base::open(&dir)?;
             let (chars, guilds, facts, obs, sessions) = store.counts()?;
+            let (skills, skill_strings, skill_names, monsters) = store.catalog_counts()?;
             println!("база: {}", store.path().display());
             println!(
-                "персонажей: {}\nгильдий: {}\nфактов: {}\nнаблюдений: {}\nзаписей: {}",
-                chars, guilds, facts, obs, sessions
+                "персонажей: {}\nгильдий: {}\nфактов: {}\nнаблюдений: {}\nзаписей: {}\n\
+                 навыков: {}\nстрок локализации: {}\nподписей навыков: {}\nмонстров: {}",
+                chars, guilds, facts, obs, sessions, skills, skill_strings, skill_names, monsters
             );
             println!("схема: версия {}", base::SCHEMA_VERSION);
             if let Some(v) = store.meta("перенесено_из_csv") {
@@ -1168,6 +1175,46 @@ fn base_console(a: &[String]) -> Result<(), String> {
             for (key, path, name) in store.sessions()? {
                 println!("  запись {} — {} ({})", key, name, path);
             }
+        }
+        Some("catalogs") => {
+            let store = base::Base::open(&dir)?;
+            db::Database::sync_catalogs(&store)?;
+            let (skills, skill_strings, skill_names, monsters) = store.catalog_counts()?;
+            println!(
+                "справочники: {} навыков, {} строк локализации, {} подписей, {} монстров",
+                skills, skill_strings, skill_names, monsters
+            );
+        }
+        Some("remove-character") => {
+            let id = a
+                .get(1)
+                .ok_or("нужен ID персонажа")?
+                .parse::<u32>()
+                .map_err(|_| "ID персонажа должен быть числом")?;
+            let (nickname, observations) = {
+                let store = base::Base::open(&dir)?;
+                let characters = store.characters()?;
+                let character = characters
+                    .get(&id)
+                    .ok_or_else(|| format!("персонаж {} не найден", id))?;
+                let count = store.observations_of("character", &id.to_string())?.len();
+                let nickname = character.nickname.clone();
+                store.delete_character(id)?;
+                (nickname, count)
+            };
+            db::Database::load_from(&dir).save_to(&dir)?;
+            let removed_from_lookup = characters::remove_id(id)?;
+            println!(
+                "удалён персонаж {} ({}) и {} наблюдений; выгрузки обновлены; справочник персонажей {}",
+                id,
+                nickname,
+                observations,
+                if removed_from_lookup {
+                    "обновлён"
+                } else {
+                    "не содержал эту запись"
+                }
+            );
         }
         Some("rebuild") => {
             let (merge, count) = db::rebuild_from_recordings()?;
@@ -1185,18 +1232,23 @@ fn base_console(a: &[String]) -> Result<(), String> {
             println!("{}", merge.summary());
         }
         Some("rows") => {
-            let limit = a
-                .get(1)
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(50);
+            let limit = a.get(1).and_then(|s| s.parse::<usize>().ok()).unwrap_or(50);
             let store = base::Base::open(&dir)?;
             let rows = store.observations_all(limit)?;
             // Последние колонки — откуда значение: запись, файл и ключ
             // записи. Без них «происхождение» неполно.
             println!(
                 "{:<10} {:<12} {:<16} {:<12} {:<10} {:>8} {:>8}  {:<20} {:<24} {}",
-                "парсер", "объект", "поле", "значение", "поток", "пакет", "смещение", "запись",
-                "файл", "ключ"
+                "парсер",
+                "объект",
+                "поле",
+                "значение",
+                "поток",
+                "пакет",
+                "смещение",
+                "запись",
+                "файл",
+                "ключ"
             );
             for r in &rows {
                 let o = &r.observation;

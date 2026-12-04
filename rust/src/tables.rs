@@ -58,7 +58,7 @@ magic = 7b60e130@0
 ID = u32be@12
 Название = utf16@len16
 Участников = u8@end-13
-Фонд = u16be@end-10
+Рейтинг единства = u16be@end-10
 Ранг = u8@end-5
 Мастер = u32be@end-4
 _end = end
@@ -210,10 +210,7 @@ impl Table {
 
     /// Размер записи для указанного типа пакета.
     fn end_for(&self, kind: u32) -> Option<Expr> {
-        self.variants
-            .get(&kind)
-            .and_then(|v| v.end)
-            .or(self.end)
+        self.variants.get(&kind).and_then(|v| v.end).or(self.end)
     }
 
     /// Признак записи для указанного типа пакета.
@@ -596,11 +593,15 @@ fn parse_record(
                 if s >= d.len() {
                     return None;
                 }
-                push_num(&mut cells, CellAt {
-                    cell: Cell::Num(d[s] as u64),
-                    offset: s,
-                    length: 1,
-                }, f.map.as_ref());
+                push_num(
+                    &mut cells,
+                    CellAt {
+                        cell: Cell::Num(d[s] as u64),
+                        offset: s,
+                        length: 1,
+                    },
+                    f.map.as_ref(),
+                );
                 p = s - i + 1;
             }
             Kind::U16Le | Kind::U32Le | Kind::U16Be | Kind::U32Be => {
@@ -617,11 +618,15 @@ fn parse_record(
                     Kind::U16Be | Kind::U32Be => read_num_be(&d[s..e]),
                     _ => read_num(&d[s..e]),
                 };
-                push_num(&mut cells, CellAt {
-                    cell: Cell::Num(v),
-                    offset: s,
-                    length: n,
-                }, f.map.as_ref());
+                push_num(
+                    &mut cells,
+                    CellAt {
+                        cell: Cell::Num(v),
+                        offset: s,
+                        length: n,
+                    },
+                    f.map.as_ref(),
+                );
                 p = s - i + n;
             }
             Kind::Utf16At(_) | Kind::Utf16Next => {
@@ -897,10 +902,7 @@ pub fn write_provenance(
                 Some(p) => (p.kind as i64, p.offset as i64),
                 None => (-1, -1),
             };
-            parts.push(format!(
-                "{}:{}:{}:{}",
-                cell.offset, cell.length, pid, poff
-            ));
+            parts.push(format!("{}:{}:{}:{}", cell.offset, cell.length, pid, poff));
         }
         out.push_str(&parts.join(";"));
         out.push('\n');
@@ -1049,10 +1051,8 @@ mod tests {
             Cell::Num(n) => n.to_string(),
             Cell::Text(s) => s.clone(),
         };
-        let mut got: Vec<(String, String)> = rows
-            .iter()
-            .map(|r| (text(&r[0]), text(&r[1])))
-            .collect();
+        let mut got: Vec<(String, String)> =
+            rows.iter().map(|r| (text(&r[0]), text(&r[1]))).collect();
         got.sort();
         assert_eq!(
             got,
@@ -1169,6 +1169,12 @@ mod tests {
         }
         let tables = write_config(DEFAULT_CONFIG);
         let t = tables.iter().find(|t| t.name == "guilds").unwrap();
+        assert!(
+            t.fields
+                .iter()
+                .any(|field| field.name == "Рейтинг единства"),
+            "таблица должна подписывать недельный рейтинг единства"
+        );
         let data = fs::read(&path).unwrap();
         let rows = extract_cells(&data, t);
         assert_eq!(rows.len(), 34, "строк: {}", rows.len());
@@ -1196,8 +1202,8 @@ mod tests {
     /// 101 гильд — все с разными идентификаторами.
     #[test]
     fn reference_capture_entities_and_guilds() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../examples/session/s2c.bin");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/session/s2c.bin");
         if !path.exists() {
             return;
         }

@@ -375,11 +375,9 @@ mod tests {
     #[test]
     fn object_list_is_parsed() {
         // Настоящая запись 6320: u32be(0) | count=1 | одна запись 45 байт.
-        let body = hex(
-            "00000000 01 \
+        let body = hex("00000000 01 \
              7b7e0ce0 00000000 6b11734c 000004b0 000f6aad \
-             000000000f5a00000400000000000000000000000000000000",
-        );
+             000000000f5a00000400000000000000000000000000000000");
         assert_eq!(body.len(), 5 + ENTRY_LEN);
         let e = parse_object_list(&body).expect("список должен разбираться");
         assert_eq!(e.len(), 1);
@@ -397,12 +395,10 @@ mod tests {
     #[test]
     fn object_scene_is_parsed() {
         // Настоящая запись 6322: u32be(0) | u16 | u8 count=1 | запись | 4 байта.
-        let body = hex(
-            "00000000 8a8d 01 \
+        let body = hex("00000000 8a8d 01 \
              008630c2 00000000 6b11740d 00000059 000f6b09 \
              000000000f500000040f4d0004000000000000000000000000 \
-             000028c1",
-        );
+             000028c1");
         assert_eq!(body.len(), 11 + ENTRY_LEN);
         let e = parse_object_scene(&body).expect("список должен разбираться");
         assert_eq!(e.len(), 1);

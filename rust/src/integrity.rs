@@ -269,9 +269,7 @@ pub fn check(s2c: &[u8]) -> Verdict {
     let session = scan
         .packets
         .iter()
-        .filter(|p| {
-            s2c.len() >= p.body + 4 && s2c[p.body..p.body + 4] == gnet::SESSION_MAGIC
-        })
+        .filter(|p| s2c.len() >= p.body + 4 && s2c[p.body..p.body + 4] == gnet::SESSION_MAGIC)
         .count();
     Verdict {
         total: s2c.len(),
@@ -371,15 +369,16 @@ mod tests {
             buf.push((x >> 16) as u8);
         }
         let v = check(&buf);
-        assert!(v.score() < 50, "шум не должен выглядеть как данные: {}", v.score());
+        assert!(
+            v.score() < 50,
+            "шум не должен выглядеть как данные: {}",
+            v.score()
+        );
     }
 
     #[test]
     fn utf16_strings_finds_cyrillic() {
-        let s: Vec<u8> = "Имя"
-            .encode_utf16()
-            .flat_map(|c| c.to_le_bytes())
-            .collect();
+        let s: Vec<u8> = "Имя".encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
         let found = utf16_strings(&s, 3);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].1, "Имя");
@@ -387,10 +386,7 @@ mod tests {
 
     #[test]
     fn utf16_strings_ignores_short_runs() {
-        let s: Vec<u8> = "ab"
-            .encode_utf16()
-            .flat_map(|c| c.to_le_bytes())
-            .collect();
+        let s: Vec<u8> = "ab".encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
         assert!(utf16_strings(&s, 4).is_empty());
     }
 
@@ -435,7 +431,11 @@ mod tests {
         let mut v = good_verdict();
         v.chain = 0;
         v.repetition = 1.0;
-        assert!(v.score() < 60, "шум не должен выглядеть как данные: {}", v.score());
+        assert!(
+            v.score() < 60,
+            "шум не должен выглядеть как данные: {}",
+            v.score()
+        );
         v.chain = 300;
         v.repetition = 12.5;
         assert!(v.score() >= 80);

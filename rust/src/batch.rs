@@ -248,10 +248,7 @@ fn search_in_session(session: &Session, needle: &str, out: &mut Vec<Match>) {
             .extension()
             .map(|x| x.to_string_lossy().to_lowercase())
             .unwrap_or_default();
-        if !matches!(
-            ext.as_str(),
-            "csv" | "md" | "txt" | "log" | "ini" | "json"
-        ) {
+        if !matches!(ext.as_str(), "csv" | "md" | "txt" | "log" | "ini" | "json") {
             continue;
         }
         let Ok(text) = fs::read_to_string(&f) else {
