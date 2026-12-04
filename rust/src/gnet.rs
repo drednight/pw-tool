@@ -150,10 +150,45 @@ impl Session {
     /// Клиентские посылки по порядку seq. Первая посылка (рукопожатие GNET
     /// `03 41...` / `02...`, либо открытый токен `0x451` при подключении к
     /// игровому серверу) НЕ зашифрована — RC4 начинается со следующей.
+    ///
+    /// Перекрывающиеся сегменты (ретрансмиссии) НЕ дублируются: иначе байты
+    /// повтора попали бы в поток второй раз, ключевой поток RC4 сдвинулся бы
+    /// на длину повтора, и всё после него читалось бы как мусор. Серверная
+    /// сторона собирается так же — см. `server_chunks`.
+    ///
+    /// Пропущенные сегменты заменяются нулями: так сдвиг ключевого потока
+    /// сохраняется (иначе после пропуска расшифровка невозможна вовсе).
     fn client_chunks(&self) -> Vec<(u32, Vec<u8>)> {
         let mut cli = self.cli.clone();
         cli.sort_by_key(|(seq, _)| *seq);
-        cli
+        let mut out: Vec<(u32, Vec<u8>)> = Vec::new();
+        // Конец уже принятых данных (в байтах от начала потока).
+        let mut pos: Option<u64> = None;
+        for (seq, d) in cli {
+            let seq64 = seq as u64;
+            match pos {
+                None => {
+                    out.push((seq, d.clone()));
+                    pos = Some(seq64 + d.len() as u64);
+                }
+                Some(p) => {
+                    // Сегмент целиком уже есть — это повтор.
+                    if seq64 + d.len() as u64 <= p {
+                        continue;
+                    }
+                    if seq64 > p {
+                        // Пропуск: нули, чтобы сдвиг ключа не сбился.
+                        out.push((p as u32, vec![0u8; (seq64 - p) as usize]));
+                    }
+                    let skip = p.saturating_sub(seq64) as usize;
+                    if skip < d.len() {
+                        out.push((seq.wrapping_add(skip as u32), d[skip..].to_vec()));
+                    }
+                    pos = Some(seq64 + d.len() as u64);
+                }
+            }
+        }
+        out
     }
 
     pub fn decode(&self) -> Result<Decoded, String> {

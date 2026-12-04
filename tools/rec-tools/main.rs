@@ -11,6 +11,7 @@
 //   rec_tools table    <папка_записи> [tables.ini]
 //   rec_tools report   <папка_записи>
 //   rec_tools dump     <папка_записи>
+//   rec_tools decode   <файл.pcap> <папка_вывода>
 
 use std::fs;
 use std::path::PathBuf;
@@ -25,8 +26,39 @@ fn main() {
         "ticks" => ticks(&args),
         "table" => table(&args),
         "report" => report(&args),
+        "decode" => decode(&args),
         _ => {
-            eprintln!("использование: rec_tools chat|coverage|ticks|table|report|dump <папка_записи> [файл]");
+            eprintln!("использование: rec_tools chat|coverage|ticks|table|report|dump|decode <папка_записи> [файл]");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Расшифровать запись `.pcap` в папку: `s2c.bin`, `c2s.bin`, `session.txt`,
+/// `connections\`, `dump\`.
+///
+/// Тот же путь, что и у программы при разборе записи, — поэтому расшифровка
+/// синтезированного файла должна дать ровно те же потоки, что и исходного.
+fn decode(args: &[String]) {
+    if args.len() < 3 {
+        eprintln!("использование: rec_tools decode <файл.pcap> <папка_вывода>");
+        std::process::exit(1);
+    }
+    let pcap = PathBuf::from(&args[1]);
+    let dir = PathBuf::from(&args[2]);
+    match pwtool_offline::actions::decode_file(&pcap, &dir) {
+        Ok((dec, seen, count)) => {
+            println!(
+                "расшифровано: s2c {} Б, c2s {} Б, пакетов GNET {}, соединений {}",
+                dec.s2c.len(),
+                dec.c2s.len(),
+                seen,
+                count
+            );
+            println!("{}", dir.display());
+        }
+        Err(e) => {
+            eprintln!("{}: {}", pcap.display(), e);
             std::process::exit(1);
         }
     }
