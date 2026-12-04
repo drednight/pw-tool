@@ -10292,6 +10292,12 @@ impl App {
         let ids: Vec<u32> = targets
             .iter()
             .filter_map(|wid| wids.get(*wid))
+            .filter(|e| {
+                // Игрок в справочнике монстров не значит, что он монстр:
+                // номер персонажа и номер монстра могут совпадать.
+                crate::namespace::Namespace::from_runtime_kind(&e.kind)
+                    != crate::namespace::Namespace::Character
+            })
             .map(|e| e.id)
             .filter(|id| *id != 0)
             .collect();

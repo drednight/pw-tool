@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 
 use crate::actions::read_csv;
 use crate::csv;
+use crate::namespace::Namespace;
 use crate::workspace;
 
 /// Папка общей базы.
@@ -1245,6 +1246,126 @@ pub struct EntityLink {
     pub kind: MatchKind,
 }
 
+/// Персонаж состава записи: ники этой записи и класс.
+///
+/// Класс из состава — независимый признак: при переименовании ник
+/// меняется, а класс остаётся прежним. Поэтому по нему можно отличить
+/// переименование от переиспользования ID: у нового персонажа класс
+/// обычно другой.
+#[derive(Clone, Debug, Default)]
+pub struct RosterEntry {
+    /// Ники, которые были у персонажа в этой записи.
+    pub nicknames: BTreeSet<String>,
+    /// Класс из состава записи.
+    pub class: String,
+}
+
+impl RosterEntry {
+    /// Известен ли персонажу этот ник: из состава записи или из справочника.
+    fn knows(&self, nickname: &str, catalog: &CharacterCatalog, id: u32) -> bool {
+        if self.nicknames.contains(nickname) {
+            return true;
+        }
+        catalog
+            .by_id
+            .get(&id)
+            .map(|entry| entry.nickname.trim() == nickname)
+            .unwrap_or(false)
+    }
+
+    /// Занят ли этот ID в справочнике другим персонажем.
+    ///
+    /// Ник в справочнике отличается от ников состава И класс отличается —
+    /// значит, ID переиспользован, и доверять ему как признаку персонажа
+    /// нельзя. Один лишь другой ник — это переименование, а один лишь
+    /// другой класс — смена класса тем же персонажем.
+    fn id_reused(&self, catalog: &CharacterCatalog, id: u32) -> bool {
+        let Some(entry) = catalog.by_id.get(&id) else {
+            return false;
+        };
+        let (own_class, other_class) = (self.class.trim(), entry.class.trim());
+        if own_class.is_empty() || other_class.is_empty() || own_class == other_class {
+            return false;
+        }
+        let other_nick = entry.nickname.trim();
+        if other_nick.is_empty() {
+            return false;
+        }
+        !self.nicknames.iter().any(|nick| nick.trim() == other_nick)
+    }
+}
+
+/// Запись глобального справочника персонажей.
+#[derive(Clone, Debug, Default)]
+pub struct CatalogEntry {
+    /// Никнейм.
+    pub nickname: String,
+    /// Класс.
+    pub class: String,
+}
+
+/// Глобальный справочник персонажей: ID → ник и класс.
+///
+/// Это независимый взгляд на те же ID: справочник собран из всех записей
+/// проекта, а состав — из одной записи. Расхождение между ними и позволяет
+/// различать случаи, когда ID говорит о персонаже больше, чем ник.
+#[derive(Clone, Debug, Default)]
+pub struct CharacterCatalog {
+    /// ID персонажа → ник и класс.
+    pub by_id: BTreeMap<u32, CatalogEntry>,
+}
+
+impl CharacterCatalog {
+    /// Собрать справочник из книги персонажей (`characters.csv`).
+    pub fn from_book(book: &crate::characters::Book) -> CharacterCatalog {
+        let mut catalog = CharacterCatalog::default();
+        for (id, character) in &book.by_id {
+            catalog.by_id.insert(
+                *id,
+                CatalogEntry {
+                    nickname: character.nickname.clone(),
+                    class: character.class.clone(),
+                },
+            );
+        }
+        catalog
+    }
+
+    /// Указывает ли ID на другого персонажа, чем ник.
+    ///
+    /// Разные ID и разные ники ещё ничего не доказывают: персонаж мог
+    /// переименоваться. Но если вместе с ником различается и класс, то ID
+    /// занимает уже другой персонаж — признаки спорят.
+    pub fn contradicts(&self, id: Option<u32>, nickname: &str, roster_class: &str) -> bool {
+        let Some(id) = id else {
+            return false;
+        };
+        let Some(entry) = self.by_id.get(&id) else {
+            return false;
+        };
+        let (other_nick, other_class) = (entry.nickname.trim(), entry.class.trim());
+        if other_nick.is_empty() || other_nick == nickname.trim() {
+            return false;
+        }
+        let roster_class = roster_class.trim();
+        if roster_class.is_empty() || other_class.is_empty() {
+            return false;
+        }
+        roster_class != other_class
+    }
+}
+
+/// Сведения о сущности, которые видны в таблице записи.
+#[derive(Clone, Debug, Default)]
+pub struct EntityEvidence {
+    /// Пространство ID: персонаж, монстр или неизвестно.
+    pub namespace: Namespace,
+    /// Числовой ID из пакета.
+    pub id: Option<u32>,
+    /// Ник из пакета.
+    pub nickname: String,
+}
+
 /// Состав клана одной записи: кто был в клане и под каким ником.
 ///
 /// Это источник истины для сопоставления сущностей с персонажами: игровой
@@ -1254,8 +1375,8 @@ pub struct EntityLink {
 /// состав текущей.
 #[derive(Clone, Debug, Default)]
 pub struct SessionRoster {
-    /// ID персонажа → ники, которые были у него в этой записи.
-    pub by_id: BTreeMap<u32, BTreeSet<String>>,
+    /// ID персонажа → ники этой записи и класс.
+    pub by_id: BTreeMap<u32, RosterEntry>,
     /// Ник → ID персонажей, которым он принадлежал в этой записи.
     pub by_nick: BTreeMap<String, BTreeSet<u32>>,
 }
@@ -1274,6 +1395,7 @@ impl SessionRoster {
         let (Some(c_id), Some(c_nick)) = (col("id"), col("Никнейм")) else {
             return roster;
         };
+        let c_class = col("Класс");
         for row in rows {
             let get = |i: usize| row.get(i).map(|s| s.trim().to_string()).unwrap_or_default();
             let Ok(id) = get(c_id).parse::<u32>() else {
@@ -1283,7 +1405,12 @@ impl SessionRoster {
                 continue;
             }
             let nickname = get(c_nick);
-            roster.by_id.entry(id).or_default().insert(nickname.clone());
+            let class = c_class.map(|i| get(i)).unwrap_or_default();
+            let entry = roster.by_id.entry(id).or_default();
+            entry.nicknames.insert(nickname.clone());
+            if !class.is_empty() {
+                entry.class = class;
+            }
             if !nickname.is_empty() {
                 roster.by_nick.entry(nickname).or_default().insert(id);
             }
@@ -1294,8 +1421,8 @@ impl SessionRoster {
     /// Состав списком «ID — ник» — так он сохраняется в базу.
     pub fn entries(&self) -> Vec<(u32, String)> {
         let mut out = Vec::new();
-        for (id, nicknames) in &self.by_id {
-            for nickname in nicknames {
+        for (id, entry) in &self.by_id {
+            for nickname in &entry.nicknames {
                 out.push((*id, nickname.clone()));
             }
         }
@@ -1304,19 +1431,30 @@ impl SessionRoster {
 
     /// Сопоставить сущность из таблицы с персонажем состава записи.
     ///
-    /// Порядок признаков: сначала игровой ID, потом ник. Ник засчитывается
-    /// запасным признаком только тогда, когда он однозначен; если ID и ник
-    /// указывают на разных персонажей, связь не создаётся вовсе.
-    pub fn resolve(&self, entity_id: Option<u32>, nickname: &str) -> Resolution {
-        let nickname = nickname.trim();
+    /// Порядок признаков такой: сперва пространство — монстр не бывает
+    /// персонажем, даже если его ID совпал с чужим; потом игровой ID; потом
+    /// ник. Ник засчитывается запасным признаком только тогда, когда он
+    /// однозначен; если признаки указывают на разных персонажей, связь не
+    /// создаётся вовсе.
+    ///
+    /// `catalog` — глобальный справочник персонажей: он нужен, чтобы
+    /// отличить переименование (класс тот же) от переиспользования ID
+    /// (класс другой). Без справочника resolver работает как раньше.
+    pub fn resolve(&self, entity: &EntityEvidence, catalog: &CharacterCatalog) -> Resolution {
+        // Пространство важнее любого числа: ID монстра и ID персонажа
+        // могут совпадать, и связь по такому ID была бы ложной.
+        if entity.namespace == Namespace::Monster {
+            return Resolution::Unlinked;
+        }
+        let nickname = entity.nickname.trim();
         let nick_ids = if nickname.is_empty() {
             None
         } else {
             self.by_nick.get(nickname)
         };
-        if let Some(id) = entity_id {
-            if let Some(roster_nicknames) = self.by_id.get(&id) {
-                if nickname.is_empty() || roster_nicknames.contains(nickname) {
+        if let Some(id) = entity.id {
+            if let Some(entry) = self.by_id.get(&id) {
+                if nickname.is_empty() || entry.knows(nickname, catalog, id) {
                     return Resolution::Linked {
                         character_id: id,
                         kind: MatchKind::Id,
@@ -1333,6 +1471,12 @@ impl SessionRoster {
                 if points_to_other {
                     return Resolution::Conflict;
                 }
+                // Ник никому не принадлежит, но в справочнике этот ID занят
+                // другим персонажем — значит, ID переиспользован, и признак
+                // не годится.
+                if entry.id_reused(catalog, id) {
+                    return Resolution::Conflict;
+                }
                 return Resolution::Linked {
                     character_id: id,
                     kind: MatchKind::Id,
@@ -1343,6 +1487,16 @@ impl SessionRoster {
         if let Some(ids) = nick_ids {
             if ids.len() == 1 {
                 let id = ids.iter().next().copied().unwrap_or_default();
+                // Если ID указывает на другого персонажа, чем ник, —
+                // признаки спорят, и связь не создаём.
+                let class = self
+                    .by_id
+                    .get(&id)
+                    .map(|entry| entry.class.as_str())
+                    .unwrap_or("");
+                if catalog.contradicts(entity.id, nickname, class) {
+                    return Resolution::Conflict;
+                }
                 return Resolution::Linked {
                     character_id: id,
                     kind: MatchKind::Nickname,
@@ -1358,6 +1512,7 @@ fn entity_observations(
     path: &Path,
     prov: Option<&Provenance>,
     roster: &SessionRoster,
+    catalog: &CharacterCatalog,
     excluded: &BTreeSet<u32>,
 ) -> (Vec<crate::base::Observation>, Vec<EntityLink>) {
     let Ok((header, rows)) = read_csv(path) else {
@@ -1390,7 +1545,15 @@ fn entity_observations(
         let nickname = value(Some(c_name));
         let entity_id = value(Some(c_id)).parse::<u32>().ok().filter(|id| *id != 0);
         // Игровой ID — главный признак, ник — подтверждение и запасной.
-        let resolution = roster.resolve(entity_id, nickname);
+        //
+        // Вида в таблице записи нет: пакеты 92 и 108 перечисляют игроков,
+        // поэтому пространство определяется ником — у монстра его не бывает.
+        let evidence = EntityEvidence {
+            namespace: Namespace::from_nickname(nickname),
+            id: entity_id,
+            nickname: nickname.to_string(),
+        };
+        let resolution = roster.resolve(&evidence, catalog);
         let (entity, entity_key, character_id) = match resolution {
             Resolution::Linked {
                 character_id,
@@ -1778,6 +1941,12 @@ fn absorb_inner(
     let excluded = store.excluded_character_ids()?;
     let nickname_history = store.character_nickname_history()?;
     drop(store);
+    // Глобальный справочник персонажей — независимый взгляд на те же ID.
+    // Он нужен, чтобы отличить переименование от переиспользования ID:
+    // при переименовании меняется ник, а класс остаётся прежним. Справочник
+    // берём до того, как состав записи вольётся в базу, иначе он перестанет
+    // быть независимым.
+    let catalog = CharacterCatalog::from_book(&crate::characters::Book::load());
     let before_c = db.characters.len();
     let before_g = db.guilds.len();
     let before_f = db.facts.len();
@@ -1906,7 +2075,7 @@ fn absorb_inner(
                 let prov = Provenance::load(&t.join("entities.provenance"));
                 let roster_ref = session_roster.as_ref().unwrap_or(&empty_roster);
                 let (obs, links) =
-                    entity_observations(&csv, prov.as_ref(), roster_ref, &excluded);
+                    entity_observations(&csv, prov.as_ref(), roster_ref, &catalog, &excluded);
                 (obs, None, links)
             };
             let better = match &chosen {
@@ -2673,16 +2842,14 @@ mod tests {
         )
         .unwrap();
         // Состав записи: игровой ID 7 и его ник.
-        let roster = SessionRoster {
-            by_id: [(7u32, BTreeSet::from(["Известный".to_string()]))]
-                .into_iter()
-                .collect(),
-            by_nick: [("Известный".to_string(), BTreeSet::from([7u32]))]
-                .into_iter()
-                .collect(),
-        };
-        let (observations, links) =
-            entity_observations(&path, None, &roster, &BTreeSet::new());
+        let roster = roster_of(&[(7, "Известный")]);
+        let (observations, links) = entity_observations(
+            &path,
+            None,
+            &roster,
+            &CharacterCatalog::default(),
+            &BTreeSet::new(),
+        );
         assert!(observations.iter().any(|o| {
             o.entity == "character_candidate" && o.entity_key == "Чужое имя" && o.field == "Никнейм"
         }));
@@ -2711,6 +2878,7 @@ mod tests {
                 .by_id
                 .entry(*id)
                 .or_default()
+                .nicknames
                 .insert((*nickname).to_string());
             if !nickname.is_empty() {
                 roster
@@ -2721,6 +2889,59 @@ mod tests {
             }
         }
         roster
+    }
+
+    /// Состав записи вместе с классом — «ID — ник — класс».
+    fn roster_with_class(pairs: &[(u32, &str, &str)]) -> SessionRoster {
+        let mut roster = SessionRoster::default();
+        for (id, nickname, class) in pairs {
+            let entry = roster.by_id.entry(*id).or_default();
+            entry.nicknames.insert((*nickname).to_string());
+            if !class.is_empty() {
+                entry.class = (*class).to_string();
+            }
+            if !nickname.is_empty() {
+                roster
+                    .by_nick
+                    .entry((*nickname).to_string())
+                    .or_default()
+                    .insert(*id);
+            }
+        }
+        roster
+    }
+
+    /// Сведения о сущности для проверок резолвера.
+    fn evidence(id: Option<u32>, nickname: &str) -> EntityEvidence {
+        EntityEvidence {
+            namespace: Namespace::from_nickname(nickname),
+            id,
+            nickname: nickname.to_string(),
+        }
+    }
+
+    /// Сведения о сущности с заданным пространством.
+    fn evidence_in(namespace: Namespace, id: Option<u32>, nickname: &str) -> EntityEvidence {
+        EntityEvidence {
+            namespace,
+            id,
+            nickname: nickname.to_string(),
+        }
+    }
+
+    /// Справочник персонажей для проверок резолвера.
+    fn catalog_of(pairs: &[(u32, &str, &str)]) -> CharacterCatalog {
+        let mut catalog = CharacterCatalog::default();
+        for (id, nickname, class) in pairs {
+            catalog.by_id.insert(
+                *id,
+                CatalogEntry {
+                    nickname: (*nickname).to_string(),
+                    class: (*class).to_string(),
+                },
+            );
+        }
+        catalog
     }
 
     #[test]
@@ -2735,7 +2956,9 @@ mod tests {
         )
         .unwrap();
         let roster = roster_of(&[(2069964641, "ЛаЛин"), (7, "Другой")]);
-        let (observations, links) = entity_observations(&path, None, &roster, &BTreeSet::new());
+        let catalog = CharacterCatalog::default();
+        let (observations, links) =
+            entity_observations(&path, None, &roster, &catalog, &BTreeSet::new());
         assert!(observations.iter().any(|o| {
             o.entity == "character" && o.entity_key == "2069964641" && o.field == "Никнейм"
         }));
@@ -2752,8 +2975,9 @@ mod tests {
     #[test]
     fn переименование_не_разрывает_связь_по_id() {
         let roster = roster_of(&[(42, "Старое имя")]);
+        let catalog = CharacterCatalog::default();
         // Ник изменился: ID остался прежним.
-        let linked = roster.resolve(Some(42), "Новое имя");
+        let linked = roster.resolve(&evidence(Some(42), "Новое имя"), &catalog);
         assert_eq!(
             linked,
             Resolution::Linked {
@@ -2764,7 +2988,7 @@ mod tests {
         );
         // Тот же ник без смены ID — обычное подтверждение.
         assert_eq!(
-            roster.resolve(Some(42), "Старое имя"),
+            roster.resolve(&evidence(Some(42), "Старое имя"), &catalog),
             Resolution::Linked {
                 character_id: 42,
                 kind: MatchKind::Id,
@@ -2777,13 +3001,14 @@ mod tests {
     fn спорные_признаки_не_создают_связь() {
         // ID указывает на 42, а ник принадлежит другому персонажу.
         let roster = roster_of(&[(42, "Старое имя"), (43, "Новое имя")]);
-        assert_eq!(roster.resolve(Some(42), "Новое имя"), Resolution::Conflict);
+        let catalog = CharacterCatalog::default();
+        assert_eq!(roster.resolve(&evidence(Some(42), "Новое имя"), &catalog), Resolution::Conflict);
         // Неоднозначный ник тоже связи не даёт.
         let ambiguous = roster_of(&[(1, "Один"), (2, "Один")]);
-        assert_eq!(ambiguous.resolve(None, "Один"), Resolution::Unlinked);
+        assert_eq!(ambiguous.resolve(&evidence(None, "Один"), &catalog), Resolution::Unlinked);
         // Но если ID совпал и ник этому ID не противоречит — связь есть.
         assert_eq!(
-            ambiguous.resolve(Some(1), "Один"),
+            ambiguous.resolve(&evidence(Some(1), "Один"), &catalog),
             Resolution::Linked {
                 character_id: 1,
                 kind: MatchKind::Id,
@@ -2791,14 +3016,15 @@ mod tests {
             }
         );
         // Чужой ID неоднозначный ник не спасает.
-        assert_eq!(ambiguous.resolve(Some(3), "Один"), Resolution::Unlinked);
+        assert_eq!(ambiguous.resolve(&evidence(Some(3), "Один"), &catalog), Resolution::Unlinked);
     }
 
     #[test]
     fn ник_из_состава_подтверждает_персонажа_когда_id_неизвестен() {
         let roster = roster_of(&[(7, "Известный"), (8, "Другой")]);
+        let catalog = CharacterCatalog::default();
         assert_eq!(
-            roster.resolve(None, "Известный"),
+            roster.resolve(&evidence(None, "Известный"), &catalog),
             Resolution::Linked {
                 character_id: 7,
                 kind: MatchKind::Nickname,
@@ -2806,9 +3032,163 @@ mod tests {
             }
         );
         // Чужой ник — связи нет.
-        assert_eq!(roster.resolve(None, "Посторонний"), Resolution::Unlinked);
+        assert_eq!(roster.resolve(&evidence(None, "Посторонний"), &catalog), Resolution::Unlinked);
         // ID не из состава — ничем не подтверждён.
-        assert_eq!(roster.resolve(Some(999), "Посторонний"), Resolution::Unlinked);
+        assert_eq!(roster.resolve(&evidence(Some(999), "Посторонний"), &catalog), Resolution::Unlinked);
+    }
+
+    #[test]
+    fn согласованный_игрок_связывается_по_id_и_нику() {
+        // Обычный случай: ID из состава совпал, ник совпал.
+        let roster = roster_with_class(&[(2069964641, "шepcть", "Друид")]);
+        let catalog = catalog_of(&[(2069964641, "шepcть", "Друид")]);
+        assert_eq!(
+            roster.resolve(&evidence(Some(2069964641), "шepcть"), &catalog),
+            Resolution::Linked {
+                character_id: 2069964641,
+                kind: MatchKind::Id,
+                renamed: false
+            }
+        );
+    }
+
+    #[test]
+    fn неизвестный_числовой_id_остаётся_кандидатом() {
+        // ID нет ни в составе, ни в справочнике: персонаж не опознан.
+        let roster = roster_with_class(&[(42, "Известный", "Воин")]);
+        let catalog = catalog_of(&[(42, "Известный", "Воин")]);
+        assert_eq!(
+            roster.resolve(&evidence(Some(999), "Посторонний"), &catalog),
+            Resolution::Unlinked
+        );
+    }
+
+    #[test]
+    fn id_монстра_не_связывается_с_персонажем() {
+        // ID 87681 в справочнике монстров — это «Озорный лисенок», а в
+        // записи под тем же номером стоит игрок «~BаD_BоY~». Персонажа с
+        // таким ID в составе нет, поэтому связь не создаётся: номер из
+        // чужого пространства персонажем не делает.
+        let roster = roster_with_class(&[(42, "Известный", "Воин")]);
+        let catalog = catalog_of(&[(42, "Известный", "Воин")]);
+        assert_eq!(
+            roster.resolve(&evidence(Some(87681), "~BаD_BоY~"), &catalog),
+            Resolution::Unlinked
+        );
+    }
+
+    #[test]
+    fn монстр_не_связывается_даже_если_его_id_есть_в_составе() {
+        // Вид сущности важнее номера: монстр остаётся монстром, даже если
+        // его ID совпал с игровым ID персонажа из состава.
+        let roster = roster_with_class(&[(36448, "NеvеrSm1l", "Оборотень")]);
+        let catalog = catalog_of(&[(36448, "NеvеrSm1l", "Оборотень")]);
+        assert_eq!(
+            roster.resolve(
+                &evidence_in(Namespace::Monster, Some(36448), "NеvеrSm1l"),
+                &catalog
+            ),
+            Resolution::Unlinked
+        );
+        // Тот же самый номер, но вид — игрок: связь есть.
+        assert_eq!(
+            roster.resolve(&evidence(Some(36448), "NеvеrSm1l"), &catalog),
+            Resolution::Linked {
+                character_id: 36448,
+                kind: MatchKind::Id,
+                renamed: false
+            }
+        );
+    }
+
+    #[test]
+    fn переименование_подтверждается_справочником() {
+        // ID 2069964641: в составе ник «шepcть», в справочнике «пупунинг» —
+        // тот же персонаж под прежним ником. Ник из таблицы совпал с
+        // составом, значит, это не переименование, а обычное подтверждение.
+        let roster = roster_with_class(&[(2069964641, "шepcть", "Друид")]);
+        let catalog = catalog_of(&[(2069964641, "пупунинг", "Друид")]);
+        assert_eq!(
+            roster.resolve(&evidence(Some(2069964641), "шepcть"), &catalog),
+            Resolution::Linked {
+                character_id: 2069964641,
+                kind: MatchKind::Id,
+                renamed: false
+            }
+        );
+        // Ника, который не знает ни состав, ни справочник: переименование,
+        // класс тот же — ID остаётся главным признаком.
+        assert_eq!(
+            roster.resolve(&evidence(Some(2069964641), "Новый ник"), &catalog),
+            Resolution::Linked {
+                character_id: 2069964641,
+                kind: MatchKind::Id,
+                renamed: true
+            }
+        );
+    }
+
+    #[test]
+    fn смена_класса_не_разрывает_связь() {
+        // ID 2074875412: в составе «Lауlesone» и класс «Мистик», в
+        // справочнике тот же ник и класс «Шаман». Класс персонаж менял —
+        // это тот же человек, связь остаётся.
+        let roster = roster_with_class(&[(2074875412, "Lауlesone", "Мистик")]);
+        let catalog = catalog_of(&[(2074875412, "Lауlesone", "Шаман")]);
+        assert_eq!(
+            roster.resolve(&evidence(Some(2074875412), "Lауlesone"), &catalog),
+            Resolution::Linked {
+                character_id: 2074875412,
+                kind: MatchKind::Id,
+                renamed: false
+            }
+        );
+    }
+
+    #[test]
+    fn переиспользованный_id_не_связывается() {
+        // В составе ID 42 — «Старое имя», класс «Воин». В справочнике тот
+        // же номер принадлежит другому персонажу: и ник другой, и класс
+        // другой. Значит, номер занят другим человеком, и доверять ему
+        // как признаку персонажа нельзя.
+        let roster = roster_with_class(&[(42, "Старое имя", "Воин")]);
+        let catalog = catalog_of(&[(42, "Чужое имя", "Маг")]);
+        assert_eq!(
+            roster.resolve(&evidence(Some(42), "Совсем третье имя"), &catalog),
+            Resolution::Conflict
+        );
+        // Тот же класс — значит, это переименование, а не чужой персонаж.
+        let same_class = catalog_of(&[(42, "Чужое имя", "Воин")]);
+        assert_eq!(
+            roster.resolve(&evidence(Some(42), "Совсем третье имя"), &same_class),
+            Resolution::Linked {
+                character_id: 42,
+                kind: MatchKind::Id,
+                renamed: true
+            }
+        );
+    }
+
+    #[test]
+    fn ник_противоречащий_справочнику_не_создаёт_связь() {
+        // Ник «Известный» принадлежит ID 7, а ID 5 в справочнике у другого
+        // персонажа с другим классом: признаки спорят.
+        let roster = roster_with_class(&[(7, "Известный", "Воин")]);
+        let catalog = catalog_of(&[(5, "Другой", "Маг")]);
+        assert_eq!(
+            roster.resolve(&evidence(Some(5), "Известный"), &catalog),
+            Resolution::Conflict
+        );
+        // Тот же класс — признаки не спорят, и ник подтверждает персонажа.
+        let same_class = catalog_of(&[(5, "Другой", "Воин")]);
+        assert_eq!(
+            roster.resolve(&evidence(Some(5), "Известный"), &same_class),
+            Resolution::Linked {
+                character_id: 7,
+                kind: MatchKind::Nickname,
+                renamed: false
+            }
+        );
     }
 
     #[test]
@@ -2818,13 +3198,14 @@ mod tests {
         let path = dir.join("clan.csv");
         fs::write(&path, "id;Никнейм;Класс\n5;Воин;\n6;Лучник\n").unwrap();
         let roster = SessionRoster::from_clan(&path);
+        let catalog = CharacterCatalog::default();
         assert!(roster.by_id.contains_key(&5));
-        assert_eq!(roster.by_id.get(&5).unwrap().len(), 1);
+        assert_eq!(roster.by_id.get(&5).unwrap().nicknames.len(), 1);
         assert!(roster.by_nick.contains_key("Лучник"));
         assert!(!roster.by_nick.contains_key(""));
         // Персонаж без ника опознаётся по ID.
         assert_eq!(
-            roster.resolve(Some(5), ""),
+            roster.resolve(&evidence(Some(5), ""), &catalog),
             Resolution::Linked {
                 character_id: 5,
                 kind: MatchKind::Id,

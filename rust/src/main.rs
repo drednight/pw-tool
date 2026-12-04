@@ -37,6 +37,7 @@ mod keys;
 mod monitor;
 mod monsters;
 mod mppc;
+mod namespace;
 mod net;
 mod objtab;
 mod opcodes;

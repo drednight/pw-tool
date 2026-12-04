@@ -768,21 +768,61 @@ pub fn targets_header() -> Vec<String> {
     ]
 }
 
-/// Читаемое имя WID: сначала из базы персонажей (у игроков WID — это id из
-/// clan.csv), затем из снимка клиента и справочника монстров.
+/// Читаемое имя WID.
+///
+/// Пространство решает всё: у игроков WID — это игровой ID из `clan.csv`,
+/// а у мобов — номер объекта, который ищется в справочнике монстров. Искать
+/// игрока в справочнике монстров (и наоборот) нельзя: номер один и тот же,
+/// а персонаж и монстр — разные. Например, ID 36448 принадлежит и монстру
+/// «Бес храма Заката», и персонажу «NеvеrSm1l».
+///
 /// Ничего не выдумывает: без данных возвращает «—».
 pub fn target_name(wid: u32, wids: &monsters::WidMap, book: &monsters::Book) -> String {
-    if let Some(c) = wids.chars.get(wid) {
-        let label = if c.class.is_empty() {
-            format!("ID {}", wid)
-        } else {
-            format!("{}, ID {}", c.class, wid)
-        };
-        return format!("{} ({})", c.nickname, label);
-    }
     let Some(e) = wids.get(wid) else {
-        return "—".into();
+        // В снимке сущности нет — остаётся база персонажей: у игроков WID
+        // совпадает с игровым ID.
+        return wids
+            .chars
+            .get(wid)
+            .map(|c| player_label(&c.nickname, &c.class, c.id))
+            .unwrap_or_else(|| "—".into());
     };
+    match crate::namespace::Namespace::from_runtime_kind(&e.kind) {
+        // Игрок: его номер принадлежит пространству персонажей.
+        crate::namespace::Namespace::Character => match wids.chars.get(wid) {
+            Some(c) => player_label(&c.nickname, &c.class, c.id),
+            None => {
+                if e.name.is_empty() {
+                    format!("ID {}", wid)
+                } else {
+                    format!("{} (ID {})", e.name, wid)
+                }
+            }
+        },
+        // Монстр: его номер принадлежит пространству монстров.
+        crate::namespace::Namespace::Monster => monster_label(e, book),
+        // Вид неизвестен: как раньше — сперва игрок, потом монстр.
+        crate::namespace::Namespace::Unknown => {
+            if let Some(c) = wids.chars.get(wid) {
+                return player_label(&c.nickname, &c.class, c.id);
+            }
+            monster_label(e, book)
+        }
+    }
+}
+
+/// Имя игрока: «Ник (Класс, ID ...)».
+fn player_label(nickname: &str, class: &str, id: u32) -> String {
+    let label = if class.is_empty() {
+        format!("ID {}", id)
+    } else {
+        format!("{}, ID {}", class, id)
+    };
+    format!("{} ({})", nickname, label)
+}
+
+/// Имя монстра: «Имя (ID ..., ур. ...)».
+fn monster_label(e: &monsters::WidEntity, book: &monsters::Book) -> String {
     let mon = book.name(e.id).unwrap_or("");
     let name = if !e.name.is_empty() {
         e.name.clone()
@@ -1142,6 +1182,101 @@ mod tests {
         assert_eq!(
             target_name(123, &wids, &monsters::Book::default()),
             "Игрок (Лучник, ID 123)"
+        );
+    }
+
+    /// Персонаж и монстр с одним номером: 36448 — это и «Бес храма Заката»,
+    /// и персонаж «NеvеrSm1l».
+    fn book_with_collision() -> (monsters::WidMap, monsters::Book) {
+        let mut wids = monsters::WidMap::default();
+        wids.chars.by_id.insert(
+            36448,
+            crate::characters::Character {
+                id: 36448,
+                nickname: "NеvеrSm1l".into(),
+                class: "Оборотень".into(),
+            },
+        );
+        let mut book = monsters::Book::default();
+        book.by_id.insert(
+            36448,
+            monsters::Monster {
+                id: 36448,
+                name: "Бес храма Заката".into(),
+                group: String::new(),
+                level: 12,
+                hp: 0,
+                phys_attack: String::new(),
+                magic_attack: String::new(),
+                max_damage: 0,
+            },
+        );
+        (wids, book)
+    }
+
+    /// Сущность снимка клиента: вид, номер и имя.
+    fn entity(wid: u32, id: u32, name: &str, kind: &str) -> monsters::WidEntity {
+        monsters::WidEntity {
+            wid,
+            id,
+            name: name.to_string(),
+            kind: kind.to_string(),
+            level: 12,
+            hp: 0,
+            max_hp: 0,
+            distance: 0.0,
+        }
+    }
+
+    #[test]
+    fn моб_с_номером_персонажа_не_называется_как_персонаж() {
+        let (mut wids, book) = book_with_collision();
+        // WID моба совпал с игровым ID персонажа: вид решает, кто это.
+        wids.by_wid
+            .insert(36448, entity(36448, 36448, "", "моб"));
+        assert_eq!(
+            target_name(36448, &wids, &book),
+            "Бес храма Заката (ID 36448, ур. 12)"
+        );
+    }
+
+    #[test]
+    fn игрок_с_номером_монстра_не_называется_как_монстр() {
+        let (mut wids, book) = book_with_collision();
+        // Игрок: его номер принадлежит пространству персонажей, и имя
+        // берётся из списка персонажей, а не из справочника монстров.
+        wids.by_wid
+            .insert(36448, entity(36448, 36448, "", "игрок"));
+        assert_eq!(
+            target_name(36448, &wids, &book),
+            "NеvеrSm1l (Оборотень, ID 36448)"
+        );
+    }
+
+    #[test]
+    fn неизвестный_игрок_не_берёт_имя_из_справочника_монстров() {
+        let (mut wids, book) = book_with_collision();
+        // Игрока нет в списке персонажей: имя из справочника монстров ему
+        // не подходит — там может стоять совсем другой монстр.
+        wids.by_wid
+            .insert(9, entity(9, 36448, "NеvеrSm1l", "игрок"));
+        assert_eq!(target_name(9, &wids, &book), "NеvеrSm1l (ID 9)");
+    }
+
+    #[test]
+    fn без_вида_сущности_ищутся_оба_пространства() {
+        let (mut wids, book) = book_with_collision();
+        // Вид неизвестен: сначала персонаж, потом монстр — как раньше.
+        wids.by_wid.insert(36448, entity(36448, 36448, "", ""));
+        assert_eq!(
+            target_name(36448, &wids, &book),
+            "NеvеrSm1l (Оборотень, ID 36448)"
+        );
+        let mut wids = wids;
+        wids.chars.by_id.clear();
+        assert_eq!(
+            target_name(36448, &wids, &book),
+            "Бес храма Заката (ID 36448, ур. 12)"
         );
     }
 
