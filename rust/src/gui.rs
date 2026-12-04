@@ -994,11 +994,11 @@ impl App {
     fn layout_tree(&self, ctx: &egui::Context) -> Vec<inspect::LayoutNode> {
         let rect = ctx.content_rect();
         let nav_w = if self.nav_collapsed {
-            52.0
+            58.0
         } else if rect.width() < 1180.0 || rect.height() < 780.0 {
-            196.0
+            210.0
         } else {
-            228.0
+            238.0
         };
         let mut root = inspect::LayoutNode::new("окно", "PWtool");
         root.size(rect.width(), rect.height());
