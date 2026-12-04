@@ -183,6 +183,132 @@ pub fn weekly_guild_unity(store: &crate::base::Base) -> Result<Vec<WeeklyGuildUn
     Ok(weekly_guild_unity_from_observations(&observations, &guilds))
 }
 
+/// Гильдия в сводке за месяц: значение каждой недели месяца.
+#[derive(Clone, Debug, Default)]
+pub struct MonthlyGuildUnityRow {
+    pub guild_id: u32,
+    pub guild_name: String,
+    /// Значение последнего наблюдения каждой недели месяца.
+    pub weekly: Vec<Option<u64>>,
+}
+
+impl MonthlyGuildUnityRow {
+    /// Последнее известное значение месяца.
+    pub fn last(&self) -> Option<u64> {
+        self.weekly.iter().rev().find_map(|value| *value)
+    }
+
+    /// Первое известное значение месяца.
+    pub fn first(&self) -> Option<u64> {
+        self.weekly.iter().find_map(|value| *value)
+    }
+
+    /// Изменение от начала месяца к концу.
+    pub fn change(&self) -> Option<i64> {
+        match (self.first(), self.last()) {
+            (Some(first), Some(last)) => Some(last as i64 - first as i64),
+            _ => None,
+        }
+    }
+}
+
+/// Рейтинг единства гильдий за месяц: недели месяца и значения по гильдиям.
+#[derive(Clone, Debug, Default)]
+pub struct MonthlyGuildUnity {
+    pub year: i64,
+    pub month: u32,
+    /// Недели месяца: понедельник каждой недели.
+    pub weeks: Vec<i64>,
+    /// Гильдии, у которых есть наблюдения в этом месяце.
+    pub guilds: Vec<MonthlyGuildUnityRow>,
+}
+
+/// Понедельник недели, в которую попал день.
+pub fn week_start_day(day: i64) -> i64 {
+    day - (day + 3).rem_euclid(7)
+}
+
+/// Сколько дней в месяце.
+pub fn days_in_month(year: i64, month: u32) -> i64 {
+    let month = month.clamp(1, 12);
+    crate::time::days_from_civil(year, month + 1, 1) - crate::time::days_from_civil(year, month, 1)
+}
+
+/// Рейтинг единства за месяц: недели месяца и значения по гильдиям.
+pub fn monthly_guild_unity(
+    store: &crate::base::Base,
+    year: i64,
+    month: u32,
+) -> Result<MonthlyGuildUnity, String> {
+    let weeks = weekly_guild_unity(store)?;
+    Ok(monthly_guild_unity_from_weeks(&weeks, year, month))
+}
+
+/// Сводка месяца из недельных рядов.
+///
+/// Недели месяца — те, чей понедельник попал внутрь месяца: их четыре или
+/// пять, и каждая соответствует одной колонке сводной таблицы.
+fn monthly_guild_unity_from_weeks(
+    weeks: &[WeeklyGuildUnityRow],
+    year: i64,
+    month: u32,
+) -> MonthlyGuildUnity {
+    let month = month.clamp(1, 12);
+    let start = crate::time::days_from_civil(year, month, 1);
+    let end = start + days_in_month(year, month) - 1;
+    let mut week_starts: Vec<i64> = Vec::new();
+    let add_week = |week: i64, week_starts: &mut Vec<i64>| {
+        if !week_starts.contains(&week) {
+            week_starts.push(week);
+        }
+    };
+    // Недели месяца: те, чей понедельник попал внутрь месяца, и те, где в
+    // этом месяце были наблюдения. Вторая часть нужна для записей, начавшихся
+    // в прошлой неделе: их дни тоже относятся к этому месяцу.
+    let weekday = (start + 3).rem_euclid(7);
+    let mut monday = start + (7 - weekday).rem_euclid(7);
+    while monday <= end {
+        add_week(monday, &mut week_starts);
+        monday += 7;
+    }
+    for row in weeks {
+        for (day_index, value) in row.daily.iter().enumerate() {
+            if value.is_none() {
+                continue;
+            }
+            let day = row.week_start_day + day_index as i64;
+            if day >= start && day <= end {
+                add_week(row.week_start_day, &mut week_starts);
+            }
+        }
+    }
+    week_starts.sort_unstable();
+    let mut guilds: BTreeMap<u32, MonthlyGuildUnityRow> = BTreeMap::new();
+    for row in weeks {
+        let Some(index) = week_starts
+            .iter()
+            .position(|start_of_week| *start_of_week == row.week_start_day)
+        else {
+            continue;
+        };
+        let value = row.daily.iter().rev().find_map(|value| *value);
+        let entry = guilds
+            .entry(row.guild_id)
+            .or_insert_with(|| MonthlyGuildUnityRow {
+                guild_id: row.guild_id,
+                guild_name: row.guild_name.clone(),
+                weekly: vec![None; week_starts.len()],
+            });
+        entry.weekly[index] = value;
+    }
+    MonthlyGuildUnity {
+        year,
+        month,
+        weeks: week_starts,
+        guilds: guilds.into_values().collect(),
+    }
+}
+
 fn weekly_guild_unity_from_observations(
     observations: &[crate::base::GuildUnityObservation],
     guilds: &BTreeMap<u32, Guild>,
@@ -1066,21 +1192,181 @@ fn character_name_index(
     names
 }
 
+/// Как найден персонаж, с которым связана сущность из таблицы.
+///
+/// `Id` — совпал игровой ID с составом записи; `Nickname` — совпал ник
+/// (ID в таблице сущностей составу не соответствует); `Conflict` — признаки
+/// противоречат друг другу, связь не создана.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatchKind {
+    Id,
+    Nickname,
+    Conflict,
+}
+
+impl MatchKind {
+    /// Название признака для базы и интерфейса.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MatchKind::Id => "id",
+            MatchKind::Nickname => "nickname",
+            MatchKind::Conflict => "conflict",
+        }
+    }
+}
+
+/// Результат сопоставления сущности из таблицы с персонажем базы.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Resolution {
+    /// Персонаж найден: `renamed` — ник в таблице сущностей отличается от
+    /// ника в составе записи (переименование).
+    Linked {
+        character_id: u32,
+        kind: MatchKind,
+        renamed: bool,
+    },
+    /// Признаки противоречат друг другу: ID указывает на одного персонажа,
+    /// а ник — на другого. Связь не создаётся.
+    Conflict,
+    /// Подходящих признаков нет.
+    Unlinked,
+}
+
+/// Связь сущности из таблицы с персонажем базы.
+#[derive(Clone, Debug)]
+pub struct EntityLink {
+    /// ID сущности в пакете (`id` в `entities.csv`), если он разобран.
+    pub entity_id: Option<u32>,
+    /// Никнейм из таблицы сущностей.
+    pub nickname: String,
+    /// ID персонажа, с которым связана сущность; 0 — связи нет.
+    pub character_id: u32,
+    /// Как найден персонаж.
+    pub kind: MatchKind,
+}
+
+/// Состав клана одной записи: кто был в клане и под каким ником.
+///
+/// Это источник истины для сопоставления сущностей с персонажами: игровой
+/// ID из состава — главный признак, ник — подтверждение и запасной признак.
+/// Состав у каждой записи свой: между записями клан меняется, а ники
+/// переименовываются, поэтому состав соседней записи нельзя выдавать за
+/// состав текущей.
+#[derive(Clone, Debug, Default)]
+pub struct SessionRoster {
+    /// ID персонажа → ники, которые были у него в этой записи.
+    pub by_id: BTreeMap<u32, BTreeSet<String>>,
+    /// Ник → ID персонажей, которым он принадлежал в этой записи.
+    pub by_nick: BTreeMap<String, BTreeSet<u32>>,
+}
+
+impl SessionRoster {
+    /// Прочитать состав из таблицы `clan.csv` записи.
+    ///
+    /// Строка без ника тоже попадает в состав: ID — главный признак, и по
+    /// нему персонажа опознать можно даже тогда, когда ник не разобрался.
+    pub fn from_clan(path: &Path) -> SessionRoster {
+        let mut roster = SessionRoster::default();
+        let Ok((header, rows)) = read_csv(path) else {
+            return roster;
+        };
+        let col = |name: &str| header.iter().position(|h| h.trim() == name);
+        let (Some(c_id), Some(c_nick)) = (col("id"), col("Никнейм")) else {
+            return roster;
+        };
+        for row in rows {
+            let get = |i: usize| row.get(i).map(|s| s.trim().to_string()).unwrap_or_default();
+            let Ok(id) = get(c_id).parse::<u32>() else {
+                continue;
+            };
+            if id == 0 {
+                continue;
+            }
+            let nickname = get(c_nick);
+            roster.by_id.entry(id).or_default().insert(nickname.clone());
+            if !nickname.is_empty() {
+                roster.by_nick.entry(nickname).or_default().insert(id);
+            }
+        }
+        roster
+    }
+
+    /// Состав списком «ID — ник» — так он сохраняется в базу.
+    pub fn entries(&self) -> Vec<(u32, String)> {
+        let mut out = Vec::new();
+        for (id, nicknames) in &self.by_id {
+            for nickname in nicknames {
+                out.push((*id, nickname.clone()));
+            }
+        }
+        out
+    }
+
+    /// Сопоставить сущность из таблицы с персонажем состава записи.
+    ///
+    /// Порядок признаков: сначала игровой ID, потом ник. Ник засчитывается
+    /// запасным признаком только тогда, когда он однозначен; если ID и ник
+    /// указывают на разных персонажей, связь не создаётся вовсе.
+    pub fn resolve(&self, entity_id: Option<u32>, nickname: &str) -> Resolution {
+        let nickname = nickname.trim();
+        let nick_ids = if nickname.is_empty() {
+            None
+        } else {
+            self.by_nick.get(nickname)
+        };
+        if let Some(id) = entity_id {
+            if let Some(roster_nicknames) = self.by_id.get(&id) {
+                if nickname.is_empty() || roster_nicknames.contains(nickname) {
+                    return Resolution::Linked {
+                        character_id: id,
+                        kind: MatchKind::Id,
+                        renamed: false,
+                    };
+                }
+                // Ник из таблицы сущностей не совпал с составом. Если он при
+                // этом указывает на другого персонажа — признаки спорят, и
+                // связь создавать нельзя. Если ник никому не принадлежит —
+                // это переименование, и ID остаётся главным признаком.
+                let points_to_other = nick_ids
+                    .map(|ids| ids.len() == 1 && !ids.contains(&id))
+                    .unwrap_or(false);
+                if points_to_other {
+                    return Resolution::Conflict;
+                }
+                return Resolution::Linked {
+                    character_id: id,
+                    kind: MatchKind::Id,
+                    renamed: true,
+                };
+            }
+        }
+        if let Some(ids) = nick_ids {
+            if ids.len() == 1 {
+                let id = ids.iter().next().copied().unwrap_or_default();
+                return Resolution::Linked {
+                    character_id: id,
+                    kind: MatchKind::Nickname,
+                    renamed: false,
+                };
+            }
+        }
+        Resolution::Unlinked
+    }
+}
+
 fn entity_observations(
     path: &Path,
     prov: Option<&Provenance>,
-    characters: &Characters,
-    history: &BTreeMap<u32, Vec<String>>,
+    roster: &SessionRoster,
     excluded: &BTreeSet<u32>,
-) -> Vec<crate::base::Observation> {
+) -> (Vec<crate::base::Observation>, Vec<EntityLink>) {
     let Ok((header, rows)) = read_csv(path) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let col = |name: &str| header.iter().position(|h| h.trim() == name);
     let (Some(c_id), Some(c_name)) = (col("id"), col("Никнейм")) else {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
-    let names = character_name_index(characters, history, excluded);
     let tracked = [
         ("Никнейм", Some(c_name)),
         ("ID сущности в пакете", Some(c_id)),
@@ -1093,6 +1379,7 @@ fn entity_observations(
         _ => None,
     };
     let mut out = Vec::new();
+    let mut links = Vec::new();
     for (row_index, row) in rows.iter().enumerate() {
         let value = |column: Option<usize>| -> &str {
             column
@@ -1101,18 +1388,46 @@ fn entity_observations(
                 .unwrap_or("")
         };
         let nickname = value(Some(c_name));
-        if nickname.is_empty() {
+        let entity_id = value(Some(c_id)).parse::<u32>().ok().filter(|id| *id != 0);
+        // Игровой ID — главный признак, ник — подтверждение и запасной.
+        let resolution = roster.resolve(entity_id, nickname);
+        let (entity, entity_key, character_id) = match resolution {
+            Resolution::Linked {
+                character_id,
+                kind,
+                renamed: _,
+            } => {
+                if excluded.contains(&character_id) {
+                    // Исключённый персонаж в базу не попадает.
+                    ("character_candidate", nickname.to_string(), None)
+                } else {
+                    links.push(EntityLink {
+                        entity_id,
+                        nickname: nickname.to_string(),
+                        character_id,
+                        kind,
+                    });
+                    ("character", character_id.to_string(), Some(character_id))
+                }
+            }
+            Resolution::Conflict => {
+                // Признаки противоречат друг другу: связь не создаём, но
+                // запомним, что расхождение было.
+                if !nickname.is_empty() {
+                    links.push(EntityLink {
+                        entity_id,
+                        nickname: nickname.to_string(),
+                        character_id: 0,
+                        kind: MatchKind::Conflict,
+                    });
+                }
+                ("character_candidate", nickname.to_string(), None)
+            }
+            Resolution::Unlinked => ("character_candidate", nickname.to_string(), None),
+        };
+        if nickname.is_empty() && character_id.is_none() {
             continue;
         }
-        let character_id = names.get(nickname).and_then(|ids| {
-            (ids.len() == 1)
-                .then(|| ids.iter().next().copied())
-                .flatten()
-        });
-        let (entity, entity_key) = match character_id {
-            Some(id) => ("character", id.to_string()),
-            None => ("character_candidate", nickname.to_string()),
-        };
         for (field, column) in tracked {
             let Some(column) = column else { continue };
             let value = value(Some(column));
@@ -1147,7 +1462,7 @@ fn entity_observations(
             });
         }
     }
-    out
+    (out, links)
 }
 
 fn chat_author_observations(
@@ -1521,15 +1836,27 @@ fn absorb_inner(
         .map(|table| table.join("guilds.csv"))
         .filter(|path| path.is_file())
         .collect();
+    // Состав клана этой записи: он решает, кому принадлежит сущность из
+    // таблицы `entities.csv`. Состав соседних записей для этого не годится.
+    let mut session_roster: Option<SessionRoster> = None;
+    let empty_roster = SessionRoster::default();
+    let mut entity_links: Vec<EntityLink> = Vec::new();
     for name in ["clan", "guilds", "entities"] {
-        let mut chosen: Option<(bool, Vec<crate::base::Observation>)> = None;
+        // Что выбрано для раздела: таблица с происхождением, её наблюдения,
+        // её состав и её связи «сущность → персонаж».
+        let mut chosen: Option<(
+            bool,
+            Vec<crate::base::Observation>,
+            Option<SessionRoster>,
+            Vec<EntityLink>,
+        )> = None;
         for t in &tables {
             let has_prov = t.join(format!("{}.provenance", name)).is_file();
             let csv = t.join(format!("{}.csv", name));
             if !csv.is_file() {
                 continue;
             }
-            let obs = if name == "clan" {
+            let (obs, roster_now, links) = if name == "clan" {
                 let inferred_clan = inferred_clan_name(&csv, &guild_paths);
                 let roster = characters_from_clan(&csv, &inferred_clan);
                 let has_clan_column = read_csv(&csv)
@@ -1568,35 +1895,34 @@ fn absorb_inner(
                         }
                     }
                 }
-                observations
-            } else {
-                if name == "guilds" {
-                    for g in guilds_from_table(&csv) {
-                        db.guilds.add(&g);
-                    }
-                    let prov = Provenance::load(&t.join("guilds.provenance"));
-                    guild_observations(&csv, prov.as_ref(), "s2c")
-                } else {
-                    let prov = Provenance::load(&t.join("entities.provenance"));
-                    entity_observations(
-                        &csv,
-                        prov.as_ref(),
-                        &db.characters,
-                        &nickname_history,
-                        &excluded,
-                    )
+                (observations, Some(SessionRoster::from_clan(&csv)), Vec::new())
+            } else if name == "guilds" {
+                for g in guilds_from_table(&csv) {
+                    db.guilds.add(&g);
                 }
+                let prov = Provenance::load(&t.join("guilds.provenance"));
+                (guild_observations(&csv, prov.as_ref(), "s2c"), None, Vec::new())
+            } else {
+                let prov = Provenance::load(&t.join("entities.provenance"));
+                let roster_ref = session_roster.as_ref().unwrap_or(&empty_roster);
+                let (obs, links) =
+                    entity_observations(&csv, prov.as_ref(), roster_ref, &excluded);
+                (obs, None, links)
             };
             let better = match &chosen {
                 None => true,
-                Some((was_prov, _)) => has_prov && !was_prov,
+                Some((was_prov, _, _, _)) => has_prov && !was_prov,
             };
             if better {
-                chosen = Some((has_prov, obs));
+                chosen = Some((has_prov, obs, roster_now, links));
             }
         }
-        if let Some((_, obs)) = chosen {
+        if let Some((_, obs, roster_now, links)) = chosen {
             observations.extend(obs);
+            if let Some(roster) = roster_now {
+                session_roster = Some(roster);
+            }
+            entity_links.extend(links);
         }
     }
     observations.extend(chat_author_observations(
@@ -1645,20 +1971,30 @@ fn absorb_inner(
     }
     save_absorbed(base, &absorbed)?;
     // Происхождение — в SQLite: там оно и живёт вместе с базой.
-    if !observations.is_empty() {
+    let roster_entries = session_roster
+        .as_ref()
+        .map(|roster| roster.entries())
+        .unwrap_or_default();
+    if !observations.is_empty() || !roster_entries.is_empty() || !entity_links.is_empty() {
         let store = crate::base::Base::open(base)?;
         let name = dir
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         let sid = store.session_id(&key, dir, &name)?;
-        let ids = store.add_observations(sid, &observations)?;
-        for (kind, fkey, hit_idx) in &fact_sources {
-            // Факты боя собираются из ударов: связываем их.
-            if let Some(obs_id) = ids.get(hit_base + hit_idx) {
-                store.link_fact_sources(kind, fkey, &[*obs_id])?;
+        if !observations.is_empty() {
+            let ids = store.add_observations(sid, &observations)?;
+            for (kind, fkey, hit_idx) in &fact_sources {
+                // Факты боя собираются из ударов: связываем их.
+                if let Some(obs_id) = ids.get(hit_base + hit_idx) {
+                    store.link_fact_sources(kind, fkey, &[*obs_id])?;
+                }
             }
         }
+        // Состав записи и связи «сущность → персонаж» живут рядом с
+        // наблюдениями: по ним видно, чем подтверждена каждая связь.
+        store.save_roster(sid, &roster_entries)?;
+        store.save_entity_links(sid, &entity_links)?;
         store.link_character_candidates()?;
     }
     Ok(merge)
@@ -1817,6 +2153,10 @@ pub fn rebuild_from_recordings() -> Result<(Merge, usize), String> {
             dirs.push(p);
         }
     }
+    // Записи обрабатываются от старых к новым: при поглощении значения
+    // персонажа перезаписываются более свежими, иначе база сохранила бы
+    // данные самой ранней записи вместо последней.
+    dirs.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
     let (mut merge, count) = rebuild_from_dirs(&dirs, &base)?;
     sync_probe_snapshots(&base)?;
     let db = Database::load_from(&base);
@@ -2029,6 +2369,83 @@ mod tests {
             crate::time::days_from_civil(2026, 11, 30)
         );
         assert_eq!(weeks[1].daily[0], Some(3));
+    }
+
+    #[test]
+    fn месячная_сводка_берёт_недели_месяца_и_значения_гильдий() {
+        let weeks = vec![
+            WeeklyGuildUnityRow {
+                week_start_day: crate::time::days_from_civil(2026, 11, 23),
+                guild_id: 41,
+                guild_name: "Клан".into(),
+                daily: [Some(8), None, None, None, None, None, Some(20)],
+            },
+            WeeklyGuildUnityRow {
+                week_start_day: crate::time::days_from_civil(2026, 11, 30),
+                guild_id: 41,
+                guild_name: "Клан".into(),
+                daily: [Some(3), None, None, None, None, None, None],
+            },
+            WeeklyGuildUnityRow {
+                week_start_day: crate::time::days_from_civil(2026, 11, 16),
+                guild_id: 41,
+                guild_name: "Клан".into(),
+                daily: [Some(100), None, None, None, None, None, None],
+            },
+        ];
+        let monthly = monthly_guild_unity_from_weeks(&weeks, 2026, 11);
+        // Недели ноября 2026: понедельники 2, 9, 16, 23 и 30 — пять недель.
+        assert_eq!(monthly.weeks.len(), 5);
+        assert_eq!(monthly.weeks[0], crate::time::days_from_civil(2026, 11, 2));
+        assert_eq!(monthly.weeks[4], crate::time::days_from_civil(2026, 11, 30));
+        assert_eq!(monthly.guilds.len(), 1);
+        let guild = &monthly.guilds[0];
+        assert_eq!(guild.weekly.len(), 5);
+        // Неделя 16 ноября — третья колонка, недели 23 и 30 — четвёртая и пятая.
+        assert_eq!(guild.weekly[2], Some(100));
+        assert_eq!(guild.weekly[3], Some(20));
+        assert_eq!(guild.weekly[4], Some(3));
+        assert_eq!(guild.first(), Some(100));
+        assert_eq!(guild.last(), Some(3));
+        assert_eq!(guild.change(), Some(-97));
+    }
+
+    #[test]
+    fn месяц_считает_свою_длину_и_недели() {
+        assert_eq!(days_in_month(2026, 12), 31);
+        assert_eq!(days_in_month(2026, 2), 28);
+        assert_eq!(days_in_month(2028, 2), 29);
+        assert_eq!(days_in_month(2026, 4), 30);
+        // Недели месяца: четыре или пять, по понедельникам внутри месяца.
+        let weeks = Vec::new();
+        let monthly = monthly_guild_unity_from_weeks(&weeks, 2026, 2);
+        assert!((4..=5).contains(&monthly.weeks.len()));
+        for start in &monthly.weeks {
+            let (year, month, _day) = crate::time::civil_from_days(*start);
+            assert_eq!((year, month), (2026, 2));
+        }
+    }
+
+    #[test]
+    fn неделя_прошлого_месяца_попадает_в_сводку_если_в_месяце_были_наблюдения() {
+        // Запись началась в понедельник 30 ноября, а наблюдения — 3 и 4 декабря.
+        let weeks = vec![WeeklyGuildUnityRow {
+            week_start_day: crate::time::days_from_civil(2026, 11, 30),
+            guild_id: 41,
+            guild_name: "Клан".into(),
+            daily: [None, None, None, Some(120), Some(140), None, None],
+        }];
+        let december = monthly_guild_unity_from_weeks(&weeks, 2026, 12);
+        assert_eq!(december.weeks.len(), 5);
+        assert_eq!(december.weeks[0], crate::time::days_from_civil(2026, 11, 30));
+        assert_eq!(december.guilds[0].weekly[0], Some(140));
+        // В ноябре эта неделя — последняя: понедельник 30 ноября внутри месяца.
+        let november = monthly_guild_unity_from_weeks(&weeks, 2026, 11);
+        assert_eq!(november.weeks.len(), 5);
+        assert_eq!(
+            november.weeks.last().copied(),
+            Some(crate::time::days_from_civil(2026, 11, 30))
+        );
     }
 
     #[test]
@@ -2255,19 +2672,17 @@ mod tests {
             "id;Никнейм;Пакет;Время;Цель\n101;Чужое имя;4503;1700000000;9\n1;Известный;4503;1700000001;9\n",
         )
         .unwrap();
-        let mut characters = Characters::default();
-        characters.add(&Character {
-            id: 101,
-            nickname: "Не это имя".into(),
-            ..Character::default()
-        });
-        characters.add(&Character {
-            id: 7,
-            nickname: "Известный".into(),
-            ..Character::default()
-        });
-        let observations =
-            entity_observations(&path, None, &characters, &BTreeMap::new(), &BTreeSet::new());
+        // Состав записи: игровой ID 7 и его ник.
+        let roster = SessionRoster {
+            by_id: [(7u32, BTreeSet::from(["Известный".to_string()]))]
+                .into_iter()
+                .collect(),
+            by_nick: [("Известный".to_string(), BTreeSet::from([7u32]))]
+                .into_iter()
+                .collect(),
+        };
+        let (observations, links) =
+            entity_observations(&path, None, &roster, &BTreeSet::new());
         assert!(observations.iter().any(|o| {
             o.entity == "character_candidate" && o.entity_key == "Чужое имя" && o.field == "Никнейм"
         }));
@@ -2277,6 +2692,145 @@ mod tests {
                 && o.field == "Никнейм"
                 && o.value == "Известный"
         }));
+        // ID сущности из пакета не стал ID персонажа: связь подтверждена
+        // ником, а чужое имя осталось кандидатом.
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].character_id, 7);
+        assert_eq!(links[0].kind, MatchKind::Nickname);
+        assert!(links
+            .iter()
+            .all(|link| link.nickname != "Чужое имя" || link.character_id == 0));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Состав записи: только своя запись, чужие ники не берутся.
+    fn roster_of(pairs: &[(u32, &str)]) -> SessionRoster {
+        let mut roster = SessionRoster::default();
+        for (id, nickname) in pairs {
+            roster
+                .by_id
+                .entry(*id)
+                .or_default()
+                .insert((*nickname).to_string());
+            if !nickname.is_empty() {
+                roster
+                    .by_nick
+                    .entry((*nickname).to_string())
+                    .or_default()
+                    .insert(*id);
+            }
+        }
+        roster
+    }
+
+    #[test]
+    fn сущность_сопоставляется_по_игровому_id_из_состава() {
+        let dir =
+            std::env::temp_dir().join(format!("pwtool_entities_by_id_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("entities.csv");
+        fs::write(
+            &path,
+            "id;Никнейм;Пакет\n2069964641;ЛаЛин;4503\n999;Чужой;4503\n",
+        )
+        .unwrap();
+        let roster = roster_of(&[(2069964641, "ЛаЛин"), (7, "Другой")]);
+        let (observations, links) = entity_observations(&path, None, &roster, &BTreeSet::new());
+        assert!(observations.iter().any(|o| {
+            o.entity == "character" && o.entity_key == "2069964641" && o.field == "Никнейм"
+        }));
+        assert!(observations.iter().any(|o| {
+            o.entity == "character_candidate" && o.entity_key == "Чужой" && o.field == "Никнейм"
+        }));
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].character_id, 2069964641);
+        assert_eq!(links[0].kind, MatchKind::Id);
+        assert_eq!(links[0].entity_id, Some(2069964641));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn переименование_не_разрывает_связь_по_id() {
+        let roster = roster_of(&[(42, "Старое имя")]);
+        // Ник изменился: ID остался прежним.
+        let linked = roster.resolve(Some(42), "Новое имя");
+        assert_eq!(
+            linked,
+            Resolution::Linked {
+                character_id: 42,
+                kind: MatchKind::Id,
+                renamed: true
+            }
+        );
+        // Тот же ник без смены ID — обычное подтверждение.
+        assert_eq!(
+            roster.resolve(Some(42), "Старое имя"),
+            Resolution::Linked {
+                character_id: 42,
+                kind: MatchKind::Id,
+                renamed: false
+            }
+        );
+    }
+
+    #[test]
+    fn спорные_признаки_не_создают_связь() {
+        // ID указывает на 42, а ник принадлежит другому персонажу.
+        let roster = roster_of(&[(42, "Старое имя"), (43, "Новое имя")]);
+        assert_eq!(roster.resolve(Some(42), "Новое имя"), Resolution::Conflict);
+        // Неоднозначный ник тоже связи не даёт.
+        let ambiguous = roster_of(&[(1, "Один"), (2, "Один")]);
+        assert_eq!(ambiguous.resolve(None, "Один"), Resolution::Unlinked);
+        // Но если ID совпал и ник этому ID не противоречит — связь есть.
+        assert_eq!(
+            ambiguous.resolve(Some(1), "Один"),
+            Resolution::Linked {
+                character_id: 1,
+                kind: MatchKind::Id,
+                renamed: false
+            }
+        );
+        // Чужой ID неоднозначный ник не спасает.
+        assert_eq!(ambiguous.resolve(Some(3), "Один"), Resolution::Unlinked);
+    }
+
+    #[test]
+    fn ник_из_состава_подтверждает_персонажа_когда_id_неизвестен() {
+        let roster = roster_of(&[(7, "Известный"), (8, "Другой")]);
+        assert_eq!(
+            roster.resolve(None, "Известный"),
+            Resolution::Linked {
+                character_id: 7,
+                kind: MatchKind::Nickname,
+                renamed: false
+            }
+        );
+        // Чужой ник — связи нет.
+        assert_eq!(roster.resolve(None, "Посторонний"), Resolution::Unlinked);
+        // ID не из состава — ничем не подтверждён.
+        assert_eq!(roster.resolve(Some(999), "Посторонний"), Resolution::Unlinked);
+    }
+
+    #[test]
+    fn состав_записи_читается_из_clan_даже_без_ника() {
+        let dir = std::env::temp_dir().join(format!("pwtool_roster_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("clan.csv");
+        fs::write(&path, "id;Никнейм;Класс\n5;Воин;\n6;Лучник\n").unwrap();
+        let roster = SessionRoster::from_clan(&path);
+        assert!(roster.by_id.contains_key(&5));
+        assert_eq!(roster.by_id.get(&5).unwrap().len(), 1);
+        assert!(roster.by_nick.contains_key("Лучник"));
+        assert!(!roster.by_nick.contains_key(""));
+        // Персонаж без ника опознаётся по ID.
+        assert_eq!(
+            roster.resolve(Some(5), ""),
+            Resolution::Linked {
+                character_id: 5,
+                kind: MatchKind::Id,
+                renamed: false
+            }
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

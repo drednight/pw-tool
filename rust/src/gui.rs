@@ -741,6 +741,15 @@ struct App {
     base_keys: Vec<(String, String)>,
     /// Поиск уже выполнялся (чтобы не искать на каждый кадр).
     base_searched: bool,
+    /// Персонаж, выбранный в перечне слева: его история показывается
+    /// рядом с таблицей.
+    base_character: Option<u32>,
+    /// Фильтр перечня персонажей слева: имя или ID.
+    base_character_filter: String,
+    /// Период вида «Единство по неделям»: неделя или месяц.
+    base_unity_period: UnityPeriod,
+    /// Выбранный месяц в виде «Единство»: год и номер месяца.
+    base_unity_month: Option<(i64, u32)>,
     /// Источники и каталог результата для пользовательского объединения баз.
     merge_database_files: Vec<PathBuf>,
     merge_record_dirs: Vec<PathBuf>,
@@ -847,7 +856,7 @@ impl BaseView {
 }
 
 fn week_start_day(day: i64) -> i64 {
-    day - (day + 3).rem_euclid(7)
+    db::week_start_day(day)
 }
 
 fn week_label(start_day: i64) -> String {
@@ -857,6 +866,81 @@ fn week_label(start_day: i64) -> String {
         "{:02}.{:02}.{:04} — {:02}.{:02}.{:04}",
         day, month, year, end_day, end_month, end_year
     )
+}
+
+/// Период вида «Единство по неделям»: одна неделя или целый месяц.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UnityPeriod {
+    Week,
+    Month,
+}
+
+impl UnityPeriod {
+    fn title(self) -> &'static str {
+        match self {
+            UnityPeriod::Week => "Неделя",
+            UnityPeriod::Month => "Месяц",
+        }
+    }
+}
+
+/// Название месяца с годом: «декабрь 2026».
+fn month_label(year: i64, month: u32) -> String {
+    const NAMES: [&str; 12] = [
+        "январь",
+        "февраль",
+        "март",
+        "апрель",
+        "май",
+        "июнь",
+        "июль",
+        "август",
+        "сентябрь",
+        "октябрь",
+        "ноябрь",
+        "декабрь",
+    ];
+    let index = month.clamp(1, 12) as usize - 1;
+    format!("{} {}", NAMES[index], year)
+}
+
+/// Сдвиг месяца на шаг вперёд или назад.
+fn shift_month(year: i64, month: u32, step: i64) -> (i64, u32) {
+    let total = year * 12 + (month.clamp(1, 12) as i64 - 1) + step;
+    (total.div_euclid(12), total.rem_euclid(12) as u32 + 1)
+}
+
+/// Как подтверждена связь персонажа с сущностями из таблиц записи.
+fn match_link_text(link: &crate::base::CharacterLink) -> String {
+    let mut parts = Vec::new();
+    if link.by_id > 0 {
+        parts.push(format!("игровой ID · {}", link.by_id));
+    }
+    if link.by_nickname > 0 {
+        parts.push(format!("ник из состава · {}", link.by_nickname));
+    }
+    if link.conflicts > 0 {
+        parts.push(format!("спорных · {}", link.conflicts));
+    }
+    if parts.is_empty() {
+        "только по составу записи".to_string()
+    } else {
+        parts.join(", ")
+    }
+}
+
+/// Последний день, за который есть рейтинг единства.
+///
+/// Нужен, чтобы месяц по умолчанию совпадал с месяцем наблюдений: запись,
+/// начавшаяся в прошлой неделе, относится к тому месяцу, где были её дни.
+fn latest_unity_day(rows: Option<&[db::WeeklyGuildUnityRow]>) -> Option<i64> {
+    let rows = rows?;
+    rows.iter()
+        .filter_map(|row| {
+            let weekday = row.daily.iter().rposition(|value| value.is_some())?;
+            Some(row.week_start_day + weekday as i64)
+        })
+        .max()
 }
 
 #[derive(Clone)]
@@ -955,6 +1039,10 @@ impl App {
             base_query: String::new(),
             base_keys: Vec::new(),
             base_searched: false,
+            base_character: None,
+            base_character_filter: String::new(),
+            base_unity_period: UnityPeriod::Week,
+            base_unity_month: None,
             merge_database_files: Vec::new(),
             merge_record_dirs: Vec::new(),
             merge_output_parent: db::ensure_dir().join("Объединённые"),
@@ -3860,18 +3948,40 @@ impl App {
                         }
                     });
                     ui.end_row();
+                    ui.label(RichText::new("ширина колонок").small().color(MUTED));
+                    ui.horizontal(|ui| {
+                        if ui
+                            .checkbox(
+                                &mut grid.prefs.fill_width,
+                                "растягивать на всю ширину окна",
+                            )
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                    });
+                    ui.label(
+                        RichText::new(
+                            "Без растягивания каждая колонка занимает ровно столько \
+                             места, сколько нужно её содержимому: пустые и короткие \
+                             ячейки не отнимают место у соседних колонок.",
+                        )
+                        .small()
+                        .color(FAINT),
+                    );
+                    ui.end_row();
                 });
                 ui.separator();
                 ui.label(
-                    RichText::new("Колонки: галочка — показывать, стрелки — порядок, число — ширина (0 = автоматически)")
+                    RichText::new("Колонки: галочка — показывать, стрелки — порядок, число — ширина (0 = по содержимому)")
                         .small()
                         .color(MUTED),
                 );
                 let names = grid.header.clone();
                 let visible_count = grid.prefs.visible().len();
                 egui::Grid::new(("grid_cols", id))
-                    .num_columns(4)
-                    .max_col_width((ui.available_width() - 180.0).max(120.0))
+                    .num_columns(5)
+                    .max_col_width((ui.available_width() - 220.0).max(120.0))
                     .spacing([8.0, 4.0])
                     .show(ui, |ui| {
                         for (i, name) in names.iter().enumerate() {
@@ -3908,6 +4018,28 @@ impl App {
                                 )
                                 .changed()
                             {
+                                changed = true;
+                            }
+                            // Выравнивание содержимого колонки: слева, по центру
+                            // или справа. Пока пользователь ничего не выбрал,
+                            // показывается действующее значение (по умолчанию
+                            // числа справа, текст слева).
+                            let current = grid.align_of(i);
+                            let mut pick = current;
+                            egui::ComboBox::from_id_salt(("grid_align", id, i))
+                                .selected_text(current.title())
+                                .width(104.0)
+                                .show_ui(ui, |ui| {
+                                    for align in datagrid::Align::ALL {
+                                        ui.selectable_value(
+                                            &mut pick,
+                                            align,
+                                            align.title(),
+                                        );
+                                    }
+                                });
+                            if pick != current {
+                                grid.prefs.set_align(i, Some(pick));
                                 changed = true;
                             }
                             ui.end_row();
@@ -8429,12 +8561,10 @@ impl App {
             }
         }
         if pick_merge_destination {
-            let dialog = rfd::FileDialog::new();
-            let dialog = if self.merge_output_parent.is_dir() {
-                dialog.set_directory(&self.merge_output_parent)
-            } else {
-                dialog
-            };
+            let mut dialog = rfd::FileDialog::new();
+            if self.merge_output_parent.is_dir() {
+                dialog.set_directory(&self.merge_output_parent);
+            }
             if let Some(path) = dialog.pick_folder() {
                 self.merge_output_parent = path;
             }
@@ -8548,44 +8678,113 @@ impl App {
                 .map_err(|error| error.clone()),
             _ => Ok(Vec::new()),
         };
+        // Текущий день — точка отсчёта для недели и месяца по умолчанию.
+        let current_day = {
+            let (year, month, day, _, _, _) = crate::time::parts(crate::time::now_unix());
+            crate::time::days_from_civil(year, month, day)
+        };
+        // Месячный режим есть только у единства: недельная доблесть
+        // остаётся помесячной, как и была.
+        let month_mode =
+            view == BaseView::WeeklyUnity && self.base_unity_period == UnityPeriod::Month;
         if matches!(view, BaseView::WeeklyMerit | BaseView::WeeklyUnity) {
             match week_dates_result.as_ref() {
                 Ok(weeks) => {
-                    let current_day = {
-                        let (year, month, day, _, _, _) =
-                            crate::time::parts(crate::time::now_unix());
-                        crate::time::days_from_civil(year, month, day)
-                    };
                     let default_week = weeks
                         .iter()
                         .copied()
                         .max()
                         .unwrap_or_else(|| week_start_day(current_day));
                     let mut selected_week = self.base_week_start_day.unwrap_or(default_week);
+                    // Месяц по умолчанию — тот, где были последние наблюдения:
+                    // запись может начаться в прошлой неделе, и её дни
+                    // относятся к этому месяцу.
+                    let mut selected_month = self.base_unity_month.unwrap_or_else(|| {
+                        let day = latest_unity_day(unity_result.as_ref().ok().map(Vec::as_slice))
+                            .unwrap_or(default_week);
+                        let (year, month, _) = crate::time::civil_from_days(day);
+                        (year, month)
+                    });
                     Self::card(ui, "Период", |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button("← Неделя").clicked() {
-                                selected_week -= 7;
-                            }
+                        if view == BaseView::WeeklyUnity {
+                            ui.horizontal_wrapped(|ui| {
+                                for period in [UnityPeriod::Week, UnityPeriod::Month] {
+                                    let active = self.base_unity_period == period;
+                                    let button = egui::Button::new(
+                                        RichText::new(period.title()).small().color(if active {
+                                            ACCENT
+                                        } else {
+                                            MUTED
+                                        }),
+                                    )
+                                    .fill(if active { tint(ACCENT, 34) } else { TILE })
+                                    .stroke(Stroke::new(
+                                        1.0,
+                                        if active {
+                                            tint(ACCENT, 120)
+                                        } else {
+                                            CARD_BORDER
+                                        },
+                                    ))
+                                    .corner_radius(R_CTRL);
+                                    if ui.add(button).clicked() {
+                                        self.base_unity_period = period;
+                                    }
+                                }
+                            });
+                            ui.add_space(6.0);
+                        }
+                        if month_mode {
+                            ui.horizontal_wrapped(|ui| {
+                                if ui.button("← Месяц").clicked() {
+                                    selected_month =
+                                        shift_month(selected_month.0, selected_month.1, -1);
+                                }
+                                ui.label(
+                                    RichText::new(month_label(selected_month.0, selected_month.1))
+                                        .strong()
+                                        .color(ACCENT),
+                                );
+                                if ui.button("Месяц →").clicked() {
+                                    selected_month =
+                                        shift_month(selected_month.0, selected_month.1, 1);
+                                }
+                            });
                             ui.label(
-                                RichText::new(week_label(selected_week))
-                                    .strong()
-                                    .color(ACCENT),
+                                RichText::new(
+                                    "Сводка за месяц: недели месяца по колонкам, значение — \
+                                     последнее наблюдение недели. График показывает выбранную \
+                                     гильдию.",
+                                )
+                                .small()
+                                .color(MUTED),
                             );
-                            if ui.button("Неделя →").clicked() {
-                                selected_week += 7;
-                            }
-                        });
-                        let explanation = if view == BaseView::WeeklyUnity {
-                            "Рейтинг за неделю с понедельника по воскресенье; показано \
-                             последнее записанное значение каждого дня."
                         } else {
-                            "Неделя начинается в понедельник. Начальное значение — 0; \
-                             в ячейках показано последнее наблюдение за день."
-                        };
-                        ui.label(RichText::new(explanation).small().color(MUTED));
+                            ui.horizontal_wrapped(|ui| {
+                                if ui.button("← Неделя").clicked() {
+                                    selected_week -= 7;
+                                }
+                                ui.label(
+                                    RichText::new(week_label(selected_week))
+                                        .strong()
+                                        .color(ACCENT),
+                                );
+                                if ui.button("Неделя →").clicked() {
+                                    selected_week += 7;
+                                }
+                            });
+                            let explanation = if view == BaseView::WeeklyUnity {
+                                "Рейтинг за неделю с понедельника по воскресенье; показано \
+                                 последнее записанное значение каждого дня."
+                            } else {
+                                "Неделя начинается в понедельник. Начальное значение — 0; \
+                                 в ячейках показано последнее наблюдение за день."
+                            };
+                            ui.label(RichText::new(explanation).small().color(MUTED));
+                        }
                     });
                     self.base_week_start_day = Some(selected_week);
+                    self.base_unity_month = Some(selected_month);
                 }
                 Err(error) => {
                     let metric = if view == BaseView::WeeklyUnity {
@@ -8604,8 +8803,28 @@ impl App {
         // Содержимое выбранного вида.
         let weekly_rows = weekly_result.as_ref().map(Vec::as_slice).unwrap_or(&[]);
         let unity_rows = unity_result.as_ref().map(Vec::as_slice).unwrap_or(&[]);
-        let mut table_error = weekly_result.is_err() || unity_result.is_err();
-        let (header, rows, keys) = match self.base_table(view, weekly_rows, unity_rows) {
+        // Сводка за месяц: недели месяца и значения гильдий по ним.
+        let monthly_result: Result<db::MonthlyGuildUnity, String> = if month_mode {
+            match self.base_store.as_ref() {
+                Some(store) => {
+                    let (year, month) = self.base_unity_month.unwrap_or_else(|| {
+                        let (year, month, _) = crate::time::civil_from_days(current_day);
+                        (year, month)
+                    });
+                    db::monthly_guild_unity(store, year, month)
+                }
+                None => Err("Постоянная база не открыта.".into()),
+            }
+        } else {
+            Ok(db::MonthlyGuildUnity::default())
+        };
+        let mut table_error = weekly_result.is_err() || unity_result.is_err() || monthly_result.is_err();
+        let (header, rows, keys) = match self.base_table(
+            view,
+            weekly_rows,
+            unity_rows,
+            monthly_result.as_ref().ok(),
+        ) {
             Ok(table) => table,
             Err(error) => {
                 table_error = true;
@@ -8633,53 +8852,290 @@ impl App {
             }
         } else {
             ui.add_space(10.0);
-            Self::show_grid(ui, &mut self.base_grid, "base_grid");
-            // История выбранного объекта: все его наблюдения из всех
-            // записей. Это и есть «происхождение значения» — не одна
-            // строка, а весь след, который оставил объект.
+            // Слева — перечень персонажей, справа — таблица и история.
             //
-            // Выделение — это индекс исходной строки (до фильтра и
-            // сортировки), и `base_keys` записан в том же порядке,
-            // поэтому ключ достаётся верно при любом виде таблицы.
-            let picked = crate::gridlogic::selected_key(&self.base_keys, self.base_grid.selected);
-            if let Some((entity, key)) = picked {
-                let hist = self
-                    .base_store
-                    .as_ref()
-                    .and_then(|b| b.observations_of(&entity, &key).ok())
-                    .unwrap_or_default();
-                ui.add_space(10.0);
-                Self::card(ui, "История объекта", |ui| {
-                    ui.label(
-                        RichText::new(format!("{}:{} — наблюдений: {}", entity, key, hist.len()))
-                            .small()
-                            .color(MUTED),
+            // Перечень интерактивный: выбранный персонаж показывает свою
+            // историю рядом с таблицей, а строка таблицы — свой объект.
+            let characters = self
+                .base_store
+                .as_ref()
+                .map(|store| {
+                    store
+                        .characters()
+                        .unwrap_or_default()
+                        .values()
+                        .map(|character| (character.id, character.nickname.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let mut character_filter = self.base_character_filter.clone();
+            let mut selected_character = self.base_character;
+            let App {
+                base_grid,
+                base_store,
+                base_keys,
+                ..
+            } = self;
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_min_width(240.0);
+                    Self::base_character_list(
+                        ui,
+                        &characters,
+                        &mut character_filter,
+                        &mut selected_character,
                     );
-                    ui.add_space(6.0);
-                    if hist.is_empty() {
-                        ui.label(
-                            RichText::new("По этому объекту наблюдений нет.")
+                });
+                ui.vertical(|ui| {
+                    Self::show_grid(ui, base_grid, "base_grid");
+                    // График месяца: рейтинг единства выбранной гильдии.
+                    if month_mode {
+                        if let Some(monthly) = monthly_result.as_ref().ok() {
+                            let picked = crate::gridlogic::selected_key(base_keys, base_grid.selected);
+                            let guild = picked
+                                .and_then(|(_, key)| key.parse::<u32>().ok())
+                                .and_then(|id| {
+                                    monthly.guilds.iter().find(|row| row.guild_id == id)
+                                })
+                                .or_else(|| monthly.guilds.first());
+                            if let Some(guild) = guild {
+                                ui.add_space(10.0);
+                                Self::card(ui, "Единство за месяц", |ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} · ID {}",
+                                            guild.guild_name, guild.guild_id
+                                        ))
+                                        .strong()
+                                        .color(ACCENT),
+                                    );
+                                    ui.add_space(4.0);
+                                    Self::unity_chart(ui, &monthly.weeks, &guild.weekly);
+                                });
+                            }
+                        }
+                    }
+                    // История выбранного объекта: все его наблюдения из всех
+                    // записей. Это и есть «происхождение значения» — не одна
+                    // строка, а весь след, который оставил объект.
+                    //
+                    // Выделение — это индекс исходной строки (до фильтра и
+                    // сортировки), и `base_keys` записан в том же порядке,
+                    // поэтому ключ достаётся верно при любом виде таблицы.
+                    let picked = match selected_character {
+                        Some(id) => Some(("character".to_string(), id.to_string())),
+                        None => crate::gridlogic::selected_key(base_keys, base_grid.selected),
+                    };
+                    if let Some((entity, key)) = picked {
+                        let hist = base_store
+                            .as_ref()
+                            .and_then(|b| b.observations_of(&entity, &key).ok())
+                            .unwrap_or_default();
+                        ui.add_space(10.0);
+                        Self::card(ui, "История объекта", |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{}:{} — наблюдений: {}",
+                                    entity,
+                                    key,
+                                    hist.len()
+                                ))
                                 .small()
                                 .color(MUTED),
-                        );
-                    }
-                    for r in hist.iter().take(60) {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new(&r.observation.field).small().color(ACCENT));
-                            ui.label(RichText::new(&r.observation.value).small());
-                            ui.label(RichText::new(&r.session).small().color(MUTED));
-                            ui.label(RichText::new(&r.path).small().color(FAINT));
+                            );
+                            ui.add_space(6.0);
+                            if hist.is_empty() {
+                                ui.label(
+                                    RichText::new("По этому объекту наблюдений нет.")
+                                        .small()
+                                        .color(MUTED),
+                                );
+                            }
+                            for r in hist.iter().take(60) {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(RichText::new(&r.observation.field).small().color(ACCENT));
+                                    ui.label(RichText::new(&r.observation.value).small());
+                                    ui.label(RichText::new(&r.session).small().color(MUTED));
+                                    ui.label(RichText::new(&r.path).small().color(FAINT));
+                                });
+                            }
+                            if hist.len() > 60 {
+                                ui.label(
+                                    RichText::new(format!("…и ещё {}", hist.len() - 60))
+                                        .small()
+                                        .color(FAINT),
+                                );
+                            }
                         });
                     }
-                    if hist.len() > 60 {
-                        ui.label(
-                            RichText::new(format!("…и ещё {}", hist.len() - 60))
-                                .small()
-                                .color(FAINT),
-                        );
+                });
+            });
+            self.base_character = selected_character;
+            self.base_character_filter = character_filter;
+        }
+    }
+
+    /// Перечень персонажей слева от таблицы.
+    ///
+    /// Список интерактивный: выбранный персонаж показывает свою историю
+    /// в карточке «История объекта», а повторный щелчок снимает выбор.
+    fn base_character_list(
+        ui: &mut egui::Ui,
+        characters: &[(u32, String)],
+        filter: &mut String,
+        selected: &mut Option<u32>,
+    ) {
+        Self::card(ui, "Персонажи", |ui| {
+            ui.add(
+                egui::TextEdit::singleline(filter)
+                    .desired_width(ui.available_width().min(230.0))
+                    .hint_text("имя или ID"),
+            );
+            ui.add_space(6.0);
+            let needle = filter.trim().to_lowercase();
+            let mut shown = 0usize;
+            egui::ScrollArea::vertical()
+                .id_salt("base_character_list")
+                .max_height(340.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (id, nickname) in characters {
+                        if !needle.is_empty()
+                            && !nickname.to_lowercase().contains(&needle)
+                            && !id.to_string().contains(&needle)
+                        {
+                            continue;
+                        }
+                        shown += 1;
+                        let is_selected = *selected == Some(*id);
+                        let label = if nickname.is_empty() {
+                            format!("{id}")
+                        } else {
+                            format!("{id}  {nickname}")
+                        };
+                        if ui
+                            .selectable_label(is_selected, label)
+                            .on_hover_text(format!("ID {id}"))
+                            .clicked()
+                        {
+                            *selected = if is_selected { None } else { Some(*id) };
+                        }
                     }
                 });
+            if shown == 0 {
+                ui.label(RichText::new("Никого не нашлось.").small().color(MUTED));
+            } else {
+                ui.label(
+                    RichText::new(format!("персонажей: {shown}"))
+                        .small()
+                        .color(FAINT),
+                );
             }
+        });
+    }
+
+    /// График рейтинга единства по неделям месяца.
+    ///
+    /// Точки — недельные значения гильдии, линия соединяет те недели, где
+    /// значение было записано. Пустые недели остаются разрывом: дорисовывать
+    /// их было бы значило выдумать данные.
+    fn unity_chart(ui: &mut egui::Ui, weeks: &[i64], values: &[Option<u64>]) {
+        let font = FontId::proportional(FS_TINY);
+        let height = 190.0;
+        let width = ui.available_width().max(260.0);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::hover());
+        let painter = ui.painter();
+        painter.rect_filled(rect, R_CTRL, TILE);
+        painter.rect_stroke(
+            rect,
+            R_CTRL,
+            Stroke::new(1.0, CARD_BORDER),
+            egui::StrokeKind::Middle,
+        );
+        if weeks.is_empty() {
+            return;
+        }
+        let present: Vec<u64> = values.iter().filter_map(|value| *value).collect();
+        let (low, high) = match (present.iter().min(), present.iter().max()) {
+            (Some(low), Some(high)) => (*low, *high),
+            _ => (0, 1),
+        };
+        let (low, high) = if low == high {
+            (low.saturating_sub(1), high.saturating_add(1))
+        } else {
+            (low, high)
+        };
+        let plot = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 54.0, rect.top() + 14.0),
+            egui::pos2(rect.right() - 14.0, rect.bottom() - 26.0),
+        );
+        let count = weeks.len();
+        let step = if count > 1 {
+            plot.width() / (count - 1) as f32
+        } else {
+            0.0
+        };
+        let span = (high - low).max(1) as f32;
+        let value_y = |value: u64| -> f32 {
+            let ratio = (value as f32 - low as f32) / span;
+            plot.bottom() - ratio * plot.height()
+        };
+        // Сетка и подписи значений по вертикали.
+        for step_index in 0..=2u32 {
+            let ratio = step_index as f32 / 2.0;
+            let y = plot.bottom() - ratio * plot.height();
+            painter.hline(
+                egui::Rangef::new(plot.left(), plot.right()),
+                y,
+                Stroke::new(1.0, CARD_BORDER),
+            );
+            let value = low as f64 + ratio as f64 * (high - low) as f64;
+            painter.text(
+                egui::pos2(plot.left() - 6.0, y),
+                Align2::RIGHT_CENTER,
+                format!("{value:.0}"),
+                font.clone(),
+                MUTED,
+            );
+        }
+        painter.vline(
+            plot.left(),
+            egui::Rangef::new(plot.top(), plot.bottom()),
+            Stroke::new(1.0, CARD_BORDER),
+        );
+        // Подписи недель под графиком.
+        for (index, start) in weeks.iter().enumerate() {
+            let (_, month, day) = crate::time::civil_from_days(*start);
+            painter.text(
+                egui::pos2(plot.left() + step * index as f32, plot.bottom() + 4.0),
+                Align2::CENTER_TOP,
+                format!("{:02}.{:02}", day, month),
+                font.clone(),
+                FAINT,
+            );
+        }
+        // Линия и точки значений.
+        let mut previous: Option<egui::Pos2> = None;
+        for (index, value) in values.iter().enumerate() {
+            let Some(value) = value else {
+                previous = None;
+                continue;
+            };
+            let x = plot.left() + step * index as f32;
+            let y = value_y(*value);
+            let point = egui::pos2(x, y);
+            if let Some(from) = previous {
+                painter.line_segment([from, point], Stroke::new(1.8, ACCENT));
+            }
+            painter.circle_filled(point, 3.2, ACCENT);
+            painter.text(
+                egui::pos2(x, y - 8.0),
+                Align2::CENTER_BOTTOM,
+                value.to_string(),
+                font.clone(),
+                TEXT,
+            );
+            previous = Some(point);
         }
     }
 
@@ -8692,6 +9148,7 @@ impl App {
         view: BaseView,
         weekly_rows: &[db::WeeklyMeritRow],
         unity_rows: &[db::WeeklyGuildUnityRow],
+        monthly: Option<&db::MonthlyGuildUnity>,
     ) -> Result<(Vec<String>, Vec<Vec<String>>, Vec<(String, String)>), String> {
         let Some(store) = self.base_store.as_ref() else {
             return Ok((Vec::new(), Vec::new(), Vec::new()));
@@ -8756,6 +9213,8 @@ impl App {
                 let nickname_history = store.character_nickname_history()?;
                 let fields = store.character_field_values()?;
                 let candidates = store.character_candidates()?;
+                // Чем подтверждена связь персонажа с сущностями из таблиц.
+                let match_links = store.character_links()?;
                 let mut profiles = BTreeMap::<u32, BTreeMap<String, Vec<String>>>::new();
                 for field in fields {
                     let values = profiles
@@ -8842,7 +9301,9 @@ impl App {
                         profile_metric(profile, &["ПЗ"]),
                         profile_other_metrics(profile),
                         character.seen.to_string(),
-                        "игровой ID подтверждён".into(),
+                        match_links.get(&character.id).map(match_link_text).unwrap_or_else(
+                            || "только по составу записи".to_string(),
+                        ),
                     ]);
                     keys.push(("character".into(), character.id.to_string()));
                 }
@@ -8927,6 +9388,44 @@ impl App {
                 (header, data, keys)
             }
             BaseView::WeeklyUnity => {
+                // Месячный режим: недели месяца по колонкам, значение —
+                // последнее наблюдение недели.
+                if let Some(monthly) = monthly {
+                    let mut header = vec!["id гильдии".into(), "гильдия".into()];
+                    for start in &monthly.weeks {
+                        let (_, month, day) = crate::time::civil_from_days(*start);
+                        header.push(format!("{:02}.{:02}", day, month));
+                    }
+                    header.push("последнее".into());
+                    header.push("изменение".into());
+                    let data = monthly
+                        .guilds
+                        .iter()
+                        .map(|row| {
+                            let mut values = vec![row.guild_id.to_string(), row.guild_name.clone()];
+                            values.extend(row.weekly.iter().map(|value| {
+                                value.map(|n| n.to_string()).unwrap_or_else(|| "—".into())
+                            }));
+                            values.push(
+                                row.last()
+                                    .map(|value| value.to_string())
+                                    .unwrap_or_else(|| "—".into()),
+                            );
+                            values.push(match row.change() {
+                                Some(change) if change > 0 => format!("+{change}"),
+                                Some(change) => change.to_string(),
+                                None => "—".into(),
+                            });
+                            values
+                        })
+                        .collect();
+                    let keys = monthly
+                        .guilds
+                        .iter()
+                        .map(|row| ("guild".into(), row.guild_id.to_string()))
+                        .collect();
+                    return Ok((header, data, keys));
+                }
                 let selected_week = self.base_week_start_day.unwrap_or_else(|| {
                     let (year, month, day, _, _, _) = crate::time::parts(crate::time::now_unix());
                     week_start_day(crate::time::days_from_civil(year, month, day))

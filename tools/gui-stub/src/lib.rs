@@ -46,6 +46,9 @@ pub mod egui {
         pub const BLUE: Self = Self::from_rgb(0, 0, 255);
         pub const LIGHT_BLUE: Self = Self::from_rgb(0, 155, 255);
         pub const YELLOW: Self = Self::from_rgb(255, 255, 0);
+        pub const LIGHT_RED: Self = Self::from_rgb(255, 90, 90);
+        pub const LIGHT_GREEN: Self = Self::from_rgb(120, 220, 120);
+        pub const LIGHT_YELLOW: Self = Self::from_rgb(240, 220, 100);
     }
 
     // ─────────────────────────── геометрия ───────────────────────────
@@ -184,6 +187,18 @@ pub mod egui {
         }
         pub fn shrink(&self, d: f32) -> Rect {
             self.expand(-d)
+        }
+        pub fn left(&self) -> f32 {
+            self.min.x
+        }
+        pub fn right(&self) -> f32 {
+            self.max.x
+        }
+        pub fn top(&self) -> f32 {
+            self.min.y
+        }
+        pub fn bottom(&self) -> f32 {
+            self.max.y
         }
     }
 
@@ -459,7 +474,6 @@ pub mod egui {
         pub struct Galley {
             pub size: super::Vec2,
         }
-
         impl Galley {
             pub fn size(&self) -> super::Vec2 {
                 self.size
@@ -671,6 +685,8 @@ pub mod egui {
         pub fn hline(&self, _x: impl Into<Rangef>, _y: f32, _stroke: impl Into<Stroke>) {}
         pub fn vline(&self, _x: f32, _y: impl Into<Rangef>, _stroke: impl Into<Stroke>) {}
         pub fn circle_filled(&self, _center: Pos2, _radius: f32, _fill: Color32) {}
+        pub fn circle_stroke(&self, _center: Pos2, _radius: f32, _stroke: impl Into<Stroke>) {}
+        pub fn line_segment(&self, _points: [Pos2; 2], _stroke: impl Into<Stroke>) {}
         pub fn galley(&self, _pos: Pos2, _galley: Arc<text::Galley>, _fallback: Color32) {}
         pub fn layout_no_wrap(&self, text: String, font: FontId, _color: Color32) -> Arc<text::Galley> {
             Arc::new(text::Galley {
@@ -695,6 +711,21 @@ pub mod egui {
     pub enum Theme {
         Dark,
         Light,
+    }
+
+    /// Видимость полос прокрутки (egui 0.37).
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum ScrollBarVisibility {
+        AlwaysHidden,
+        VisibleWhenNeeded,
+        AlwaysVisible,
+    }
+
+    /// Контейнеры egui (egui 0.37).
+    pub mod containers {
+        pub mod scroll_area {
+            pub use super::super::ScrollBarVisibility;
+        }
     }
 
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -753,6 +784,50 @@ pub mod egui {
         pub button_padding: Vec2,
         pub window_margin: Margin,
         pub interact_size: Vec2,
+        /// Настройки прокрутки (egui 0.37).
+        pub scroll: ScrollStyle,
+    }
+
+    /// Настройки полос прокрутки (egui 0.37).
+    #[derive(Clone, Debug, Default)]
+    pub struct ScrollStyle {
+        pub floating: bool,
+        pub content_margin: Margin,
+        pub bar_width: f32,
+        pub handle_min_length: f32,
+        pub bar_inner_margin: f32,
+        pub bar_outer_margin: f32,
+        pub floating_width: f32,
+        pub floating_allocated_width: f32,
+        pub floating_dormant_handle_opacity: f32,
+        pub floating_dormant_background_opacity: f32,
+        pub inhibit_scroll_flinging: bool,
+        pub inhibit_scroll_modifiers: bool,
+        pub scroll_lock_arrows: bool,
+        pub scroll_to_exact_focused: bool,
+        pub touch_to_mouse_enabled: bool,
+        pub touch_idle_timeout: std::time::Duration,
+    }
+
+    /// Построитель области `Ui` (egui 0.37).
+    #[derive(Clone, Debug, Default)]
+    pub struct UiBuilder {
+        max_rect: Option<Rect>,
+        layout: Option<Layout>,
+    }
+
+    impl UiBuilder {
+        pub fn new() -> Self {
+            Self::default()
+        }
+        pub fn max_rect(mut self, rect: Rect) -> Self {
+            self.max_rect = Some(rect);
+            self
+        }
+        pub fn layout(mut self, layout: Layout) -> Self {
+            self.layout = Some(layout);
+            self
+        }
     }
 
     #[derive(Clone, Debug, Default)]
@@ -789,6 +864,10 @@ pub mod egui {
         pub fn send_viewport_cmd(&self, _cmd: ViewportCommand) {}
         pub fn memory(&self) -> &Memory {
             unimplemented!()
+        }
+        /// Позиция курсора мыши в окне (egui 0.37).
+        pub fn pointer_hover_pos(&self) -> Option<Pos2> {
+            None
         }
     }
 
@@ -1069,6 +1148,10 @@ pub mod egui {
         pub fn spacing(mut self, _spacing: impl Into<Vec2>) -> Self {
             self
         }
+        /// Максимальная ширина колонки (egui 0.37).
+        pub fn max_col_width(mut self, _width: f32) -> Self {
+            self
+        }
         pub fn show<R>(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
             InnerResponse {
                 response: Response::default(),
@@ -1132,6 +1215,10 @@ pub mod egui {
         }
         pub fn auto_shrink(mut self, v: [bool; 2]) -> Self {
             self.auto_shrink = v;
+            self
+        }
+        /// Видимость полос прокрутки (egui 0.37).
+        pub fn scroll_bar_visibility(mut self, _v: ScrollBarVisibility) -> Self {
             self
         }
         pub fn stick_to_bottom(mut self, stick: bool) -> Self {
@@ -1510,6 +1597,32 @@ pub mod egui {
                 response: Response::default(),
                 inner: panic!("заглушка egui"),
             }
+        }
+        /// Горизонтальная строка с выравниванием по верху (egui 0.37).
+        pub fn horizontal_top<R>(&mut self, _add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
+            InnerResponse {
+                response: Response::default(),
+                inner: panic!("заглушка egui"),
+            }
+        }
+        /// Вложенная область с собственными отступами (egui 0.37).
+        pub fn scope_builder<R>(
+            &mut self,
+            _builder: UiBuilder,
+            _add: impl FnOnce(&mut Ui) -> R,
+        ) -> InnerResponse<R> {
+            InnerResponse {
+                response: Response::default(),
+                inner: panic!("заглушка egui"),
+            }
+        }
+        /// Подпись заданным цветом (egui 0.37).
+        pub fn colored_label(&mut self, _color: Color32, _text: impl Into<WidgetText>) -> Response {
+            Response::default()
+        }
+        /// Отступы области (egui 0.37).
+        pub fn spacing_mut(&mut self) -> &mut Spacing {
+            unimplemented!()
         }
         pub fn vertical<R>(&mut self, _add: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
             InnerResponse {

@@ -38,6 +38,10 @@ pub const ACCENT: Color32 = crate::theme::ACCENT;
 /// `datagrid::GridPrefs` используется в gui.rs — оставляем переэкспорт.
 pub use gridlogic::GridPrefs;
 
+/// Выравнивание содержимого колонки — тоже из `gridlogic`, но переключатель
+/// выбора в интерфейсе идёт через `datagrid`.
+pub use gridlogic::Align;
+
 /// Таблица с данными.
 pub struct DataGrid {
     pub header: Vec<String>,
@@ -164,12 +168,14 @@ impl DataGrid {
                 "order" => p.order = parse_usize_list(v),
                 "hidden" => p.hidden = parse_usize_list(v).into_iter().map(|x| x != 0).collect(),
                 "widths" => p.widths = parse_f32_list(v),
+                "align" => p.align = parse_align_list(v),
                 "height" => p.height = v.parse().unwrap_or(420.0),
                 "row_h" => p.row_h = v.parse().unwrap_or(ROW_H),
                 "header_h" => p.header_h = v.parse().unwrap_or(HEADER_H),
                 "font" => p.font_size = v.parse().unwrap_or(crate::theme::FS_BODY),
                 "zebra" => p.zebra = v != "0",
                 "lines" => p.lines = v != "0",
+                "fill_width" => p.fill_width = v != "0",
                 _ => {}
             }
         }
@@ -226,12 +232,17 @@ impl DataGrid {
                 .collect::<Vec<_>>()
                 .join(",")
         ));
+        out.push_str(&format!("align={}\n", join_align(&self.prefs.align)));
         out.push_str(&format!("height={:.0}\n", self.prefs.height));
         out.push_str(&format!("row_h={:.0}\n", self.prefs.row_h));
         out.push_str(&format!("header_h={:.0}\n", self.prefs.header_h));
         out.push_str(&format!("font={:.1}\n", self.prefs.font_size));
         out.push_str(&format!("zebra={}\n", u8::from(self.prefs.zebra)));
         out.push_str(&format!("lines={}\n", u8::from(self.prefs.lines)));
+        out.push_str(&format!(
+            "fill_width={}\n",
+            u8::from(self.prefs.fill_width)
+        ));
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
@@ -241,6 +252,16 @@ impl DataGrid {
     /// Определить числовые колонки.
     pub fn detect_numeric(&mut self) {
         self.numeric = gridlogic::detect_numeric(&self.rows, self.header.len());
+    }
+
+    /// Итоговое выравнивание колонки.
+    ///
+    /// Что выбрал пользователь — то и применяется; если он ничего не
+    /// выбирал, работает умолчание: числа справа, текст слева.
+    pub fn align_of(&self, col: usize) -> gridlogic::Align {
+        self.prefs.align(col).unwrap_or_else(|| {
+            gridlogic::Align::default_for(self.numeric.get(col).copied().unwrap_or(false))
+        })
     }
 
     /// Индексы строк после фильтра и сортировки.
@@ -333,8 +354,14 @@ impl DataGrid {
                     .sum();
                 // Свободное место делим между «гибкими» колонками: те, что
                 // пользователь не растянул руками, тянутся до края окна.
+                //
+                // Если пользователь выбрал «по содержимому», колонки остаются
+                // ровно такой ширины, какая нужна их содержимому: пустая или
+                // короткая колонка не занимает лишнего места.
                 let free = viewport.width() - fixed - pad_sum;
-                gridlogic::stretch(&mut widths, cols, &self.prefs, free);
+                if self.prefs.fill_width {
+                    gridlogic::stretch(&mut widths, cols, &self.prefs, free);
+                }
                 // Запоминаем итоговые ширины — они попадут в снимок экрана.
                 self.last_widths = widths.clone();
 
@@ -452,11 +479,8 @@ impl DataGrid {
                         // сливается с подложкой выделения.
                         let color = if selected { HEADING } else { TEXT };
                         let galley = fit_text(ui, &font, &text, w - PAD * 2.0, color);
-                        let gx = if numeric {
-                            x + w - PAD - galley.size().x
-                        } else {
-                            x + PAD
-                        };
+                        let gx = x
+                            + gridlogic::align_offset(self.align_of(col), *w, galley.size().x, PAD);
                         let gy = y + (row_h - galley.size().y) / 2.0;
                         ui.painter().galley(Pos2::new(gx, gy), galley, color);
                         if self.prefs.lines {
@@ -488,13 +512,9 @@ impl DataGrid {
                         let Some(cell) = footer.get(col) else {
                             continue;
                         };
-                        let numeric = self.numeric.get(col).copied().unwrap_or(false);
                         let galley = fit_text(ui, &font, cell, w - PAD * 2.0, HEADING);
-                        let gx = if numeric {
-                            x + w - PAD - galley.size().x
-                        } else {
-                            x + PAD
-                        };
+                        let gx = x
+                            + gridlogic::align_offset(self.align_of(col), *w, galley.size().x, PAD);
                         let gy = y + (row_h - galley.size().y) / 2.0;
                         ui.painter().galley(Pos2::new(gx, gy), galley, HEADING);
                         x += w;
@@ -539,7 +559,10 @@ impl DataGrid {
                         w - PAD * 2.0,
                         color,
                     );
-                    let gx = hx + PAD;
+                    // Заголовок выравнивается так же, как содержимое колонки:
+                    // иначе подпись и числа смотрелись бы из разных краёв.
+                    let gx = hx
+                        + gridlogic::align_offset(self.align_of(col), *w, galley.size().x, PAD);
                     let gy = header_y + (head_h - galley.size().y) / 2.0;
                     ui.painter().galley(Pos2::new(gx, gy), galley, color);
                     if active {
@@ -756,6 +779,46 @@ fn parse_f32_list(s: &str) -> Vec<f32> {
 fn join_usize(v: &[usize]) -> String {
     v.iter()
         .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Разобрать список выравниваний: `0=center,2=right`.
+///
+/// Пустые элементы пропускаются: колонка без выравнивания получает
+/// значение по умолчанию.
+fn parse_align_list(s: &str) -> Vec<Option<gridlogic::Align>> {
+    let mut out = Vec::new();
+    for part in s.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let Some((col, code)) = part.split_once('=') else {
+            continue;
+        };
+        let (Ok(col), Some(align)) = (
+            col.trim().parse::<usize>(),
+            gridlogic::Align::parse(code),
+        ) else {
+            continue;
+        };
+        if out.len() <= col {
+            out.resize(col + 1, None);
+        }
+        out[col] = Some(align);
+    }
+    out
+}
+
+/// Собрать список выравниваний для файла настроек.
+///
+/// В файл попадают только явно заданные значения: умолчание не пишется,
+/// чтобы файл оставался коротким и читаемым.
+fn join_align(v: &[Option<gridlogic::Align>]) -> String {
+    v.iter()
+        .enumerate()
+        .filter_map(|(i, a)| a.map(|a| format!("{}={}", i, a.code())))
         .collect::<Vec<_>>()
         .join(",")
 }

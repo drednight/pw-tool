@@ -10,6 +10,70 @@
 
 use std::cmp::Ordering;
 
+/// Горизонтальное выравнивание содержимого колонки.
+///
+/// Выбирается пользователем для каждой колонки отдельно и сохраняется
+/// вместе с остальными настройками таблицы.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align {
+    /// По левому краю.
+    Left,
+    /// По центру.
+    Center,
+    /// По правому краю.
+    Right,
+}
+
+impl Default for Align {
+    fn default() -> Self {
+        Align::Left
+    }
+}
+
+impl Align {
+    /// Все варианты — для выбора в интерфейсе.
+    pub const ALL: [Align; 3] = [Align::Left, Align::Center, Align::Right];
+
+    /// Короткая подпись для интерфейса.
+    pub fn title(self) -> &'static str {
+        match self {
+            Align::Left => "слева",
+            Align::Center => "по центру",
+            Align::Right => "справа",
+        }
+    }
+
+    /// Разобрать значение из файла настроек.
+    pub fn parse(text: &str) -> Option<Align> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "left" | "l" | "лево" | "слева" => Some(Align::Left),
+            "center" | "centre" | "c" | "центр" | "по центру" => Some(Align::Center),
+            "right" | "r" | "право" | "справа" => Some(Align::Right),
+            _ => None,
+        }
+    }
+
+    /// Значение для файла настроек.
+    pub fn code(self) -> &'static str {
+        match self {
+            Align::Left => "left",
+            Align::Center => "center",
+            Align::Right => "right",
+        }
+    }
+
+    /// Выравнивание по умолчанию: числа — справа, текст — слева.
+    ///
+    /// Так таблица выглядит как раньше, пока пользователь ничего не выбрал.
+    pub fn default_for(numeric: bool) -> Align {
+        if numeric {
+            Align::Right
+        } else {
+            Align::Left
+        }
+    }
+}
+
 /// Настройки вида таблицы. Сохраняются по имени таблицы, чтобы пользователь
 /// один раз подстроил колонки под себя — и они остались после перезапуска.
 #[derive(Clone, Debug)]
@@ -20,6 +84,11 @@ pub struct GridPrefs {
     pub hidden: Vec<bool>,
     /// Ширина колонки; 0 — автоматически по содержимому.
     pub widths: Vec<f32>,
+    /// Выравнивание содержимого каждой колонки.
+    ///
+    /// `None` — пользователь не выбирал: колонка использует умолчание
+    /// (числа справа, текст слева).
+    pub align: Vec<Option<Align>>,
     /// Максимальная высота области таблицы.
     pub height: f32,
     pub row_h: f32,
@@ -27,6 +96,11 @@ pub struct GridPrefs {
     pub font_size: f32,
     pub zebra: bool,
     pub lines: bool,
+    /// Растягивать ли колонки на всю ширину окна.
+    ///
+    /// Выключено — колонки занимают ровно столько места, сколько нужно их
+    /// содержимому: пустая или короткая колонка не отнимает место у соседних.
+    pub fill_width: bool,
 }
 
 impl Default for GridPrefs {
@@ -35,12 +109,14 @@ impl Default for GridPrefs {
             order: Vec::new(),
             hidden: Vec::new(),
             widths: Vec::new(),
+            align: Vec::new(),
             height: 420.0,
             row_h: 26.0,
             header_h: 32.0,
             font_size: 13.5,
             zebra: true,
             lines: false,
+            fill_width: false,
         }
     }
 }
@@ -59,6 +135,7 @@ impl GridPrefs {
         }
         self.hidden.resize(n, false);
         self.widths.resize(n, 0.0);
+        self.align.resize(n, None);
         self.height = self.height.clamp(160.0, 1200.0);
         self.row_h = self.row_h.clamp(18.0, 48.0);
         self.header_h = self.header_h.clamp(22.0, 52.0);
@@ -82,6 +159,22 @@ impl GridPrefs {
     /// Ширина, заданная пользователем (перетаскиванием границы), если есть.
     pub fn user_width(&self, col: usize) -> Option<f32> {
         self.widths.get(col).copied().filter(|w| *w >= 48.0)
+    }
+
+    /// Выравнивание колонки, заданное пользователем.
+    ///
+    /// `None` — пользователь ничего не выбирал: тогда колонка использует
+    /// умолчание (числа справа, текст слева).
+    pub fn align(&self, col: usize) -> Option<Align> {
+        self.align.get(col).copied().flatten()
+    }
+
+    /// Задать выравнивание колонки.
+    pub fn set_align(&mut self, col: usize, align: Option<Align>) {
+        if col >= self.align.len() {
+            self.align.resize(col + 1, None);
+        }
+        self.align[col] = align;
     }
 }
 
@@ -182,8 +275,22 @@ pub fn sort_rows(
 
 /// Естественная ширина колонки по заголовку и первым строкам.
 ///
+/// Самая узкая колонка, которую имеет смысл показывать.
+///
+/// Ниже этого значения текст перестаёт читаться, поэтому нижняя граница остаётся
+/// маленьким, но не нулевым: пустая колонка всё равно должна что-то показывать.
+pub const MIN_CONTENT_WIDTH: f32 = 36.0;
+/// Самая широкая колонка: за ней текст всё равно переносится по словам.
+pub const MAX_CONTENT_WIDTH: f32 = 480.0;
+
+/// Естественная ширина колонки по заголовку и первым строкам.
+///
 /// `measure` — ширина текста в пикселях (зависит от шрифта, поэтому её
 /// передают снаружи).
+///
+/// Ширина считается по содержимому: пустые и короткие ячейки не раздувают
+/// колонку, а самая длинная ячейка задаёт её ширину. Заголовок учитывается
+/// вместе с местом под значок сортировки.
 pub fn natural_widths(
     header: &[String],
     rows: &[Vec<String>],
@@ -198,7 +305,7 @@ pub fn natural_widths(
             measure(title) + pad * 2.0 + 16.0
         })
         .collect();
-    let sample = rows.len().min(80);
+    let sample = rows.len().min(200);
     for r in rows.iter().take(sample) {
         for (k, &i) in cols.iter().enumerate() {
             let Some(cell) = r.get(i) else { continue };
@@ -209,7 +316,7 @@ pub fn natural_widths(
         }
     }
     for v in w.iter_mut() {
-        *v = v.clamp(64.0, 480.0);
+        *v = v.clamp(MIN_CONTENT_WIDTH, MAX_CONTENT_WIDTH);
     }
     w
 }
@@ -222,6 +329,17 @@ pub fn apply_user_widths(widths: &mut [f32], cols: &[usize], prefs: &GridPrefs) 
                 *w = own.clamp(48.0, 900.0);
             }
         }
+    }
+}
+
+/// Позиция текста внутри ячейки по выбранному выравниванию.
+///
+/// Возвращает смещение текста от левого края ячейки.
+pub fn align_offset(align: Align, cell_w: f32, text_w: f32, pad: f32) -> f32 {
+    match align {
+        Align::Left => pad,
+        Align::Center => ((cell_w - text_w) / 2.0).max(pad),
+        Align::Right => (cell_w - text_w - pad).max(pad),
     }
 }
 
@@ -539,5 +657,60 @@ mod tests {
         }
         p.sync(3);
         assert_eq!(p.visible().len(), 1);
+    }
+
+    #[test]
+    fn align_is_stored_per_column_and_parsed_back() {
+        let mut p = GridPrefs::default();
+        p.sync(3);
+        // Пока пользователь ничего не выбирал, выравнивание не задано.
+        assert_eq!(p.align(0), None);
+        assert_eq!(p.align(9), None);
+        p.set_align(0, Some(Align::Center));
+        p.set_align(2, Some(Align::Right));
+        assert_eq!(p.align(0), Some(Align::Center));
+        assert_eq!(p.align(2), Some(Align::Right));
+        assert_eq!(p.align(1), None);
+        // Разбор строки настроек: `0=center,2=right`.
+        assert_eq!(Align::parse("center"), Some(Align::Center));
+        assert_eq!(Align::parse("RIGHT"), Some(Align::Right));
+        assert_eq!(Align::parse("лево"), Some(Align::Left));
+        assert_eq!(Align::parse("чепуха"), None);
+        assert_eq!(Align::Center.code(), "center");
+    }
+
+    #[test]
+    fn default_align_keeps_numbers_on_the_right() {
+        assert_eq!(Align::default_for(true), Align::Right);
+        assert_eq!(Align::default_for(false), Align::Left);
+    }
+
+    #[test]
+    fn align_offset_places_text_by_alignment() {
+        let w = 100.0;
+        let text = 40.0;
+        let pad = 6.0;
+        assert_eq!(align_offset(Align::Left, w, text, pad), pad);
+        assert_eq!(align_offset(Align::Center, w, text, pad), 30.0);
+        assert_eq!(align_offset(Align::Right, w, text, pad), 54.0);
+        // Текст шире ячейки: текст не должен уезжать за левый край.
+        assert_eq!(align_offset(Align::Center, 40.0, 100.0, pad), pad);
+        assert_eq!(align_offset(Align::Right, 40.0, 100.0, pad), pad);
+    }
+
+    #[test]
+    fn natural_width_follows_the_content_not_the_window() {
+        let header = vec!["Колонка".to_string(), "Пусто".to_string()];
+        let rows = vec![vec!["Короткая".to_string(), String::new()]];
+        let cols = vec![0usize, 1];
+        let mut measure = |text: &str| -> f32 { text.chars().count() as f32 * 8.0 };
+        let w = natural_widths(&header, &rows, &cols, 6.0, &mut measure);
+        // Первая колонка — по своему содержимому, вторая — по пустому
+        // заголовку: обе уже, чем было бы при растягивании на окно.
+        assert!(w[0] > w[1]);
+        assert!(w[1] >= MIN_CONTENT_WIDTH);
+        // Пустая колонка не должна съедать место: её ширина близка к
+        // ширине заголовка, а не к ширине самой длинной ячейки.
+        assert!(w[1] < 80.0);
     }
 }

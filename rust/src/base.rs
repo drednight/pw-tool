@@ -33,7 +33,7 @@ use crate::sqlite::{Conn, Value};
 /// Имя файла базы в папке базы.
 pub const DB_FILE: &str = "pwtool.db";
 /// Текущая версия схемы.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Строка каталога названий умений с уровнем достоверности и источником.
 #[derive(Clone, Debug)]
@@ -122,6 +122,19 @@ pub struct GuildUnityObservation {
     pub guild_id: u32,
     pub value: String,
     pub session: String,
+}
+
+/// Как персонаж сопоставлен с сущностями из таблиц записей.
+#[derive(Clone, Debug, Default)]
+pub struct CharacterLink {
+    pub character_id: u32,
+    /// Сколько связей подтверждено игровым ID из состава записи.
+    pub by_id: usize,
+    /// Сколько связей подтверждено ником из состава записи.
+    pub by_nickname: usize,
+    /// Сколько связей оказались спорными: ID и ник указывали на разных
+    /// персонажей, поэтому связь не создана.
+    pub conflicts: usize,
 }
 
 // ─────────────────────────────── сама база ───────────────────────────────
@@ -300,10 +313,27 @@ impl Base {
                 magic_attack text not null default '',
                 max_damage integer not null default 0
              );
+             create table if not exists character_roster (
+                session_id integer not null,
+                character_id integer not null,
+                nickname text not null default '',
+                primary key (session_id, character_id, nickname)
+             );
+             create table if not exists entity_links (
+                session_id integer not null,
+                entity_id integer not null default 0,
+                nickname text not null default '',
+                character_id integer not null default 0,
+                match_kind text not null default '',
+                primary key (session_id, entity_id, nickname)
+             );
              create index if not exists obs_session on observations(session_id);
              create index if not exists obs_entity on observations(entity, entity_key);
              create index if not exists obs_fact on fact_sources(fact_kind, fact_key);
              create index if not exists skill_names_id on skill_names(id, priority);
+             create index if not exists roster_character on character_roster(character_id);
+             create index if not exists links_character on entity_links(character_id);
+             create index if not exists links_session on entity_links(session_id);
             ",
         )?;
         // Версия схемы — чтобы миграции знали, откуда пришли данные.
@@ -431,6 +461,8 @@ impl Base {
             self.conn.exec(
                 "delete from fact_sources;
                  delete from observations;
+                 delete from entity_links;
+                 delete from character_roster;
                  delete from sessions;
                  delete from facts;
                  delete from guilds;
@@ -465,9 +497,9 @@ impl Base {
             .scalar("pragma user_version", &[])?
             .as_i64()
             .unwrap_or_default();
-        if version != SCHEMA_VERSION {
+        if version > SCHEMA_VERSION {
             return Err(format!(
-                "{}: версия схемы {} несовместима с текущей ({})",
+                "{}: версия схемы {} новее текущей ({})",
                 source_path.display(),
                 version,
                 SCHEMA_VERSION
@@ -525,6 +557,11 @@ impl Base {
                 ));
             }
         }
+        // Таблицы состава и связей появились позже: в старой базе их нет,
+        // и тогда переносить просто нечего.
+        let has_links = schema
+            .iter()
+            .any(|row| row.first().map(Value::as_text).as_deref() == Some("entity_links"));
         drop(source);
 
         self.conn
@@ -532,7 +569,7 @@ impl Base {
             .map_err(|error| format!("{}: {}", source_path.display(), error))?;
         let transaction = self.conn.begin();
         let result = match transaction {
-            Ok(()) => self.merge_attached_database(&source_path),
+            Ok(()) => self.merge_attached_database(&source_path, has_links),
             Err(error) => Err(error),
         };
         let result = match result {
@@ -563,7 +600,11 @@ impl Base {
         }
     }
 
-    fn merge_attached_database(&self, source_path: &Path) -> Result<DatabaseImportReport, String> {
+    fn merge_attached_database(
+        &self,
+        source_path: &Path,
+        has_links: bool,
+    ) -> Result<DatabaseImportReport, String> {
         let source = source_path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -988,6 +1029,28 @@ impl Base {
              join temp.pwtool_merge_sessions n on n.source_id = o.session_id",
             &[Value::Int(observation_id_offset)],
         )?;
+        // Состав записи и связи «сущность → персонаж» переносятся вместе с
+        // записями: номера сессий в базе-источнике свои, поэтому они
+        // пересчитываются через ту же таблицу сопоставления.
+        if has_links {
+            self.conn.query(
+                "insert or ignore into main.character_roster(session_id, character_id, nickname)
+                 select d.id, r.character_id, r.nickname
+                 from incoming.character_roster r
+                 join temp.pwtool_merge_sessions n on n.source_id = r.session_id
+                 join main.sessions d on d.key = n.key",
+                &[],
+            )?;
+            self.conn.query(
+                "insert or ignore into main.entity_links(
+                    session_id, entity_id, nickname, character_id, match_kind)
+                 select d.id, l.entity_id, l.nickname, l.character_id, l.match_kind
+                 from incoming.entity_links l
+                 join temp.pwtool_merge_sessions n on n.source_id = l.session_id
+                 join main.sessions d on d.key = n.key",
+                &[],
+            )?;
+        }
 
         let facts_with_sources = self.conn.query(
             "select f.fact_kind, f.fact_key,
@@ -1406,6 +1469,11 @@ impl Base {
     }
 
     /// Связать имена-кандидаты с персонажем, только если имя однозначно.
+    ///
+    /// Имена, для которых в своей записи признаки противоречили друг другу
+    /// (ID указывал на одного персонажа, а ник — на другого), не связываются
+    /// даже если ник уникален во всей базе: спорная связь хуже, чем её
+    /// отсутствие.
     pub fn link_character_candidates(&self) -> Result<usize, String> {
         let mut ids_by_name: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
         for (id, character) in self.characters()? {
@@ -1440,8 +1508,16 @@ impl Base {
                 let id = ids.iter().next().copied().unwrap_or_default();
                 self.conn.query(
                     "update observations set entity = 'character', entity_key = ?
-                     where entity = 'character_candidate' and entity_key = ?",
-                    &[Value::Text(id.to_string()), Value::Text(name)],
+                     where entity = 'character_candidate' and entity_key = ?
+                       and session_id not in (
+                           select session_id from entity_links
+                           where match_kind = 'conflict' and nickname = ?
+                       )",
+                    &[
+                        Value::Text(id.to_string()),
+                        Value::Text(name.clone()),
+                        Value::Text(name),
+                    ],
                 )?;
                 linked += 1;
             }
@@ -1453,6 +1529,112 @@ impl Base {
         }
         self.conn.commit()?;
         Ok(linked)
+    }
+
+    /// Сохранить состав клана записи: ID персонажей и их ники.
+    ///
+    /// Состав — источник истины для сопоставления сущностей с персонажами:
+    /// он сохраняется рядом с наблюдениями, чтобы было видно, чем
+    /// подтверждена каждая связь.
+    pub fn save_roster(&self, session_id: i64, entries: &[(u32, String)]) -> Result<(), String> {
+        self.conn.begin()?;
+        let result = (|| -> Result<(), String> {
+            for (character_id, nickname) in entries {
+                self.conn.query(
+                    "insert or ignore into character_roster(session_id, character_id, nickname)
+                     values(?, ?, ?)",
+                    &[
+                        Value::Int(session_id),
+                        Value::Int(*character_id as i64),
+                        Value::Text(nickname.clone()),
+                    ],
+                )?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let _ = self.conn.rollback();
+            return Err(error);
+        }
+        self.conn.commit()?;
+        Ok(())
+    }
+
+    /// Сохранить связи «сущность из таблицы → персонаж» с признаком.
+    pub fn save_entity_links(
+        &self,
+        session_id: i64,
+        links: &[crate::db::EntityLink],
+    ) -> Result<(), String> {
+        self.conn.begin()?;
+        let result = (|| -> Result<(), String> {
+            for link in links {
+                self.conn.query(
+                    "insert or ignore into entity_links(
+                        session_id, entity_id, nickname, character_id, match_kind)
+                     values(?, ?, ?, ?, ?)",
+                    &[
+                        Value::Int(session_id),
+                        Value::Int(link.entity_id.unwrap_or(0) as i64),
+                        Value::Text(link.nickname.clone()),
+                        Value::Int(link.character_id as i64),
+                        Value::Text(link.kind.as_str().to_string()),
+                    ],
+                )?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let _ = self.conn.rollback();
+            return Err(error);
+        }
+        self.conn.commit()?;
+        Ok(())
+    }
+
+    /// Как персонажи сопоставлены с сущностями из таблиц записей.
+    pub fn character_links(&self) -> Result<BTreeMap<u32, CharacterLink>, String> {
+        let rows = self.conn.query(
+            "select character_id, match_kind, count(*)
+             from entity_links
+             where character_id > 0 or match_kind = 'conflict'
+             group by character_id, match_kind",
+            &[],
+        )?;
+        let mut links: BTreeMap<u32, CharacterLink> = BTreeMap::new();
+        for row in rows {
+            let character_id = row[0].as_i64().unwrap_or(0).max(0) as u32;
+            let kind = row[1].as_text();
+            let count = row[2].as_i64().unwrap_or(0).max(0) as usize;
+            let entry = links.entry(character_id).or_insert(CharacterLink {
+                character_id,
+                ..Default::default()
+            });
+            match kind.as_str() {
+                "id" => entry.by_id += count,
+                "nickname" => entry.by_nickname += count,
+                _ => entry.conflicts += count,
+            }
+        }
+        Ok(links)
+    }
+
+    /// Состав клана записи: ID персонажей и их ники.
+    pub fn roster_of_session(&self, session_id: i64) -> Result<Vec<(u32, String)>, String> {
+        let rows = self.conn.query(
+            "select character_id, nickname from character_roster
+             where session_id = ? order by character_id",
+            &[Value::Int(session_id)],
+        )?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                (
+                    row[0].as_i64().unwrap_or(0).max(0) as u32,
+                    row[1].as_text(),
+                )
+            })
+            .collect())
     }
 
     /// Записать персонажей (заменяет содержимое таблицы).
@@ -2402,6 +2584,170 @@ mod tests {
         assert_eq!(fact_observations.len(), 1);
         assert_eq!(fact_observations[0].session_key, "unique-session");
 
+        drop(source);
+        drop(target);
+        let _ = fs::remove_dir_all(&target_dir);
+        let _ = fs::remove_dir_all(&source_dir);
+    }
+
+    #[test]
+    fn состав_и_связи_сохраняются_рядом_с_наблюдениями() {
+        let dir = temp_dir("roster_links");
+        if !crate::sqlite::available() {
+            return;
+        }
+        let base = Base::open(&dir).expect("открытие");
+        let session = base
+            .session_id("roster-session", &dir, "2026-12-04_14-13-26")
+            .expect("запись");
+        base.save_roster(session, &[(7, "Воин".into()), (8, "Лучник".into())])
+            .expect("состав");
+        base.save_entity_links(
+            session,
+            &[
+                crate::db::EntityLink {
+                    entity_id: Some(7),
+                    nickname: "Воин".into(),
+                    character_id: 7,
+                    kind: crate::db::MatchKind::Id,
+                },
+                crate::db::EntityLink {
+                    entity_id: Some(9),
+                    nickname: "Новое имя".into(),
+                    character_id: 8,
+                    kind: crate::db::MatchKind::Nickname,
+                },
+            ],
+        )
+        .expect("связи");
+
+        let roster = base.roster_of_session(session).expect("состав записи");
+        assert_eq!(roster.len(), 2);
+        assert!(roster.contains(&(7, "Воин".to_string())));
+
+        let links = base.character_links().expect("связи");
+        assert_eq!(links.get(&7).unwrap().by_id, 1);
+        assert_eq!(links.get(&8).unwrap().by_nickname, 1);
+
+        // Пересборка базы чистит и состав, и связи.
+        base.clear_rebuild_data().expect("очистка");
+        assert!(base.character_links().unwrap().is_empty());
+        assert!(base.roster_of_session(session).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn спорная_связь_не_связывается_даже_при_уникальном_нике() {
+        let dir = temp_dir("conflict_link");
+        if !crate::sqlite::available() {
+            return;
+        }
+        let base = Base::open(&dir).expect("открытие");
+        let mut characters = BTreeMap::new();
+        characters.insert(
+            7,
+            crate::db::Character {
+                id: 7,
+                nickname: "Спорный".into(),
+                ..Default::default()
+            },
+        );
+        base.save_characters(&characters).expect("персонаж");
+        let session = base
+            .session_id("conflict-session", &dir, "2026-12-04_14-13-26")
+            .expect("запись");
+        base.add_observation(
+            session,
+            &Observation {
+                entity: "character_candidate".into(),
+                entity_key: "Спорный".into(),
+                field: "Никнейм".into(),
+                value: "Спорный".into(),
+                ..Default::default()
+            },
+        )
+        .expect("наблюдение-кандидат");
+        base.save_entity_links(
+            session,
+            &[crate::db::EntityLink {
+                entity_id: Some(5),
+                nickname: "Спорный".into(),
+                character_id: 0,
+                kind: crate::db::MatchKind::Conflict,
+            }],
+        )
+        .expect("спорная связь");
+
+        base.link_character_candidates().expect("связывание кандидатов");
+        let rows = base
+            .conn
+            .query(
+                "select entity, entity_key from observations where entity_key = 'Спорный'",
+                &[],
+            )
+            .expect("проверка кандидата");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0][0].as_text(), "character_candidate");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn объединение_переносит_состав_и_связи_с_пересчётом_сессий() {
+        let target_dir = temp_dir("merge_links_target");
+        let source_dir = temp_dir("merge_links_source");
+        if !crate::sqlite::available() {
+            return;
+        }
+        let target = Base::open(&target_dir).expect("целевая база");
+        let source = Base::open(&source_dir).expect("исходная база");
+        let session = source
+            .session_id("links-session", &source_dir, "2026-12-04_14-13-26")
+            .expect("сессия источника");
+        source
+            .save_roster(session, &[(7, "Воин".into())])
+            .expect("состав источника");
+        source
+            .save_entity_links(
+                session,
+                &[crate::db::EntityLink {
+                    entity_id: Some(7),
+                    nickname: "Воин".into(),
+                    character_id: 7,
+                    kind: crate::db::MatchKind::Id,
+                }],
+            )
+            .expect("связи источника");
+        source.add_observation(
+            session,
+            &Observation {
+                entity: "character".into(),
+                entity_key: "7".into(),
+                field: "Никнейм".into(),
+                value: "Воин".into(),
+                ..Default::default()
+            },
+        )
+        .expect("наблюдение источника");
+
+        target.merge_database(source.path()).expect("объединение");
+        let sessions = target.sessions().expect("записи целевой базы");
+        let (_, _, name) = sessions
+            .iter()
+            .find(|(key, _, _)| key == "links-session")
+            .expect("перенесённая запись");
+        assert_eq!(name, "2026-12-04_14-13-26");
+        let session_id = target
+            .conn
+            .scalar("select id from sessions where key = 'links-session'", &[])
+            .expect("номер записи")
+            .as_i64()
+            .unwrap_or_default();
+        let roster = target
+            .roster_of_session(session_id)
+            .expect("состав после объединения");
+        assert!(roster.contains(&(7, "Воин".to_string())));
+        let links = target.character_links().expect("связи после объединения");
+        assert_eq!(links.get(&7).unwrap().by_id, 1);
         drop(source);
         drop(target);
         let _ = fs::remove_dir_all(&target_dir);

@@ -45,8 +45,12 @@ impl FileDialog {
         None
     }
 
-    pub fn pick_files(&self) -> Vec<PathBuf> {
-        Vec::new()
+    pub fn pick_files(&self) -> Option<Vec<PathBuf>> {
+        None
+    }
+
+    pub fn pick_folders(&self) -> Option<Vec<PathBuf>> {
+        None
     }
 
     pub fn save_file(&self) -> Option<PathBuf> {
