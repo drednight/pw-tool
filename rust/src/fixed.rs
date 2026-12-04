@@ -13,6 +13,7 @@
 //
 //   103   u32(0) | 7b60e130 | u32(0)                    — 12 байт
 //   116   7b60e130 | u32(1) | u16 | u32                 — 14 байт
+//   117   u32(0) | 7b60e130 | u32(0) | u32(id) | cuint | блок
 //   214   7c1d3080 | u8(1) | u32(0)                      —  9 байт
 //   851   u32 | u32 | u8(52) | 52 × 19 байт | 16 байт | ID сессии
 //   866   7b60e130 | u32(1)                              —  8 байт
@@ -50,6 +51,12 @@
 // нуля, ID сессии и длина остатка). У типа 927 доказана рамка (ID сессии,
 // счётчик, ровно счётчик записей по 16 байт) и разобраны сами записи, но
 // границы записей доказаны не для всех сессий: см. примечания в `parse`.
+//
+// Тип 117 разобран частично: доказана рамка (маркер группы, ID объекта и
+// блок с префиксом длины `cuint`), но содержимое блока не разобрано. Блок
+// типа 117 побайтово совпадает с блоком из хвоста записи типа 92 для
+// того же ID объекта, поэтому его содержимое — те же 180 байт, что в
+// записи типа 92; границы полей внутри них не доказаны.
 
 /// Маркер группы объектов: `7b60e130`.
 pub const GROUP_MARKER: [u8; 4] = [0x7b, 0x60, 0xe1, 0x30];
@@ -175,6 +182,13 @@ pub enum Content {
         count: u32,
         /// Записи списка.
         items: Vec<SceneItem>,
+    },
+    /// Тип 117: маркер группы, ID объекта и блок с префиксом длины.
+    EntityBlock {
+        /// ID объекта, которому принадлежит блок.
+        id: u32,
+        /// Длина блока (без префикса `cuint`).
+        payload_len: usize,
     },
 }
 
@@ -346,6 +360,37 @@ pub fn parse(kind: u32, body: &[u8], session: Option<u32>) -> Option<Content> {
                 items,
             })
         }
+        117 => {
+            // Рамка типа 117 доказана на всех трёх экземплярах типа во
+            // ВСЕХ файлах репозитория (три пакета в главной записи; в двух
+            // других записях и в эталонной тип не встречается):
+            //     u32(0) | 7b60e130 | u32(0) | u32(id объекта) | cuint | блок
+            // Первые 12 байт — ровно рамка типа 103 (см. ветку `103`).
+            // Длина блока задаётся `cuint` и в точности равна остатку тела,
+            // поэтому тело с чужим префиксом длины не принимается.
+            //
+            // ОГРАНИЧЕНИЕ: содержимое блока не разобрано — это те же 180
+            // байт, что в хвосте записи типа 92 для того же ID объекта,
+            // но границы полей внутри них не доказаны. ID объекта в типе
+            // 117 совпадает с ID объекта в записи типа 92 (0x007f8552).
+            if body.len() < 18 || be32(&body[0..4]) != 0 || body[4..8] != GROUP_MARKER {
+                return None;
+            }
+            if be32(&body[8..12]) != 0 {
+                return None;
+            }
+            let id = be32(&body[12..16]);
+            let Some((len, after)) = crate::gnet::cuint(body, 16) else {
+                return None;
+            };
+            if (len as usize) != body.len() - after {
+                return None;
+            }
+            Some(Content::EntityBlock {
+                id,
+                payload_len: len as usize,
+            })
+        }
         _ => None,
     }
 }
@@ -426,6 +471,7 @@ pub fn is_fixed_type(kind: u32) -> bool {
     matches!(
         kind,
         103 | 116
+            | 117
             | 214
             | 851
             | 866
@@ -796,5 +842,108 @@ mod tests {
         one[4] = 0x01;
         one[5] = 0x00;
         assert!(parse(927, &one, Some(0x0006da45)).is_none());
+    }
+
+    /// Тела типа 117 во всех файлах репозитория.
+    ///
+    /// Тип встречается только в главной записи: три пакета, все с одним и
+    /// тем же телом. Ни в одной другой записи типа 117 нет.
+    fn entity_block_bodies() -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        for (name, buf, _, _) in streams() {
+            let Some(buf) = buf else { continue };
+            let bodies = bodies_of(&buf, 117);
+            if name.contains("16-18-06") {
+                assert_eq!(bodies.len(), 3, "в главной записи три пакета типа 117");
+            } else {
+                assert!(bodies.is_empty(), "в {name} типа 117 быть не должно");
+            }
+            out.extend(bodies);
+        }
+        out
+    }
+
+    /// Рамка типа 117: маркер группы, ID объекта, `cuint` и блок ровно
+    /// указанной длины. Проверяется на всех трёх экземплярах типа.
+    #[test]
+    fn entity_block_frame_is_proven() {
+        let bodies = entity_block_bodies();
+        assert_eq!(bodies.len(), 3, "три экземпляра типа 117");
+        for body in &bodies {
+            assert_eq!(body.len(), 198, "тело типа 117 — 198 байт");
+            assert_eq!(&body[0..4], &[0, 0, 0, 0]);
+            assert_eq!(&body[4..8], &GROUP_MARKER);
+            assert_eq!(&body[8..12], &[0, 0, 0, 0]);
+            let Some(Content::EntityBlock { id, payload_len }) = parse(117, body, None) else {
+                panic!("117 должен разбираться");
+            };
+            assert_eq!(id, 0x007f8552, "ID объекта");
+            assert_eq!(payload_len, 180, "длина блока");
+            // Префикс длины — `cuint`: `80 b4` = 180.
+            assert_eq!(&body[16..18], &[0x80, 0xb4]);
+        }
+    }
+
+    /// Блок типа 117 побайтово совпадает с блоком из хвоста записи типа 92
+    /// для того же ID объекта. Это единственная связь 117 и 92, которая
+    /// доказана байт в байт.
+    #[test]
+    fn entity_block_matches_type_92_tail() {
+        let Some(buf) = capture("PWtool/Записи/2026-12-03_16-18-06/s2c.bin") else {
+            return;
+        };
+        let block = bodies_of(&buf, 117).remove(0);
+        // Блок типа 92: маркер | u32 | u8 | id | u8 длина ника | ник,
+        // затем три поля (u32 | u32 | u8) и сам блок с префиксом `cuint`.
+        let mut found = None;
+        for body in bodies_of(&buf, 92) {
+            if body.len() < 18 || &body[4..8] != &GROUP_MARKER {
+                continue;
+            }
+            if &body[13..17] != &block[12..16] {
+                continue;
+            }
+            // Хвост записи типа 92: длина ника, ник, три поля, затем блок.
+            let nick_len = body[17] as usize;
+            let start = 18 + nick_len + 9;
+            if body.len() < start + 2 || &body[start..start + 2] != &block[16..18] {
+                continue;
+            }
+            if &body[start..start + 2 + 180] != &block[16..198] {
+                continue;
+            }
+            found = Some(body.len());
+            break;
+        }
+        assert!(found.is_some(), "блок типа 117 должен найтись в записи типа 92");
+    }
+
+    /// Чужое тело типа 117 не принимается: и префикс, и маркер, и длина.
+    #[test]
+    fn entity_block_rejects_foreign_bodies() {
+        let bodies = entity_block_bodies();
+        let body = &bodies[0];
+        // Обрезанное тело.
+        assert!(parse(117, &body[..body.len() - 1], None).is_none());
+        // Тело с лишним байтом.
+        let mut longer = body.clone();
+        longer.push(0);
+        assert!(parse(117, &longer, None).is_none());
+        // Ненулевое первое поле.
+        let mut head = body.clone();
+        head[3] = 1;
+        assert!(parse(117, &head, None).is_none());
+        // Чужой маркер группы.
+        let mut marker = body.clone();
+        marker[4] = 0x00;
+        assert!(parse(117, &marker, None).is_none());
+        // Ненулевое поле после маркера.
+        let mut mid = body.clone();
+        mid[8] = 0x01;
+        assert!(parse(117, &mid, None).is_none());
+        // Чужая длина блока: `80 b5` = 181 вместо 180.
+        let mut len = body.clone();
+        len[17] = 0xb5;
+        assert!(parse(117, &len, None).is_none());
     }
 }
