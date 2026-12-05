@@ -357,9 +357,9 @@ pub fn capture(
                     seen.clear();
                 }
                 stats.packets += 1;
-                stats.bytes += frame.len();
-                // raw-IP + GNET-фильтр сами: сохраняем/считаем ТОЛЬКО tcp port 29000
+                // В pcap попадают только TCP-пакеты игрового порта 29000.
                 if let Some(s) = net::parse_frame(&frame, 12) {
+                    stats.bytes += frame.len();
                     stats.gnet += 1;
                     if s.to_server {
                         stats.outgoing += 1;
@@ -1297,9 +1297,9 @@ pub fn capture_live(
                     seen.clear();
                 }
                 stats.packets += 1;
-                stats.bytes += frame.len();
-                // GNET-фильтр сами: сохраняем/считаем ТОЛЬКО tcp port 29000
+                // В pcap попадают только TCP-пакеты игрового порта 29000.
                 if let Some(seg) = net::parse_frame(&frame, 12) {
+                    stats.bytes += frame.len();
                     stats.gnet += 1;
                     if seg.to_server {
                         stats.outgoing += 1;

@@ -2096,6 +2096,21 @@ impl App {
         }
     }
 
+    /// Открыть упрощённое окно сбора записи для участников.
+    fn open_recorder(&mut self) {
+        let exe = match std::env::current_exe() {
+            Ok(path) => path,
+            Err(e) => {
+                self.say(format!("не удалось найти PWtool.exe: {}", e));
+                return;
+            }
+        };
+        match std::process::Command::new(exe).arg("recorder").spawn() {
+            Ok(_) => self.say("открыт сборщик для участников в отдельном окне"),
+            Err(e) => self.say(format!("не удалось открыть сборщик: {}", e)),
+        }
+    }
+
     /// Единый захват: пишет трафик, попутно расшифровывает, а после
     /// остановки сам раскладывает результаты по папке записи.
     fn start_capture(&mut self) {
@@ -3329,6 +3344,31 @@ impl eframe::App for App {
                                     self.tab = it.tab;
                                 }
                             }
+                        }
+
+                        ui.add_space(10.0);
+                        if !self.nav_collapsed {
+                            ui.separator();
+                            ui.add_space(5.0);
+                            Self::nav_group(ui, "Для участников");
+                        }
+                        let recorder_label = if self.nav_collapsed {
+                            "◉"
+                        } else {
+                            "↗  Сборщик для участников"
+                        };
+                        let recorder_button = egui::Button::new(
+                            RichText::new(recorder_label).strong().color(ACCENT),
+                        )
+                        .fill(mix(CARD, ACCENT, 0.16))
+                        .stroke(Stroke::new(1.0, CARD_BORDER))
+                        .corner_radius(R_CTRL);
+                        if ui
+                            .add_sized(Vec2::new(item_w, 38.0), recorder_button)
+                            .on_hover_text("Открыть простое окно записи и выдачи файлов участнику")
+                            .clicked()
+                        {
+                            self.open_recorder();
                         }
 
                         // Состояние — коротко, без длинных подсказок.

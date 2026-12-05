@@ -44,6 +44,7 @@ mod opcodes;
 mod probe;
 mod recover;
 mod reports;
+mod recorder;
 #[cfg(test)]
 mod selftest;
 mod sessions;
@@ -88,8 +89,20 @@ fn main() {
     let console_cp = attach_console();
 
     let args: Vec<String> = env::args().skip(1).collect();
-    let gui_mode = args.is_empty();
-    let result = if gui_mode { gui::run() } else { console(&args) };
+    let recorder_exe = env::current_exe()
+        .ok()
+        .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_lowercase()))
+        .is_some_and(|name| name == "pwtool-сборщик" || name == "pwtool-recorder");
+    let recorder_mode = recorder_exe
+        || (args.len() == 1 && args[0].eq_ignore_ascii_case("recorder"));
+    let gui_mode = args.is_empty() && !recorder_mode;
+    let result = if recorder_mode {
+        recorder::run()
+    } else if gui_mode {
+        gui::run()
+    } else {
+        console(&args)
+    };
     if let Err(e) = result {
         eprintln!("ошибка: {}", e);
         // Пауза нужна только графическому окну: в консольном режиме она
@@ -177,6 +190,8 @@ fn help() {
     print!(
         r#"PWtool — перехват и расшифровка трафика Perfect World (свой pwcap, без Npcap)
 Без аргументов открывается графический интерфейс.
+  pwtool recorder                    упрощённый сборщик записи для отправки автору
+  pwtool keys import <keys.txt>      импортировать переносимые ключи записи
 
 Использование:
   pwtool devices                    список локальных IPv4-адаптеров
@@ -244,6 +259,13 @@ fn help() {
 
 fn console(a: &[String]) -> Result<(), String> {
     match a.first().map(|s| s.as_str()) {
+        Some("keys") => match (a.get(1).map(String::as_str), a.get(2)) {
+            (Some("import"), Some(path)) => {
+                let count = keys::import_file(Path::new(path))?;
+                println!("импортировано ключей: {}", count);
+            }
+            _ => return Err("использование: pwtool keys import <keys.txt>".into()),
+        },
         Some("devices") => {
             for d in actions::device_list()? {
                 println!("{}", d);

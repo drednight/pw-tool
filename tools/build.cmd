@@ -79,6 +79,11 @@ if errorlevel 1 (
     echo  [x] не удалось скопировать pwtool.exe в dist
     goto :fail
 )
+copy /Y "%EXE%" "%DIST%\PWtool-сборщик.exe" >nul
+if errorlevel 1 (
+    echo  [x] не удалось создать PWtool-сборщик.exe в dist
+    goto :fail
+)
 
 rem  xcopy — команда из DOS, и она не понимает завершающий обратный
 rem  слэш ВНУТРИ кавычек: из-за этого она ругалась «Недопустимое
