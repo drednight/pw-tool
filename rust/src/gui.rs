@@ -2958,6 +2958,8 @@ fn live_event_line(ev: &actions::LiveEvent) -> String {
                 )
             }
         }
+        // Служебная сводка для простого сборщика; не засоряем основной live.log.
+        actions::LiveEvent::Stats { .. } => String::new(),
         actions::LiveEvent::NewConn { conn } => format!("[conn] {}", conn),
         actions::LiveEvent::Handshake {
             conn,

@@ -16,25 +16,41 @@ use crate::{actions, theme, time, workspace};
 const WINDOW_TITLE: &str = "PWtool — сбор записи";
 const OUTPUT_DIR: &str = "Записи для отправки";
 
+#[derive(Clone, Copy, Default)]
+struct RecorderStats {
+    packets: usize,
+    gnet: usize,
+    syn: usize,
+    incoming: usize,
+    outgoing: usize,
+    bytes: usize,
+    connections: usize,
+    handshakes: usize,
+    keys: usize,
+    decoded: usize,
+}
+
 struct CaptureOutcome {
-    stats: actions::CaptureStats,
+    stats: RecorderStats,
     key_count: usize,
 }
 
-struct ResultMessage {
-    result: Result<CaptureOutcome, String>,
-    directory: PathBuf,
+enum RecorderMessage {
+    Progress(RecorderStats),
+    Finished {
+        result: Result<CaptureOutcome, String>,
+        directory: PathBuf,
+    },
 }
 
 struct RecorderApp {
     nickname: String,
-    note: String,
     status: String,
     error: Option<String>,
     output: Option<PathBuf>,
     stop: Option<Arc<AtomicBool>>,
-    rx: Option<Receiver<ResultMessage>>,
-    capture_stats: Option<actions::CaptureStats>,
+    rx: Option<Receiver<RecorderMessage>>,
+    live_stats: RecorderStats,
     admin: bool,
     adapters: usize,
 }
@@ -44,13 +60,12 @@ impl RecorderApp {
         let pcap = actions::pcap_status();
         Self {
             nickname: String::new(),
-            note: String::new(),
             status: "Готово к записи".into(),
             error: None,
             output: None,
             stop: None,
             rx: None,
-            capture_stats: None,
+            live_stats: RecorderStats::default(),
             admin: pcap.admin,
             adapters: pcap.devices.map(|v| v.len()).unwrap_or(0),
         }
@@ -62,7 +77,7 @@ impl RecorderApp {
 
     fn start(&mut self) {
         self.error = None;
-        self.capture_stats = None;
+        self.live_stats = RecorderStats::default();
         let directory = match new_export_folder() {
             Ok(p) => p,
             Err(e) => {
@@ -75,8 +90,8 @@ impl RecorderApp {
         let stop = Arc::new(AtomicBool::new(true));
         let worker_stop = stop.clone();
         let (tx, rx) = mpsc::channel();
+        let progress_tx = tx.clone();
         let nickname = self.nickname.trim().to_owned();
-        let note = self.note.trim().to_owned();
         let worker_dir = directory.clone();
         self.stop = Some(stop);
         self.rx = Some(rx);
@@ -84,12 +99,16 @@ impl RecorderApp {
         self.status = "Идёт запись. Выполните нужное действие в игре, затем нажмите «Остановить».".into();
 
         std::thread::spawn(move || {
-            let capture_result = capture_with_session_keys(&pcap_path, &worker_dir, worker_stop);
+            let capture_result = capture_with_session_keys(
+                &pcap_path,
+                &worker_dir,
+                worker_stop,
+                progress_tx,
+            );
             let ended_at = time::now_unix();
             let manifest_result = write_manifest(
                 &worker_dir,
                 &nickname,
-                &note,
                 started_at,
                 ended_at,
                 capture_result.as_ref().ok().map(|outcome| &outcome.stats),
@@ -101,7 +120,7 @@ impl RecorderApp {
                 (Err(error), _) => Err(error),
                 (Ok(_), Err(error)) => Err(format!("не удалось сохранить описание.txt: {}", error)),
             };
-            let _ = tx.send(ResultMessage {
+            let _ = tx.send(RecorderMessage::Finished {
                 result,
                 directory: worker_dir,
             });
@@ -116,25 +135,33 @@ impl RecorderApp {
     }
 
     fn poll_worker(&mut self) {
-        let message = self.rx.as_ref().and_then(|rx| rx.try_recv().ok());
-        let Some(message) = message else { return };
-        self.stop = None;
-        self.rx = None;
-        self.output = Some(message.directory.clone());
-        match message.result {
-            Ok(outcome) => {
-                self.capture_stats = Some(outcome.stats);
-                self.status = if outcome.stats.gnet == 0 {
-                    "Игровой трафик не обнаружен. Проверьте запись и при необходимости повторите её.".into()
-                } else if outcome.key_count == 0 {
-                    "Запись готова, но ключ не пойман. Обычно нужно начать запись до входа в игру.".into()
-                } else {
-                    format!("Готово: записан трафик и сохранено ключей: {}. Отправьте автору все 3 файла.", outcome.key_count)
-                };
-            }
-            Err(e) => {
-                self.error = Some(format!("Не удалось выполнить захват: {}", e));
-                self.status = "Запись не завершена. Проверьте права запуска и попробуйте ещё раз.".into();
+        loop {
+            let message = self.rx.as_ref().and_then(|rx| rx.try_recv().ok());
+            let Some(message) = message else { break };
+            match message {
+                RecorderMessage::Progress(stats) => self.live_stats = stats,
+                RecorderMessage::Finished { result, directory } => {
+                    self.stop = None;
+                    self.rx = None;
+                    self.output = Some(directory);
+                    match result {
+                        Ok(outcome) => {
+                            self.live_stats = outcome.stats;
+                            self.status = if outcome.stats.gnet == 0 {
+                                "Игровой трафик не обнаружен. Проверьте запись и при необходимости повторите её.".into()
+                            } else if outcome.key_count == 0 {
+                                "Запись готова, но ключ не пойман. Обычно нужно начать запись до входа в игру.".into()
+                            } else {
+                                format!("Готово: записан трафик и сохранено ключей: {}. Отправьте автору все 3 файла.", outcome.key_count)
+                            };
+                        }
+                        Err(e) => {
+                            self.error = Some(format!("Не удалось выполнить захват: {}", e));
+                            self.status = "Запись не завершена. Проверьте права запуска и попробуйте ещё раз.".into();
+                        }
+                    }
+                    break;
+                }
             }
         }
     }
@@ -158,10 +185,30 @@ impl eframe::App for RecorderApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.add_space(10.0);
-            ui.heading(RichText::new("Сбор записи для расшифровки").size(25.0).strong());
-            ui.label(RichText::new("Простой режим PWtool: вы записываете нужный игровой эпизод, а автор разбирает файл позже.").color(theme::MUTED));
-            ui.add_space(14.0);
+            egui::Frame::new()
+                .fill(theme::mix(theme::CARD, theme::ACCENT, 0.10))
+                .stroke(egui::Stroke::new(1.0, theme::tint(theme::ACCENT, 72)))
+                .corner_radius(14.0)
+                .inner_margin(egui::Margin::same(18))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new("PWTOOL  /  РЕЖИМ УЧАСТНИКА")
+                            .small()
+                            .strong()
+                            .color(theme::ACCENT),
+                    );
+                    ui.add_space(5.0);
+                    ui.heading(
+                        RichText::new("Сбор записи для расшифровки")
+                            .size(26.0)
+                            .strong(),
+                    );
+                    ui.label(
+                        RichText::new("Запишите игровой сеанс — программа сохранит трафик, ключи и статистику для автора.")
+                            .color(theme::MUTED),
+                    );
+                });
+            ui.add_space(12.0);
 
             panel(ui, "Как записать", |ui| {
                 instruction(ui, "1", "Запустите PWtool от имени администратора.", "Это нужно Windows для записи сетевого трафика.");
@@ -171,12 +218,15 @@ impl eframe::App for RecorderApp {
             });
 
             ui.add_space(10.0);
-            panel(ui, "Подпись к записи (необязательно)", |ui| {
-                ui.label("Ваш ник или удобное имя:");
-                ui.add_enabled(!self.running(), egui::TextEdit::singleline(&mut self.nickname).hint_text("Например, test_player"));
-                ui.add_space(5.0);
-                ui.label("Что именно вы записали / номер задания:");
-                ui.add_enabled(!self.running(), egui::TextEdit::multiline(&mut self.note).desired_rows(3).hint_text("Опишите, что сделать при разборе. Не указывайте пароль или другие секреты."));
+            panel(ui, "Данные участника", |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Ник:");
+                    ui.add_enabled(
+                        !self.running(),
+                        egui::TextEdit::singleline(&mut self.nickname)
+                            .hint_text("необязательно"),
+                    );
+                });
             });
 
             ui.add_space(10.0);
@@ -210,15 +260,36 @@ impl eframe::App for RecorderApp {
                 if self.running() {
                     ui.label(RichText::new("В файл попадают только пакеты игрового TCP-порта 29000. Это всё равно игровые сетевые данные — не публикуйте запись открыто.").small().color(theme::MUTED));
                 }
-                if let Some(stats) = self.capture_stats {
-                    ui.label(RichText::new(format!("Игровых пакетов: {} · входящих: {} · исходящих: {} · объём: {} КБ", stats.gnet, stats.incoming, stats.outgoing, stats.bytes / 1024)).small().color(theme::MUTED));
-                }
                 if let Some(directory) = &self.output {
                     ui.add_space(2.0);
                     ui.label(RichText::new(format!("Папка: {}", directory.display())).small().monospace().color(theme::MUTED));
                     if !self.running() {
                         ui.label(RichText::new("Отправьте автору «запись.pcap», «keys.txt» и «описание.txt».").small().strong());
                     }
+                }
+            });
+
+            ui.add_space(10.0);
+            panel(ui, "Статистика захвата", |ui| {
+                let s = self.live_stats;
+                ui.horizontal_wrapped(|ui| {
+                    metric_tile(ui, "Пакеты", s.packets, theme::MUTED);
+                    metric_tile(ui, "GNET", s.gnet, if s.gnet > 0 { theme::GOOD } else { theme::FAINT });
+                    metric_tile(ui, "SYN", s.syn, if s.syn > 0 { theme::GOOD } else { theme::FAINT });
+                    metric_tile(ui, "Соединения", s.connections, theme::INFO);
+                    metric_tile(ui, "Рукопожатия", s.handshakes, if s.handshakes > 0 { theme::GOOD } else { theme::FAINT });
+                    metric_tile(ui, "Ключи", s.keys, if s.keys > 0 { theme::GOOD } else { theme::FAINT });
+                    metric_tile(ui, "Расшифровано", s.decoded, theme::ACCENT_2);
+                });
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("Входящих: {}", s.incoming)).small().color(theme::MUTED));
+                    ui.label(RichText::new(format!("Исходящих: {}", s.outgoing)).small().color(theme::MUTED));
+                    ui.label(RichText::new(format!("Объём трафика: {} КБ", s.bytes / 1024)).small().color(theme::MUTED));
+                });
+                if self.running() && s.packets == 0 {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Ожидание игрового трафика…").small().color(theme::WARN));
                 }
             });
 
@@ -280,6 +351,19 @@ fn instruction(ui: &mut egui::Ui, number: &str, title: &str, detail: &str) {
     ui.add_space(4.0);
 }
 
+fn metric_tile(ui: &mut egui::Ui, title: &str, value: usize, color: egui::Color32) {
+    egui::Frame::new()
+        .fill(theme::TILE)
+        .stroke(egui::Stroke::new(1.0, theme::CARD_BORDER))
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            ui.set_min_width(92.0);
+            ui.label(RichText::new(title).small().color(theme::MUTED));
+            ui.label(RichText::new(value.to_string()).size(20.0).strong().color(color));
+        });
+}
+
 fn warning(ui: &mut egui::Ui, message: &str) {
     ui.add_space(8.0);
     ui.label(RichText::new(message).color(theme::WARN).strong());
@@ -289,6 +373,7 @@ fn capture_with_session_keys(
     pcap_path: &Path,
     package_dir: &Path,
     stop: Arc<AtomicBool>,
+    progress_tx: mpsc::Sender<RecorderMessage>,
 ) -> Result<CaptureOutcome, String> {
     let work_dir = package_dir.join(".capture-work");
     fs::create_dir(&work_dir).map_err(|e| format!("не удалось подготовить рабочую папку: {}", e))?;
@@ -300,11 +385,47 @@ fn capture_with_session_keys(
     });
 
     let mut handshake_connections = Vec::new();
+    let mut decoded_connections = std::collections::HashSet::new();
+    let mut live_stats = RecorderStats::default();
     while let Ok(event) = event_rx.recv() {
-        if let actions::LiveEvent::Handshake { conn, .. } = event {
-            if !handshake_connections.contains(&conn) {
-                handshake_connections.push(conn);
+        let mut publish = false;
+        match event {
+            actions::LiveEvent::Stats {
+                packets,
+                gnet,
+                syn,
+                incoming,
+                outgoing,
+                bytes,
+                connections,
+            } => {
+                live_stats.packets = packets;
+                live_stats.gnet = gnet;
+                live_stats.syn = syn;
+                live_stats.incoming = incoming;
+                live_stats.outgoing = outgoing;
+                live_stats.bytes = bytes;
+                live_stats.connections = connections;
+                publish = true;
             }
+            actions::LiveEvent::Handshake { conn, .. } => {
+                if !handshake_connections.contains(&conn) {
+                    handshake_connections.push(conn);
+                    live_stats.handshakes = handshake_connections.len();
+                    live_stats.keys = live_stats.handshakes;
+                    publish = true;
+                }
+            }
+            actions::LiveEvent::Decoded { conn, .. } => {
+                if decoded_connections.insert(conn) {
+                    live_stats.decoded = decoded_connections.len();
+                    publish = true;
+                }
+            }
+            _ => {}
+        }
+        if publish {
+            let _ = progress_tx.send(RecorderMessage::Progress(live_stats));
         }
     }
     let capture_result = worker
@@ -319,13 +440,17 @@ fn capture_with_session_keys(
 
     let summary = capture_result?;
     Ok(CaptureOutcome {
-        stats: actions::CaptureStats {
+        stats: RecorderStats {
             packets: summary.packets,
             gnet: summary.gnet,
             syn: summary.syn,
-            bytes: fs::metadata(pcap_path).map(|m| m.len() as usize).unwrap_or(0),
             incoming: summary.incoming,
             outgoing: summary.outgoing,
+            bytes: summary.bytes,
+            connections: summary.connections,
+            handshakes: summary.handshakes,
+            keys: key_count,
+            decoded: summary.decoded,
         },
         key_count,
     })
@@ -350,20 +475,21 @@ fn new_export_folder() -> Result<PathBuf, String> {
 fn write_manifest(
     directory: &Path,
     nickname: &str,
-    note: &str,
     started_at: i64,
     ended_at: i64,
-    stats: Option<&actions::CaptureStats>,
+    stats: Option<&RecorderStats>,
     key_count: usize,
     error: Option<&str>,
 ) -> Result<(), String> {
     let mut text = String::from("PWtool — карточка записи для расшифровки\n========================================\n\n");
     text.push_str(&format!("Начало: {}\n", time::format_datetime(started_at)));
     text.push_str(&format!("Окончание: {}\n", time::format_datetime(ended_at)));
-    text.push_str(&format!("Ник / имя: {}\n", clean_line(nickname)));
-    text.push_str(&format!("Задание / заметка: {}\n\n", clean_line(note)));
+    text.push_str(&format!("Ник / имя: {}\n\n", clean_line(nickname)));
     if let Some(stats) = stats {
-        text.push_str(&format!("Игровых пакетов: {}\nВходящих: {}\nИсходящих: {}\nРазмер pcap: {} байт\n", stats.gnet, stats.incoming, stats.outgoing, stats.bytes));
+        let pcap_size = fs::metadata(directory.join("запись.pcap"))
+            .map(|m| m.len())
+            .unwrap_or(0);
+        text.push_str(&format!("Пакетов всего: {}\nGNET: {}\nSYN: {}\nСоединений: {}\nРукопожатий: {}\nКлючей: {}\nРасшифровано: {}\nВходящих: {}\nИсходящих: {}\nОбъём сетевого трафика: {} байт\nРазмер pcap: {} байт\n", stats.packets, stats.gnet, stats.syn, stats.connections, stats.handshakes, stats.keys, stats.decoded, stats.incoming, stats.outgoing, stats.bytes, pcap_size));
     }
     text.push_str(&format!("Сохранено ключей: {}\n", key_count));
     if let Some(error) = error {

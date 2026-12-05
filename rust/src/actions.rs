@@ -357,9 +357,9 @@ pub fn capture(
                     seen.clear();
                 }
                 stats.packets += 1;
+                stats.bytes += frame.len();
                 // В pcap попадают только TCP-пакеты игрового порта 29000.
                 if let Some(s) = net::parse_frame(&frame, 12) {
-                    stats.bytes += frame.len();
                     stats.gnet += 1;
                     if s.to_server {
                         stats.outgoing += 1;
@@ -1034,6 +1034,16 @@ pub enum LiveEvent {
         syn: bool,
         total: usize,
     },
+    /// Сводка захвата для интерфейса, обновляется раз в секунду.
+    Stats {
+        packets: usize,
+        gnet: usize,
+        syn: usize,
+        incoming: usize,
+        outgoing: usize,
+        bytes: usize,
+        connections: usize,
+    },
     NewConn {
         conn: String,
     },
@@ -1069,6 +1079,7 @@ pub struct LiveSummary {
     pub packets: usize,
     pub gnet: usize,
     pub syn: usize,
+    pub bytes: usize,
     pub incoming: usize,
     pub outgoing: usize,
     pub connections: usize,
@@ -1285,7 +1296,10 @@ pub fn capture_live(
     // смотрим на открытый заголовок (вход `03 41` или токен `84 51`).
     let mut first_client: std::collections::HashSet<net::ConnKey> =
         std::collections::HashSet::new();
+    let mut observed_connections: std::collections::HashSet<net::ConnKey> =
+        std::collections::HashSet::new();
     let mut last_note = std::time::Instant::now();
+    let mut last_stats = std::time::Instant::now();
     while stop.load(Ordering::SeqCst) {
         match rx.recv_timeout(std::time::Duration::from_millis(200)) {
             Ok((ts, frame)) => {
@@ -1297,9 +1311,10 @@ pub fn capture_live(
                     seen.clear();
                 }
                 stats.packets += 1;
+                stats.bytes += frame.len();
                 // В pcap попадают только TCP-пакеты игрового порта 29000.
                 if let Some(seg) = net::parse_frame(&frame, 12) {
-                    stats.bytes += frame.len();
+                    observed_connections.insert(seg.conn);
                     stats.gnet += 1;
                     if seg.to_server {
                         stats.outgoing += 1;
@@ -1355,6 +1370,18 @@ pub fn capture_live(
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
+        if last_stats.elapsed() >= std::time::Duration::from_secs(1) {
+            last_stats = std::time::Instant::now();
+            let _ = events.send(LiveEvent::Stats {
+                packets: stats.packets,
+                gnet: stats.gnet,
+                syn: stats.syn,
+                incoming: stats.incoming,
+                outgoing: stats.outgoing,
+                bytes: stats.bytes,
+                connections: observed_connections.len(),
+            });
+        }
         if last_note.elapsed() >= std::time::Duration::from_secs(3) {
             last_note = std::time::Instant::now();
             let _ = note!(
@@ -1376,6 +1403,7 @@ pub fn capture_live(
     summary.packets = stats.packets;
     summary.gnet = stats.gnet;
     summary.syn = stats.syn;
+    summary.bytes = stats.bytes;
     summary.incoming = stats.incoming;
     summary.outgoing = stats.outgoing;
     summary.raw_pcap = out.to_string_lossy().into_owned();
