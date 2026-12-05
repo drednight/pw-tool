@@ -8601,10 +8601,12 @@ impl App {
             }
         }
         if pick_merge_destination {
-            let mut dialog = rfd::FileDialog::new();
-            if self.merge_output_parent.is_dir() {
-                dialog.set_directory(&self.merge_output_parent);
-            }
+            let dialog = rfd::FileDialog::new();
+            let dialog = if self.merge_output_parent.is_dir() {
+                dialog.set_directory(&self.merge_output_parent)
+            } else {
+                dialog
+            };
             if let Some(path) = dialog.pick_folder() {
                 self.merge_output_parent = path;
             }

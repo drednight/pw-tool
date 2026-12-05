@@ -149,13 +149,15 @@ impl Drop for RecorderApp {
 }
 
 impl eframe::App for RecorderApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_worker();
         if self.running() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+    }
 
-        egui::CentralPanel::default().show(ctx, |ui| {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        egui::ScrollArea::vertical().show(ui, |ui| {
             ui.add_space(10.0);
             ui.heading(RichText::new("Сбор записи для расшифровки").size(25.0).strong());
             ui.label(RichText::new("Простой режим PWtool: вы записываете нужный игровой эпизод, а автор разбирает файл позже.").color(theme::MUTED));
