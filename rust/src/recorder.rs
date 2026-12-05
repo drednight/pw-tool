@@ -53,6 +53,9 @@ struct RecorderApp {
     live_stats: RecorderStats,
     admin: bool,
     adapters: usize,
+    tray: crate::tray::Tray,
+    hidden: bool,
+    quitting: bool,
 }
 
 impl RecorderApp {
@@ -68,6 +71,9 @@ impl RecorderApp {
             live_stats: RecorderStats::default(),
             admin: pcap.admin,
             adapters: pcap.devices.map(|v| v.len()).unwrap_or(0),
+            tray: crate::tray::Tray::new(),
+            hidden: false,
+            quitting: false,
         }
     }
 
@@ -127,6 +133,18 @@ impl RecorderApp {
         });
     }
 
+    fn minimize_to_tray(&mut self, ctx: &egui::Context) {
+        if cfg!(windows) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            self.hidden = true;
+            self.tray.notify(&format!(
+                "Сборщик PWtool в трее. {} — вернуть окно.",
+                self.tray.hotkey_text()
+            ));
+        }
+    }
+
     fn stop(&mut self) {
         if let Some(stop) = &self.stop {
             stop.store(false, Ordering::SeqCst);
@@ -177,6 +195,30 @@ impl Drop for RecorderApp {
 
 impl eframe::App for RecorderApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tray.set_context(ctx.clone());
+        if cfg!(windows) {
+            if self.tray.quit_requested() {
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+            if self.tray.take_restore() {
+                self.hidden = false;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.request_repaint();
+            }
+            if ctx.input(|i| i.viewport().close_requested()) {
+                if self.quitting {
+                    self.hidden = false;
+                } else {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    if !self.hidden {
+                        self.minimize_to_tray(ctx);
+                    }
+                }
+            }
+        }
         self.poll_worker();
         if self.running() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
@@ -253,6 +295,15 @@ impl eframe::App for RecorderApp {
                                 self.error = Some(e);
                             }
                         }
+                    }
+                    if cfg!(windows)
+                        && ui
+                            .button("Свернуть в трей")
+                            .on_hover_text(format!("Скрыть с панели задач; вернуть: {}", self.tray.hotkey_text()))
+                            .clicked()
+                    {
+                        let ctx = ui.ctx().clone();
+                        self.minimize_to_tray(&ctx);
                     }
                 });
                 ui.add_space(6.0);
