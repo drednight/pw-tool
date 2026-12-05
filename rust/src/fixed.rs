@@ -31,7 +31,9 @@
 //   6315  8 нулей                                        —  8 байт
 //   6321  7b60e130                                      —  4 байта
 //   30500 u32(счётчик) | 7b60e130                        —  8 байт
-//   30503 7b60e130 | u32(1) | u32 | u32                  — 16 байт
+//   30501 u32(0) | u32(счётчик) | ID сессии | u8(число) | список
+//   30503 7b60e130 | u32(поле) | u32(ID) | u32(счётчик)   — 16 байт
+//   30504 u32(0) | u32(ID) | u8(1) | 7b60e130 | ID сессии | 05 | … | хвост
 //   30514 u32(0) | ID сессии | 00                        —  9 байт
 //
 // Запись типа 851 (19 байт) устроена так:
@@ -57,6 +59,39 @@
 // типа 117 побайтово совпадает с блоком из хвоста записи типа 92 для
 // того же ID объекта, поэтому его содержимое — те же 180 байт, что в
 // записи типа 92; границы полей внутри них не доказаны.
+//
+// ТИПЫ 30501, 30503 и 30504 разобраны на записях
+// `PWtool/Записи/2026-12-04_14-13-26` и на эталоне `examples/session`:
+// в первой — 60 ответов 30501, 37 запросов 30503 и 37 ответов 30504,
+// во второй — 6, 3 и 3. Все три типа вместе дают 103 пакета, и ни один
+// не встречается больше нигде.
+//
+// Тип 30501 (ответ сервера на запрос 30500):
+//     u32(0) | u32(счётчик) | ID сессии | u8(число записей) | записи
+// где запись — это
+//     u32(ID) | u8(длина) | полезная нагрузка (4 или 8 байт)
+// Число записей совпало с указанным в теле во ВСЕХ 66 пакетах (60 + 6),
+// и тело разобралось целиком, без остатка. Длина полезной нагрузки
+// оказалась только 4 или 8 байтами: 3830 записей по 8 байт и 400 по 4
+// в главной записи. Смысл полей не доказан.
+//
+// Тип 30503 (запрос клиента):
+//     7b60e130 | u32(поле) | u32(ID) | u32(счётчик)
+// В 37 запросах главной записи поле принимало три значения: 1 (27 раз),
+// 0 (9 раз) и 32763 (1 раз); в эталоне — только 1 (3 раза). Поэтому
+// проверка «поле равно единице» здесь неверна: она отвергала бы 10 из
+// 37 настоящих запросов.
+//
+// Тип 30504 (ответ сервера на запрос 30503):
+//     u32(0) | u32(ID) | u8(1) | 7b60e130 | ID сессии | 05 | … | хвост
+// Заголовок (17 байт) и байт `05` на месте 17 совпали во всех 40 пакетах.
+// В хвосте последние 12 байт — это `u32(0) | u32(0x80000040) | u32(ID)`;
+// средняя часть тела не разобрана: в ней встречаются UTF-16LE-ники
+// (например «Angel_Fox»), но общей рамки найти не удалось.
+//
+// Доказанная связь: ID запроса 30503 (смещение 8) равен ID ответа 30504
+// (смещение 4) — 37 из 37 в главной записи и 3 из 3 в эталоне, порядок
+// тот же.
 
 /// Маркер группы объектов: `7b60e130`.
 pub const GROUP_MARKER: [u8; 4] = [0x7b, 0x60, 0xe1, 0x30];
@@ -69,6 +104,9 @@ pub const ATTR_LEN: usize = 19;
 
 /// Длина записи в списке типа 927.
 pub const SCENE_927_ITEM: usize = 16;
+
+/// Маркер хвоста типа 30504: `u32(0x80000040)` перед последним `u32`.
+pub const REPLY_30504_TAIL: u32 = 0x8000_0040;
 
 fn be32(b: &[u8]) -> u32 {
     u32::from_be_bytes([b[0], b[1], b[2], b[3]])
@@ -117,6 +155,18 @@ pub struct SceneItem {
     pub f14: u16,
 }
 
+/// Запись списка типа 30501.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObjectItem {
+    /// ID записи (4 байта). Смысл не доказан.
+    pub id: u32,
+    /// Полезная нагрузка записи: доказаны длины 4 и 8 байт.
+    ///
+    /// Хранится побайтово, потому что смысл полей не доказан. Длина
+    /// хранится отдельно — она задана одним байтом в теле пакета.
+    pub payload: Vec<u8>,
+}
+
 /// Разобранное содержимое пакета с доказанной вёрсткой.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Content {
@@ -136,12 +186,42 @@ pub enum Content {
         /// Число перед маркером.
         count: u32,
     },
-    /// Маркер группы, единица и два поля (116, 30503).
+    /// Маркер группы, единица и два поля (116).
     MarkerFields {
         /// Первое поле после единицы.
         first: u32,
         /// Второе поле.
         second: u32,
+    },
+    /// Запрос типа 30503: маркер группы, поле, ID и счётчик.
+    ObjectQuery {
+        /// Поле запроса. Наблюдались значения 0, 1 и 32763; смысл не доказан.
+        field: u32,
+        /// ID запрашиваемого объекта.
+        id: u32,
+        /// Счётчик запроса.
+        counter: u32,
+    },
+    /// Ответ типа 30501: список записей объектов.
+    ObjectList {
+        /// Счётчик ответа.
+        counter: u32,
+        /// ID сессии.
+        session: u32,
+        /// Записи списка.
+        items: Vec<ObjectItem>,
+    },
+    /// Ответ типа 30504: эхо-ID запроса и разобранные края тела.
+    ObjectReply {
+        /// ID из запроса 30503 (совпадает с ID запроса на смещении 8).
+        id: u32,
+        /// ID сессии.
+        session: u32,
+        /// Длина неразобранной середины тела.
+        blob_len: usize,
+        /// Последний `u32` тела. В 33 случаях из 37 совпадает с ID
+        /// записи из списка 30501; смысл не доказан.
+        tail_id: u32,
     },
     /// Четыре нуля, маркер группы и четыре нуля (103).
     ZeroMarkerZero,
@@ -252,14 +332,22 @@ pub fn parse(kind: u32, body: &[u8], session: Option<u32>) -> Option<Content> {
             })
         }
         30503 => {
-            if body.len() != 16 || body[0..4] != GROUP_MARKER || be32(&body[4..8]) != 1 {
+            // Запрос клиента: 7b60e130 | u32(поле) | u32(ID) | u32(счётчик).
+            // Поле не всегда равно единице: в главной записи оно было
+            // равно 1 (27 раз), 0 (9 раз) и 32763 (1 раз). Проверка «поле
+            // равно 1» отвергала бы 10 из 37 настоящих запросов, поэтому
+            // здесь принимается любое значение поля.
+            if body.len() != 16 || body[0..4] != GROUP_MARKER {
                 return None;
             }
-            Some(Content::MarkerFields {
-                first: be32(&body[8..12]),
-                second: be32(&body[12..16]),
+            Some(Content::ObjectQuery {
+                field: be32(&body[4..8]),
+                id: be32(&body[8..12]),
+                counter: be32(&body[12..16]),
             })
         }
+        30501 => parse_object_list(body, session),
+        30504 => parse_object_reply(body, session),
         103 => {
             if body.len() != 12
                 || be32(&body[0..4]) != 0
@@ -395,6 +483,108 @@ pub fn parse(kind: u32, body: &[u8], session: Option<u32>) -> Option<Content> {
     }
 }
 
+/// Тело типа 30501: список записей объектов.
+///
+/// Вёрстка доказана на всех 66 экземплярах типа (60 в главной записи и
+/// 6 в эталоне `examples/session`):
+///
+/// u32(0) | u32(счётчик) | ID сессии | u8(число записей) | записи
+///
+/// запись — `u32(ID) | u8(длина) | полезная нагрузка`. Число записей
+/// совпало с указанным в теле во всех пакетах, и тело разбиралось целиком,
+/// без остатка. Длина полезной нагрузки — только 4 или 8 байт; иные
+/// длины не принимаются, потому что на настоящих записях они не
+/// встречались.
+fn parse_object_list(body: &[u8], session: Option<u32>) -> Option<Content> {
+    if body.len() < 13 || be32(&body[0..4]) != 0 {
+        return None;
+    }
+    let counter = be32(&body[4..8]);
+    let sid = be32(&body[8..12]);
+    if let Some(want) = session {
+        if sid != want {
+            return None;
+        }
+    }
+    let count = body[12] as usize;
+    let mut items = Vec::with_capacity(count);
+    let mut pos = 13usize;
+    for _ in 0..count {
+        if pos + 5 > body.len() {
+            return None;
+        }
+        let id = be32(&body[pos..pos + 4]);
+        let len = body[pos + 4] as usize;
+        // Доказаны только длины 4 и 8.
+        if len != 4 && len != 8 {
+            return None;
+        }
+        let start = pos + 5;
+        let end = start.checked_add(len)?;
+        if end > body.len() {
+            return None;
+        }
+        items.push(ObjectItem {
+            id,
+            payload: body[start..end].to_vec(),
+        });
+        pos = end;
+    }
+    // Тело должно разобраться целиком: лишний или недостающий байт —
+    // не тот формат.
+    if pos != body.len() {
+        return None;
+    }
+    Some(Content::ObjectList {
+        counter,
+        session: sid,
+        items,
+    })
+}
+
+/// Тело типа 30504: ответ на запрос 30503.
+///
+/// Заголовок доказан на всех 40 экземплярах типа (37 в главной записи и
+/// 3 в эталоне):
+///
+/// u32(0) | u32(ID) | u8(1) | 7b60e130 | ID сессии | 05
+///
+/// Дальше идёт неразобранная середина, а в конце — 12 байт:
+/// `u32(0) | u32(0x80000040) | u32(ID)`. Эти последние 12 байт совпали
+/// во всех 40 пакетах; значения последнего `u32` — 1613, 42446, 93015,
+/// 51285, 0, 90608, 58462, 92122 и 6.
+fn parse_object_reply(body: &[u8], session: Option<u32>) -> Option<Content> {
+    const HEADER: usize = 18;
+    const TAIL: usize = 12;
+    if body.len() < HEADER + TAIL {
+        return None;
+    }
+    if be32(&body[0..4]) != 0 || body[8] != 1 || body[9..13] != GROUP_MARKER {
+        return None;
+    }
+    let id = be32(&body[4..8]);
+    let sid = be32(&body[13..17]);
+    if let Some(want) = session {
+        if sid != want {
+            return None;
+        }
+    }
+    // Байт на месте 17 равен 5 во всех 40 пакетах.
+    if body[17] != 5 {
+        return None;
+    }
+    let tail = body.len() - TAIL;
+    if be32(&body[tail..tail + 4]) != 0 || be32(&body[tail + 4..tail + 8]) != REPLY_30504_TAIL {
+        return None;
+    }
+    Some(Content::ObjectReply {
+        id,
+        session: sid,
+        blob_len: tail - HEADER,
+        tail_id: be32(&body[tail + 8..tail + 12]),
+    })
+}
+
 /// Тело с префиксом фиксированной длины и ID сессии в конце.
 ///
 /// `offset` — где стоит ID сессии, `suffix_len` — сколько байт после него.
@@ -489,7 +679,9 @@ pub fn is_fixed_type(kind: u32) -> bool {
             | 6315
             | 6321
             | 30500
+            | 30501
             | 30503
+            | 30504
             | 30514
     )
 }
@@ -557,6 +749,20 @@ mod tests {
                 0x0006da45,
             ),
         ]
+    }
+
+    /// Запись `PWtool/Записи/2026-12-04_14-13-26`: основной захват, где
+    /// встречаются типы 30501, 30503 и 30504.
+    ///
+    /// Эта запись намеренно не входит в `streams()`: в ней встречаются
+    /// типы 117, 214 и 927 в вариантах, которые ещё не разобраны, и
+    /// общие проверки всех типов на ней падают. Здесь она используется
+    /// только для типов 30501, 30503 и 30504.
+    fn main_capture() -> Option<(Vec<u8>, Vec<u8>)> {
+        Some((
+            capture("PWtool/Записи/2026-12-04_14-13-26/s2c.bin")?,
+            capture("PWtool/Записи/2026-12-04_14-13-26/c2s.bin")?,
+        ))
     }
 
     #[test]
@@ -631,11 +837,266 @@ mod tests {
         let f = parse(30503, &hex("7b60e1300000000100b8662600000004"), None);
         assert_eq!(
             f,
-            Some(Content::MarkerFields {
-                first: 0x00b86626,
-                second: 4
+            Some(Content::ObjectQuery {
+                field: 1,
+                id: 0x00b86626,
+                counter: 4
             })
         );
+    }
+
+    /// Запрос типа 30503: поле принимает не только единицу.
+    ///
+    /// В главной записи `PWtool/Записи/2026-12-04_14-13-26` поле было
+    /// равно 1 (27 раз), 0 (9 раз) и 32763 (1 раз). Прежняя проверка
+    /// «поле равно единице» отвергала бы 10 из 37 настоящих запросов.
+    #[test]
+    fn object_query_field_is_not_always_one() {
+        // Настоящий запрос из основной записи: поле 32763.
+        assert_eq!(
+            parse(30503, &hex("7b60e13000007ffb00c9b39100000000"), None),
+            Some(Content::ObjectQuery {
+                field: 32763,
+                id: 0x00c9b391,
+                counter: 0
+            })
+        );
+        // Настоящий запрос из основной записи: поле 0.
+        let Some((_, c2s)) = main_capture() else {
+            return;
+        };
+        let mut seen_zero = false;
+        let mut seen_one = false;
+        for body in bodies_of(&c2s, 30503) {
+            let Some(Content::ObjectQuery { field, .. }) = parse(30503, &body, None) else {
+                panic!("30503 должен разбираться");
+            };
+            match field {
+                0 => seen_zero = true,
+                1 => seen_one = true,
+                _ => {}
+            }
+        }
+        assert!(seen_zero, "в основной записи есть запросы с полем 0");
+        assert!(seen_one, "в основной записи есть запросы с полем 1");
+        // Чужой маркер — не наш формат.
+        assert!(parse(30503, &hex("7b60e131000000010073baf400000001"), None).is_none());
+        // Не та длина.
+        assert!(parse(30503, &hex("7b60e130000000010073baf40000000100"), None).is_none());
+    }
+
+    /// Настоящая запись типа 30501: рамка и список записей.
+    ///
+    /// Вёрстка доказана на всех 66 экземплярах типа: 60 в основной
+    /// записи и 6 в эталоне `examples/session`.
+    #[test]
+    fn object_list_frame_is_proven() {
+        // Основная запись: 60 ответов.
+        let Some((s2c, _)) = main_capture() else {
+            return;
+        };
+        let bodies = bodies_of(&s2c, 30501);
+        assert_eq!(bodies.len(), 60, "в основной записи шестьдесят ответов 30501");
+        let mut total_items = 0usize;
+        for body in &bodies {
+            let Some(Content::ObjectList {
+                session,
+                items,
+                ..
+            }) = parse(30501, body, Some(0x0009a16d))
+            else {
+                panic!("30501 должен разбираться");
+            };
+            assert_eq!(session, 0x0009a16d);
+            total_items += items.len();
+            // Нагрузка — только 4 или 8 байт.
+            for it in items {
+                assert!(it.payload.len() == 4 || it.payload.len() == 8);
+            }
+        }
+        assert_eq!(total_items, 4230, "всего записей в основной записи");
+
+        // Эталон: 6 ответов, ID сессии 0006da45.
+        let Some(buf) = capture("examples/session/s2c.bin") else {
+            return;
+        };
+        let bodies = bodies_of(&buf, 30501);
+        assert_eq!(bodies.len(), 6, "в эталоне шесть ответов 30501");
+        for body in &bodies {
+            let Some(Content::ObjectList {
+                session, items, ..
+            }) = parse(30501, body, Some(0x0006da45))
+            else {
+                panic!("30501 должен разбираться");
+            };
+            assert_eq!(session, 0x0006da45);
+            for it in items {
+                assert!(it.payload.len() == 4 || it.payload.len() == 8);
+            }
+        }
+    }
+
+    /// Чужое тело типа 30501 не принимается.
+    #[test]
+    fn object_list_rejects_foreign_bodies() {
+        let Some(buf) = capture("examples/session/s2c.bin") else {
+            return;
+        };
+        let body = bodies_of(&buf, 30501).remove(0);
+        // Обрезанное тело.
+        assert!(parse(30501, &body[..body.len() - 1], Some(0x0006da45)).is_none());
+        // Тело с лишним байтом.
+        let mut longer = body.clone();
+        longer.push(0);
+        assert!(parse(30501, &longer, Some(0x0006da45)).is_none());
+        // Ненулевое первое поле.
+        let mut head = body.clone();
+        head[3] = 1;
+        assert!(parse(30501, &head, Some(0x0006da45)).is_none());
+        // Чужой ID сессии.
+        assert!(parse(30501, &body, Some(0x00093dea)).is_none());
+        // Неверное число записей.
+        let mut count = body.clone();
+        count[12] = 99;
+        assert!(parse(30501, &count, Some(0x0006da45)).is_none());
+        // Длина нагрузки, которой не встречалось: 5 байт вместо 4 или 8.
+        let mut len = body.clone();
+        len[17] = 5;
+        assert!(parse(30501, &len, Some(0x0006da45)).is_none());
+    }
+
+    /// Настоящий ответ типа 30504: заголовок и хвост.
+    ///
+    /// Заголовок доказан на всех 40 экземплярах типа: 37 в основной
+    /// записи и 3 в эталоне.
+    #[test]
+    fn object_reply_frame_is_proven() {
+        // Основная запись: 37 ответов.
+        let Some((s2c, _)) = main_capture() else {
+            return;
+        };
+        let bodies = bodies_of(&s2c, 30504);
+        assert_eq!(bodies.len(), 37, "в основной записи тридцать семь ответов 30504");
+        for body in &bodies {
+            let Some(Content::ObjectReply {
+                session,
+                blob_len,
+                ..
+            }) = parse(30504, body, Some(0x0009a16d))
+            else {
+                panic!("30504 должен разбираться");
+            };
+            assert_eq!(session, 0x0009a16d);
+            assert!(blob_len > 0);
+        }
+
+        // Эталон: 3 ответа, ID сессии 0006da45.
+        let Some(buf) = capture("examples/session/s2c.bin") else {
+            return;
+        };
+        let bodies = bodies_of(&buf, 30504);
+        assert_eq!(bodies.len(), 3, "в эталоне три ответа 30504");
+        for body in &bodies {
+            let Some(Content::ObjectReply {
+                session,
+                blob_len,
+                ..
+            }) = parse(30504, body, Some(0x0006da45))
+            else {
+                panic!("30504 должен разбираться");
+            };
+            assert_eq!(session, 0x0006da45);
+            assert!(blob_len > 0);
+        }
+    }
+
+    /// Чужое тело типа 30504 не принимается.
+    #[test]
+    fn object_reply_rejects_foreign_bodies() {
+        let Some(buf) = capture("examples/session/s2c.bin") else {
+            return;
+        };
+        let body = bodies_of(&buf, 30504).remove(0);
+        // Обрезанное тело.
+        assert!(parse(30504, &body[..body.len() - 1], Some(0x0006da45)).is_none());
+        // Ненулевое первое поле.
+        let mut head = body.clone();
+        head[3] = 1;
+        assert!(parse(30504, &head, Some(0x0006da45)).is_none());
+        // Байт на месте 8 не равен единице.
+        let mut flag = body.clone();
+        flag[8] = 2;
+        assert!(parse(30504, &flag, Some(0x0006da45)).is_none());
+        // Чужой маркер группы.
+        let mut marker = body.clone();
+        marker[10] = 0x61;
+        assert!(parse(30504, &marker, Some(0x0006da45)).is_none());
+        // Чужой ID сессии.
+        assert!(parse(30504, &body, Some(0x00093dea)).is_none());
+        // Байт на месте 17 не равен 5.
+        let mut kind = body.clone();
+        kind[17] = 6;
+        assert!(parse(30504, &kind, Some(0x0006da45)).is_none());
+        // Ненулевой последний `u32` маркера хвоста.
+        let mut tail = body.clone();
+        let n = tail.len();
+        tail[n - 5] = 0x81;
+        assert!(parse(30504, &tail, Some(0x0006da45)).is_none());
+    }
+
+    /// Доказанная связь: ID запроса 30503 равен ID ответа 30504.
+    ///
+    /// В основной записи совпало 37 из 37, в эталоне — 3 из 3, порядок
+    /// тот же.
+    #[test]
+    fn object_query_id_matches_reply_id() {
+        // Основная запись: 37 запросов и 37 ответов.
+        let Some((s2c, c2s)) = main_capture() else {
+            return;
+        };
+        let queries: Vec<u32> = bodies_of(&c2s, 30503)
+            .iter()
+            .filter_map(|b| match parse(30503, b, None) {
+                Some(Content::ObjectQuery { id, .. }) => Some(id),
+                _ => None,
+            })
+            .collect();
+        let replies: Vec<u32> = bodies_of(&s2c, 30504)
+            .iter()
+            .filter_map(|b| match parse(30504, b, Some(0x0009a16d)) {
+                Some(Content::ObjectReply { id, .. }) => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(queries.len(), 37, "в основной записи тридцать семь запросов 30503");
+        assert_eq!(queries.len(), replies.len());
+        for (i, (q, r)) in queries.iter().zip(replies.iter()).enumerate() {
+            assert_eq!(q, r, "пара {i}: ID запроса и ответа");
+        }
+
+        // Эталон: 3 запроса и 3 ответа.
+        let Some(s2c) = capture("examples/session/s2c.bin") else {
+            return;
+        };
+        let Some(c2s) = capture("examples/session/c2s.bin") else {
+            return;
+        };
+        let queries: Vec<u32> = bodies_of(&c2s, 30503)
+            .iter()
+            .filter_map(|b| match parse(30503, b, None) {
+                Some(Content::ObjectQuery { id, .. }) => Some(id),
+                _ => None,
+            })
+            .collect();
+        let replies: Vec<u32> = bodies_of(&s2c, 30504)
+            .iter()
+            .filter_map(|b| match parse(30504, b, Some(0x0006da45)) {
+                Some(Content::ObjectReply { id, .. }) => Some(id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(queries.len(), 3, "в эталоне три запроса 30503");
+        assert_eq!(queries, replies);
     }
 
     #[test]
