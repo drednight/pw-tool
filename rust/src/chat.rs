@@ -32,6 +32,23 @@ pub const HEADER: [&str; 8] = [
     "смещение",
 ];
 
+/// Секунды от начала сетевого захвата → `чч:мм:сс.мсс` для показа.
+/// Исходное числовое значение в CSV не меняется.
+pub fn format_capture_time(value: &str) -> String {
+    let Ok(seconds) = value.trim().parse::<f64>() else {
+        return value.to_string();
+    };
+    if !seconds.is_finite() || seconds < 0.0 {
+        return value.to_string();
+    }
+    let millis = (seconds * 1000.0).round() as u64;
+    let hours = millis / 3_600_000;
+    let minutes = (millis / 60_000) % 60;
+    let secs = (millis / 1000) % 60;
+    let ms = millis % 1000;
+    format!("{:02}:{:02}:{:02}.{:03}", hours, minutes, secs, ms)
+}
+
 /// Заголовок старых отчётов, где «канал» на самом деле был набором смайлов.
 const LEGACY_HEADER: [&str; 7] = ["время", "тип", "канал", "id", "автор", "текст", "смещение"];
 
@@ -289,7 +306,7 @@ impl Log {
             .filter_map(|i| self.messages.get(*i))
             .map(|m| {
                 vec![
-                    m.time.clone(),
+                    format_capture_time(&m.time),
                     m.kind.clone(),
                     channel_label(&m.kind, &m.channel, aliases),
                     set_label(&m.emotion),
@@ -788,6 +805,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn capture_time_is_displayed_as_elapsed_hms_without_changing_raw_value() {
+        assert_eq!(format_capture_time("412.006"), "00:06:52.006");
+        assert_eq!(format_capture_time("1291.409"), "00:21:31.409");
+        assert_eq!(format_capture_time("86400.001"), "24:00:00.001");
+        assert_eq!(format_capture_time(""), "");
+        assert_eq!(format_capture_time("not-a-time"), "not-a-time");
+        assert_eq!(format_capture_time("-1"), "-1");
+    }
+
+    #[test]
     fn world_channel_is_confirmed_and_unknown_codes_stay_unknown() {
         let aliases = default_aliases();
         assert_eq!(
@@ -928,6 +955,8 @@ mod tests {
     fn embedded_face_table_matches_client_files() {
         let faces = default_faces();
         assert_eq!(faces.len(), 533, "ожидалось 533 смайла из Emotions0..11");
+        let mut total_frames = 0u32;
+        let mut by_set: BTreeMap<u32, Vec<&Face>> = BTreeMap::new();
         for f in &faces {
             assert!(
                 !f.name.trim().is_empty(),
@@ -936,7 +965,24 @@ mod tests {
                 f.index
             );
             assert!(f.source.contains(&format!("Emotions{}.txt", f.set)));
+            let count = f.frames.parse::<u32>().expect("число кадров — число");
+            assert!(count > 0, "у смайла {}:{} есть кадры", f.set, f.index);
+            total_frames += count;
+            by_set.entry(f.set).or_default().push(f);
         }
+        for (set, entries) in &mut by_set {
+            entries.sort_by_key(|f| f.index);
+            let mut next_frame = 0u32;
+            for face in entries {
+                let start = face.frame.parse::<u32>().expect("начальный кадр — число");
+                let count = face.frames.parse::<u32>().expect("число кадров — число");
+                assert_eq!(start, next_frame, "кадры набора {} идут подряд", set);
+                next_frame += count;
+            }
+        }
+        assert_eq!(total_frames, 3342, "общее число кадров из каталога");
+        assert_eq!(find_face(0, 1, &faces).unwrap().frame, "4");
+        assert_eq!(find_face(0, 1, &faces).unwrap().frames, "2");
         // Числа подтверждены на записи 2026-12-03_16-18-06.
         let byaka = find_face(2, 32, &faces).expect("2:32 должен быть в таблице");
         assert_eq!(byaka.name, "Бяка");
