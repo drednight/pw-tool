@@ -1,0 +1,11 @@
+[package]
+name = "eframe"
+version = "0.37.0"
+edition = "2021"
+description = "Заглушка egui/eframe для проверки типов без графики (только для сборки в CI-песочнице)"
+
+[lib]
+name = "eframe"
+path = "src/lib.rs"
+
+[dependencies]

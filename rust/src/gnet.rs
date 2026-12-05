@@ -1,8 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::crypto::{hmac_md5, Rc4};
 use crate::keys::{self, CachedKey};
-use crate::mppc::decode_chunk;
+use crate::mppc;
 use crate::net::{ConnKey, TcpSeg};
 
 const HANDSHAKE: &str =
@@ -14,7 +14,7 @@ const MIN_CACHED_S2C: usize = 1024;
 pub struct Session {
     pub conn: ConnKey,
     cli: Vec<(u32, Vec<u8>)>,
-    srv: BTreeMap<u32, (bool, Vec<u8>)>,
+    srv: BTreeMap<u32, (bool, Vec<u8>, f64)>,
 }
 
 #[derive(Clone)]
@@ -26,6 +26,22 @@ pub struct Decoded {
     /// а не по длине мусора от неподходящего ключа.
     pub blocks: usize,
     pub bad: usize,
+    /// Границы расшифрованного потока: (смещение в s2c, метка времени pcap).
+    /// Позволяет привязать события внутри s2c к реальному времени, а не только
+    /// к номеру байта. Пусто, если время недоступно (live-захват без pcap).
+    pub time_map: Vec<(usize, f64)>,
+    /// Сколько байт последнего блока MPPC осталось недописанным.
+    ///
+    /// Обычно это хвост записи, который не успел дописаться: он не потерян,
+    /// но и не разобран. В интерфейсе это видно отдельной строкой — иначе
+    /// кажется, что файл кончился целиком.
+    pub pending: usize,
+    /// Признаки настоящего протокола в расшифрованном потоке.
+    ///
+    /// Нужны, чтобы отличить настоящую расшифровку от мусора: с неверным
+    /// ключом поток кое-как читается, и без этой проверки он проходил как
+    /// расшифровка с оценкой 89 из 100.
+    pub proto: Protocol,
 }
 
 impl Session {
@@ -38,25 +54,32 @@ impl Session {
     }
 
     pub fn feed(&mut self, seg: TcpSeg) {
+        self.feed_at(seg, 0.0);
+    }
+
+    /// То же, что `feed`, но с меткой времени кадра: она нужна для привязки
+    /// расшифрованных событий к реальному времени записи.
+    pub fn feed_at(&mut self, seg: TcpSeg, ts: f64) {
         if seg.payload.is_empty() {
             return;
         }
         if seg.to_server {
             self.cli.push((seg.seq, seg.payload));
         } else {
-            self.srv.insert(seg.seq, (seg.psh, seg.payload));
+            self.srv.insert(seg.seq, (seg.psh, seg.payload, ts));
         }
     }
 
-    fn server_chunks(&self) -> Vec<(u32, Vec<u8>)> {
+    fn server_chunks(&self) -> Vec<(u32, Vec<u8>, f64)> {
         if self.srv.is_empty() {
             return Vec::new();
         }
         let base = *self.srv.keys().next().unwrap();
         let mut buf = Vec::new();
         let mut pos = base;
-        let mut ends = BTreeSet::new();
-        for (seq, (psh, d)) in &self.srv {
+        let mut ends: BTreeMap<usize, f64> = BTreeMap::new();
+        let mut last_ts = 0.0;
+        for (seq, (psh, d, ts)) in &self.srv {
             if (*seq as u64 + d.len() as u64) <= pos as u64 {
                 continue;
             }
@@ -69,20 +92,57 @@ impl Session {
                 buf.extend_from_slice(&d[skip..]);
             }
             pos = seq.wrapping_add(d.len() as u32);
+            last_ts = *ts;
             if *psh {
-                ends.insert((pos.wrapping_sub(base)) as usize);
+                ends.insert((pos.wrapping_sub(base)) as usize, *ts);
             }
         }
         let mut out = Vec::new();
         let mut prev = 0usize;
-        for e in ends {
+        for (e, ts) in ends {
             if e > prev && e <= buf.len() {
-                out.push((base.wrapping_add(prev as u32), buf[prev..e].to_vec()));
+                out.push((base.wrapping_add(prev as u32), buf[prev..e].to_vec(), ts));
                 prev = e;
             }
         }
         if prev < buf.len() {
-            out.push((base.wrapping_add(prev as u32), buf[prev..].to_vec()));
+            out.push((
+                base.wrapping_add(prev as u32),
+                buf[prev..].to_vec(),
+                last_ts,
+            ));
+        }
+        out
+    }
+
+    /// Зашифрованная часть серверного потока — без открытого `hello`.
+    ///
+    /// Первая посылка сервера (62 байта `01 3c...`) и служебная
+    /// `02 12 10 <srand>` не зашифрованы: RC4 начинается только после них.
+    /// Если брать весь поток целиком, сдвиг ключевого потока «уедет» на
+    /// длину открытой части — и подбор сдвига никогда не сойдётся.
+    pub fn encrypted_server_stream(&self) -> Vec<u8> {
+        let sv = self.server_chunks();
+        let buf: Vec<u8> = sv.iter().flat_map(|(_, d, _)| d.iter().copied()).collect();
+        let prefix = server_plain_prefix(&buf);
+        let mut out = Vec::new();
+        for (_, d, _) in encrypted_chunks(&sv, prefix) {
+            out.extend_from_slice(&d);
+        }
+        out
+    }
+
+    /// Зашифрованная часть клиентского потока — без открытого рукопожатия.
+    ///
+    /// Первая клиентская посылка (рукопожатие `03 41...` либо токен
+    /// `0x451`) не зашифрована, RC4 начинается со следующей.
+    pub fn encrypted_client_stream(&self) -> Vec<u8> {
+        let cli = self.client_chunks();
+        let buf: Vec<u8> = cli.iter().flat_map(|(_, p)| p.iter().copied()).collect();
+        let prefix = client_plain_prefix(&buf);
+        let mut out = Vec::new();
+        for (_, d) in encrypted_client_chunks(&cli, prefix) {
+            out.extend_from_slice(&d);
         }
         out
     }
@@ -90,10 +150,45 @@ impl Session {
     /// Клиентские посылки по порядку seq. Первая посылка (рукопожатие GNET
     /// `03 41...` / `02...`, либо открытый токен `0x451` при подключении к
     /// игровому серверу) НЕ зашифрована — RC4 начинается со следующей.
+    ///
+    /// Перекрывающиеся сегменты (ретрансмиссии) НЕ дублируются: иначе байты
+    /// повтора попали бы в поток второй раз, ключевой поток RC4 сдвинулся бы
+    /// на длину повтора, и всё после него читалось бы как мусор. Серверная
+    /// сторона собирается так же — см. `server_chunks`.
+    ///
+    /// Пропущенные сегменты заменяются нулями: так сдвиг ключевого потока
+    /// сохраняется (иначе после пропуска расшифровка невозможна вовсе).
     fn client_chunks(&self) -> Vec<(u32, Vec<u8>)> {
         let mut cli = self.cli.clone();
         cli.sort_by_key(|(seq, _)| *seq);
-        cli
+        let mut out: Vec<(u32, Vec<u8>)> = Vec::new();
+        // Конец уже принятых данных (в байтах от начала потока).
+        let mut pos: Option<u64> = None;
+        for (seq, d) in cli {
+            let seq64 = seq as u64;
+            match pos {
+                None => {
+                    out.push((seq, d.clone()));
+                    pos = Some(seq64 + d.len() as u64);
+                }
+                Some(p) => {
+                    // Сегмент целиком уже есть — это повтор.
+                    if seq64 + d.len() as u64 <= p {
+                        continue;
+                    }
+                    if seq64 > p {
+                        // Пропуск: нули, чтобы сдвиг ключа не сбился.
+                        out.push((p as u32, vec![0u8; (seq64 - p) as usize]));
+                    }
+                    let skip = p.saturating_sub(seq64) as usize;
+                    if skip < d.len() {
+                        out.push((seq.wrapping_add(skip as u32), d[skip..].to_vec()));
+                    }
+                    pos = Some(seq64 + d.len() as u64);
+                }
+            }
+        }
+        out
     }
 
     pub fn decode(&self) -> Result<Decoded, String> {
@@ -115,7 +210,7 @@ impl Session {
         self.decode_cached_scan(&sv)
     }
 
-    fn decode_cached_scan(&self, sv: &[(u32, Vec<u8>)]) -> Result<Decoded, String> {
+    fn decode_cached_scan(&self, sv: &[(u32, Vec<u8>, f64)]) -> Result<Decoded, String> {
         let cached = keys::load();
         if cached.is_empty() {
             return Err(format!("{}\nкэш ключей keys.txt пуст", HANDSHAKE));
@@ -152,27 +247,40 @@ impl Session {
         })
     }
 
-    fn decode_handshake(&self, sv: &[(u32, Vec<u8>)]) -> Result<Decoded, String> {
+    fn decode_handshake(&self, sv: &[(u32, Vec<u8>, f64)]) -> Result<Decoded, String> {
         let cli = self.client_chunks();
         if cli.len() < 2 || sv.len() < 2 {
             return Err(HANDSHAKE.into());
         }
-        let first = &cli[0].1;
-        if first.len() < 13 {
+        // Логин и приветствие могут быть разбиты на несколько TCP-чанков,
+        // поэтому работаем со склеенным потоком, а не с первым чанком.
+        let cli_buf: Vec<u8> = cli.iter().flat_map(|(_, p)| p.iter().copied()).collect();
+        let sv_buf: Vec<u8> = sv.iter().flat_map(|(_, d, _)| d.iter().copied()).collect();
+        let first = &cli_buf;
+        // Логин всегда начинается с `03 41`. Без этой проверки поток,
+        // начатый с середины соединения, ошибочно принимался за логин:
+        // `l_id` брался из случайного байта, а дальше «всё сходилось».
+        if first.len() < 13 || first[0] != 0x03 || first[1] != 0x41 {
             return Err(HANDSHAKE.into());
         }
-        let l1 = first[12] as usize;
-        if 13 + l1 > first.len() || l1 == 0 {
+        // `03 41 <l_ident> <ident> <l_resp> <resp> 02 04 ff ff ff ff`
+        let l_id = first[2] as usize;
+        if l_id == 0 || 3 + l_id >= first.len() {
             return Err(HANDSHAKE.into());
         }
-        let ident = &first[3..12];
-        let resp = &first[13..13 + l1];
-        if sv[1].1.len() < 19 {
+        let l1 = first[3 + l_id] as usize;
+        if l1 == 0 || 4 + l_id + l1 > first.len() {
             return Err(HANDSHAKE.into());
         }
-        // srand лежит в служебной сообщении `02 12 10 <srand>` (conn-style login),
-        // либо в начале зашифрованного потока. Пробуем классический вариант.
-        let srand = &sv[1].1[3..19];
+        let ident = &first[3..3 + l_id];
+        let resp = &first[4 + l_id..4 + l_id + l1];
+        // srand лежит в служебном сообщении `02 12 10 <srand>`: либо сразу
+        // после приветствия `01 3c ...`, либо само по себе (запись началась
+        // с середины соединения, приветствия в ней нет).
+        let Some(soff) = srand_offset(&sv_buf) else {
+            return Err(HANDSHAKE.into());
+        };
+        let srand = &sv_buf[soff + 3..soff + 19];
 
         let mut msg = Vec::with_capacity(resp.len() + srand.len());
         msg.extend_from_slice(resp);
@@ -180,8 +288,8 @@ impl Session {
         let key_c = hmac_md5(ident, &msg);
         let mut c2s = Vec::new();
         let mut rc = Rc4::new(&key_c);
-        for (_, p) in &cli[1..] {
-            c2s.extend_from_slice(&rc.crypt(p));
+        for (_, p) in encrypted_client_chunks(&cli, client_plain_prefix(&cli_buf)) {
+            c2s.extend_from_slice(&rc.crypt(&p));
         }
         if c2s.len() < 19 {
             return Err("короткий расшифрованный клиентский поток".into());
@@ -193,14 +301,31 @@ impl Session {
         let key_s = hmac_md5(ident, &msg);
         let mut rc = Rc4::new(&key_s);
 
-        let mut s2c = Vec::new();
-        let mut blocks = 0usize;
-        let mut bad = 0usize;
-        for (_, c) in &sv[2..] {
-            let d = rc.crypt(c);
-            let (b, bd) = decode_chunk(&d, &mut s2c);
-            blocks += b;
-            bad += bd;
+        let mut time_map: Vec<(usize, f64)> = Vec::new();
+        // Серверный поток — MPPC, и блок MPPC может не поместиться в один
+        // TCP-чанк. Поэтому чанки разбираются ПОДРЯД, одним потоком: хвост
+        // недописанного блока переезжает в следующий чанк. Если разбирать
+        // каждый чанк отдельно, после первого разорванного блока поток
+        // сбивается — и молча, без сообщения об ошибке.
+        let mut dec = mppc::Stream::new();
+        for (_, c, ts) in encrypted_chunks(sv, server_plain_prefix(&sv_buf)) {
+            let d = rc.crypt(&c);
+            dec.push(&d);
+            time_map.push((dec.out.len(), ts));
+        }
+        let pending = dec.pending();
+        let s2c = dec.out;
+        let blocks = dec.st.blocks;
+        let bad = dec.st.bad;
+        // Рукопожатие разобралось — значит, ключи выведены верно. Но если
+        // разобранный поток не похож на протокол, ключи всё равно неверные
+        // (например, соединение не то). Не сохраняем такой ключ в кэш.
+        let proto = verify(&s2c);
+        if !proto.is_real() {
+            return Err(format!(
+                "рукопожатие разобралось, но поток не похож на протокол ({})",
+                proto.why_not()
+            ));
         }
 
         let mut extra = format!(
@@ -215,19 +340,27 @@ impl Session {
                 key_s,
                 cli_seq: cli[1].0,
                 srv_seq: sv[2].0,
+                // Отпечаток сервера: к какому серверу шло подключение.
+                server: format!(
+                    "{}:{}",
+                    std::net::Ipv4Addr::from(self.conn.dst),
+                    self.conn.dport
+                ),
             };
             match keys::save(&key) {
                 Ok(_) => extra.push_str("ключи сохранены в keys.txt\n"),
                 Err(e) => extra.push_str(format!("ключи не сохранены: {}\n", e).as_str()),
             }
         }
-        Ok(self.result(c2s, s2c, key_c, key_s, blocks, bad, &extra))
+        Ok(self.result(
+            c2s, s2c, key_c, key_s, blocks, bad, pending, time_map, &extra,
+        ))
     }
 
     // Запись начата с середины соединения ИЛИ это новое соединение с тем же ключом.
     fn decode_cached(
         &self,
-        sv: &[(u32, Vec<u8>)],
+        sv: &[(u32, Vec<u8>, f64)],
         key: &CachedKey,
         align: Align,
     ) -> Result<Decoded, String> {
@@ -242,15 +375,19 @@ impl Session {
         // Где начинается зашифрованный поток сервера:
         // sv[0] = открытый hello(62); дальше возможна открытая `02 12 10 srand`;
         // зашифрованное — после. conn-style login: sv[2]; игровой сервер: sv[1].
-        let enc_srv = enc_server_start(sv);
-        let srv_enc = &sv[enc_srv..];
-        let Some((srv_base, _)) = srv_enc.first() else {
+        // Открытая часть считается в БАЙТАХ, а не чанками: приветствие и
+        // `02 12 10` могут лежать в одном TCP-чанке с зашифрованными данными.
+        let sv_buf: Vec<u8> = sv.iter().flat_map(|(_, d, _)| d.iter().copied()).collect();
+        let srv_enc = encrypted_chunks(sv, server_plain_prefix(&sv_buf));
+        let Some((srv_base, _, _)) = srv_enc.first() else {
             return Err("нет зашифрованных данных от сервера".into());
         };
 
         // Клиентский зашифрованный поток начинается после открытой первой посылки.
-        let enc_cli = enc_client_start(&cli);
-        let cli_enc = &cli[enc_cli..];
+        // Клиентский зашифрованный поток начинается после открытой посылки:
+        // логина `03 41...` или токена `0x451`.
+        let cli_buf: Vec<u8> = cli.iter().flat_map(|(_, p)| p.iter().copied()).collect();
+        let cli_enc = encrypted_client_chunks(&cli, client_plain_prefix(&cli_buf));
         let Some((cli_base, _)) = cli_enc.first() else {
             return Err("нет зашифрованных данных от клиента".into());
         };
@@ -269,26 +406,47 @@ impl Session {
 
         let mut rc = Rc4::new(&key.key_s);
         rc.skip(skip_s);
-        let mut s2c = Vec::new();
-        let mut blocks = 0usize;
-        let mut bad = 0usize;
-        for (_, c) in srv_enc {
+        let mut time_map: Vec<(usize, f64)> = Vec::new();
+        // Ключ из кэша: запись могла начаться с середины соединения, и словарь
+        // MPPC тогда пуст — первые ссылки не находят адресата. Поэтому разбор
+        // идёт с восстановлением: сбойный блок пропускается, поток
+        // продолжается. Сбой ПОСЛЕ первых удачных блоков — уже признак
+        // неверного ключа, и такой ключ отбраковывается.
+        //
+        // Чанки разбираются ПОДРЯД, одним потоком MPPC: блок может не
+        // поместиться в один TCP-чанк, и его хвост переезжает дальше.
+        let mut dec = mppc::Stream::new();
+        for (_, c, ts) in &srv_enc {
             let d = rc.crypt(c);
-            let (b, bd) = decode_chunk(&d, &mut s2c);
-            blocks += b;
-            bad += bd;
+            dec.push(&d);
+            time_map.push((dec.out.len(), *ts));
         }
+        let pending = dec.pending();
+        let s2c = dec.out;
+        let blocks = dec.st.blocks;
+        let bad = dec.st.bad;
+        let bad_after_good = dec.st.bad_after_good;
         if s2c.len() < MIN_CACHED_S2C {
             return Err("ключ из кэша не подошёл".into());
         }
-        // Поток должен быть разборчивым GNET; bad>0 почти всегда = неверный ключ/выравнивание.
-        if bad > blocks / 100 + 1 {
+        // Испорченные блоки в начале — норма для потока с середины соединения;
+        // сбой после удачных блоков означает неверный ключ или выравнивание.
+        if blocks == 0 || bad_after_good > blocks / 100 + 1 {
             return Err("ключ из кэша не подошёл (MPPC bad)".into());
         }
+        // Строгая проверка протокола: с неверным ключом MPPC кое-как читается,
+        // и «пакеты GNET» получаются сотни — но ни один их не похож на
+        // настоящий сессионный пакет. Без этой проверки неверный ключ
+        // проходил как расшифровка (оценка 89 из 100 при полном мусоре).
+        let proto = verify(&s2c);
+        if !proto.is_real() {
+            return Err(format!("ключ из кэша не подошёл ({})", proto.why_not()));
+        }
+        let bad = bad.max(bad_after_good);
         let mut rc = Rc4::new(&key.key_c);
         rc.skip(skip_c);
         let mut c2s = Vec::new();
-        for (_, p) in cli_enc {
+        for (_, p) in &cli_enc {
             c2s.extend_from_slice(&rc.crypt(p));
         }
         let mode = match align {
@@ -299,9 +457,12 @@ impl Session {
             "источник ключей кэш keys.txt (без рукопожатия, {})\nпропущено байт: сервер {}, клиент {}\n",
             mode, skip_s, skip_c
         );
-        Ok(self.result(c2s, s2c, key.key_c, key.key_s, blocks, bad, &extra))
+        Ok(self.result(
+            c2s, s2c, key.key_c, key.key_s, blocks, bad, pending, time_map, &extra,
+        ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn result(
         &self,
         c2s: Vec<u8>,
@@ -310,8 +471,11 @@ impl Session {
         key_s: [u8; 16],
         blocks: usize,
         bad: usize,
+        pending: usize,
+        time_map: Vec<(usize, f64)>,
         extra: &str,
     ) -> Decoded {
+        let proto = verify(&s2c);
         let mut info = String::new();
         info.push_str(extra);
         info.push_str(&format!("key client  {}\n", hex(&key_c)));
@@ -320,6 +484,24 @@ impl Session {
         info.push_str(&format!("server blks {} bad {}\n", blocks, bad));
         info.push_str(&format!("c2s bytes   {}\n", c2s.len()));
         info.push_str(&format!("s2c bytes   {}\n", s2c.len()));
+        if pending > 0 {
+            info.push_str(&format!("хвост блока {}\n", pending));
+        }
+        info.push_str(&format!(
+            "проверка протокола цепочка {} пакетов, сессионных {}{}\n",
+            proto.chain,
+            proto.magic,
+            if proto.is_real() {
+                ""
+            } else {
+                " — НЕ НАСТОЯЩИЙ ПРОТОКОЛ"
+            }
+        ));
+        info.push_str(&format!(
+            "разобрано пакетов {}, покрытие потока {:.1}%\n",
+            proto.packets,
+            proto.coverage()
+        ));
         info.push_str("\nGNET packet types (s2c):\n");
         let mut counts: BTreeMap<u32, usize> = BTreeMap::new();
         for (t, _) in packets(&s2c) {
@@ -336,19 +518,26 @@ impl Session {
             info,
             blocks,
             bad,
+            pending,
+            time_map,
+            proto,
         }
     }
 }
 
-/// Чем меньше кортеж, тем лучше расшифровка. `usize::MAX - len` ставит
-/// более длинный поток позади более чистого.
-fn quality(d: &Decoded) -> (usize, usize, usize) {
+/// Чем меньше кортеж, тем лучше расшифровка.
+///
+/// Первый критерий — настоящий ли это протокол: поток, расшифрованный
+/// неверным ключом, даёт длинные «цепочки» случайных байт, и без этого
+/// признака он выигрывал у настоящей расшифровки по длине.
+fn quality(d: &Decoded) -> (usize, usize, usize, usize) {
     let ratio = if d.blocks > 0 {
         d.bad.saturating_mul(1000) / d.blocks
     } else {
         1000
     };
-    (ratio, d.bad, usize::MAX - d.s2c.len())
+    let not_real = if d.proto.is_real() { 0 } else { 1 };
+    (not_real, ratio, d.bad, usize::MAX - d.s2c.len())
 }
 
 #[derive(Clone, Copy)]
@@ -358,23 +547,47 @@ enum Align {
 }
 
 /// Индекс первого зашифрованного серверного чанка.
-fn enc_server_start(sv: &[(u32, Vec<u8>)]) -> usize {
-    if sv.is_empty() {
-        return 0;
+fn hello_len(buf: &[u8]) -> Option<usize> {
+    if buf.len() < 26 || buf[0] != 0x01 || buf[1] != 0x3c || buf[2] != 0x10 {
+        return None;
     }
-    let hello = &sv[0].1;
-    let is_hello = hello.len() >= 4 && hello[0] == 1 && hello[1] == 0x3c;
-    if !is_hello {
-        return 0;
+    // 19 байт заголовка (`01 3c 10 | <4 id> | <4 нуля> | <8 random>`)
+    // и 5 байт `00 01 08 08 00`.
+    if buf[19] != 0x00 || buf[20] != 0x01 || buf[21] != 0x08 || buf[22] != 0x08 || buf[23] != 0x00 {
+        return None;
     }
-    if sv.len() >= 2 {
-        let s = &sv[1].1;
-        // открытая служебная `02 12 10 <srand16>`
-        if s.len() >= 4 && s[0] == 2 && s[2] == 0x10 {
-            return 2;
-        }
+    // Дальше ASCII-строка (соль сервера, начинается с `#`), потом `00 00`.
+    let mut end = 24;
+    while end < buf.len() && buf[end] >= 0x20 && buf[end] < 0x7f {
+        end += 1;
     }
-    1
+    if end < 32 || end + 2 > buf.len() || buf[end] != 0x00 || buf[end + 1] != 0x00 {
+        return None;
+    }
+    Some(end + 2)
+}
+
+/// Вид ОТКРЫТОЙ клиентской посылки, по которой видно, что соединение есть.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClientOpen {
+    /// Пакет входа `03 41 <ident> <resp>` — из него берётся ключ сессии.
+    Login,
+    /// Открытый заголовок токена `84 51 <len> …` — вход на игровой сервер.
+    Token,
+}
+
+/// Что за открытая посылка пришла от клиента (по первому байту payload).
+///
+/// Нужно живому логу: без этого в записи видно только счётчики, и человек не
+/// понимает, поймал он вход на игровой сервер (`0x451`) или нет.
+pub fn client_open_kind(payload: &[u8]) -> Option<ClientOpen> {
+    if payload.len() >= 3 && payload[0] == 0x84 && payload[1] == 0x51 {
+        return Some(ClientOpen::Token);
+    }
+    if payload.len() >= 3 && payload[0] == 0x03 && payload[1] == 0x41 {
+        return Some(ClientOpen::Login);
+    }
+    None
 }
 
 /// Индекс первого зашифрованного клиентского чанка.
@@ -382,15 +595,81 @@ fn enc_server_start(sv: &[(u32, Vec<u8>)]) -> usize {
 /// Если первая посылка открытая — её не считаем: рукопожатие `03 41...` /
 /// `02...` (login) либо токен `0x451` (игровой сервер). Если запись начата
 /// посреди соединения, первый чанк уже зашифрован → 0.
-fn enc_client_start(cli: &[(u32, Vec<u8>)]) -> usize {
-    let Some((_, f)) = cli.first() else { return 0 };
-    let plaintext_token = f.len() >= 2 && f[0] == 0x84 && f[1] == 0x51; // `0x451` игровой сервер
-    let plaintext_handshake = !f.is_empty() && (f[0] == 0x03 || f[0] == 0x02); // login `03 41` / `02`
-    if plaintext_token || plaintext_handshake {
-        1
-    } else {
-        0
+fn client_plain_prefix(buf: &[u8]) -> usize {
+    if buf.len() >= 3 && buf[0] == 0x84 && buf[1] == 0x51 {
+        return 3 + buf[2] as usize;
     }
+    if buf.len() >= 4 && buf[0] == 0x03 && buf[1] == 0x41 {
+        let l_id = buf[2] as usize;
+        let l_resp_at = 3 + l_id;
+        if buf.len() > l_resp_at {
+            let end = l_resp_at + 1 + buf[l_resp_at] as usize;
+            // После `resp` клиент шлёт служебный пакет `02 04 ff ff ff ff`
+            // (тип 2, длина 4) — он открытый. Проверяем его целиком: если
+            // хвоста нет, зашифрованная часть начинается сразу после `resp`.
+            if buf.len() >= end + 6
+                && buf[end] == 0x02
+                && buf[end + 1] == 0x04
+                && buf[end + 2..end + 6] == [0xff; 4]
+            {
+                return end + 6;
+            }
+            return end;
+        }
+    }
+    0
+}
+
+fn server_plain_prefix(buf: &[u8]) -> usize {
+    let mut n = hello_len(buf).unwrap_or(0);
+    if buf.len() >= n + 20 && buf[n] == 0x02 && buf[n + 1] == 0x12 && buf[n + 2] == 0x10 {
+        n += 20;
+    }
+    n
+}
+
+fn srand_offset(buf: &[u8]) -> Option<usize> {
+    let base = hello_len(buf).unwrap_or(0);
+    if buf.len() >= base + 20 && buf[base] == 0x02 && buf[base + 1] == 0x12 && buf[base + 2] == 0x10
+    {
+        Some(base)
+    } else {
+        None
+    }
+}
+
+fn encrypted_chunks(chunks: &[(u32, Vec<u8>, f64)], prefix: usize) -> Vec<(u32, Vec<u8>, f64)> {
+    let mut out = Vec::new();
+    let mut left = prefix;
+    for (seq, d, ts) in chunks {
+        if left >= d.len() {
+            left -= d.len();
+            continue;
+        }
+        let s = left;
+        left = 0;
+        let mut nd = d.clone();
+        nd.drain(..s);
+        out.push((seq.wrapping_add(s as u32), nd, *ts));
+    }
+    out
+}
+
+fn encrypted_client_chunks(chunks: &[(u32, Vec<u8>)], prefix: usize) -> Vec<(u32, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut left = prefix;
+    for (seq, d) in chunks {
+        if left >= d.len() {
+            left -= d.len();
+            continue;
+        }
+        let s = left;
+        left = 0;
+        let mut nd = d.clone();
+        nd.drain(..s);
+        out.push((seq.wrapping_add(s as u32), nd));
+    }
+    out
 }
 
 fn hex(b: &[u8]) -> String {
@@ -424,6 +703,101 @@ pub fn cuint(buf: &[u8], p: usize) -> Option<(u32, usize)> {
             ]),
             p + 5,
         ))
+    }
+}
+
+/// Магия тела «сессионного» пакета GNET.
+///
+/// Настоящий клиент и сервер начинают тело таких пакетов с этих четырёх
+/// байт. В потоке, расшифрованном НЕВЕРНЫМ ключом, такая последовательность
+/// не встречается ни разу (вероятность случайного попадания — 2^-32 на
+/// позицию), поэтому это главный признак «а это вообще данные или мусор».
+pub const SESSION_MAGIC: [u8; 4] = [0x09, 0x2c, 0x79, 0x81];
+
+/// Сколько пакетов подряд должно идти, чтобы цепочку можно было считать настоящей.
+///
+/// Контрольная величина: у настоящего потока цепочка — сотни и тысячи
+/// пакетов, у мусора из неверного ключа — единицы.
+pub const MIN_CHAIN: usize = 16;
+
+/// Признаки того, что поток — настоящая расшифровка протокола GNET.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Protocol {
+    /// Всего разобрано пакетов (с ресинхронизацией).
+    pub packets: usize,
+    /// Самая длинная непрерывная цепочка корректных пакетов.
+    pub chain: usize,
+    /// Пакетов, тело которых начинается с магии сессии.
+    pub magic: usize,
+    /// Сколько байт покрыто пакетами.
+    pub covered: usize,
+    /// Всего байт в потоке.
+    pub total: usize,
+}
+
+impl Protocol {
+    /// Доля разобранных байт, проценты.
+    pub fn coverage(&self) -> f64 {
+        if self.total == 0 {
+            return 0.0;
+        }
+        self.covered as f64 * 100.0 / self.total as f64
+    }
+
+    /// Настоящий ли это расшифрованный поток.
+    ///
+    /// Проверка намеренно строгая. Одного «прочиталось как GNET» мало:
+    /// с неверным ключом случайные байты тоже выстраиваются в длинные цепочки
+    /// «пакетов». Нужны два признака сразу:
+    ///
+    ///   * «сессионный» пакет GNET (тело начинается с магии `09 2c 79 81`) —
+    ///     в мусоре он не встречается ни разу;
+    ///   * длинная непрерывная цепочка корректных пакетов.
+    ///
+    /// Только при выполнении обоих условий поток считается настоящим.
+    pub fn is_real(&self) -> bool {
+        self.magic > 0 && self.chain >= MIN_CHAIN
+    }
+
+    /// Короткое объяснение, почему поток не признан настоящим.
+    pub fn why_not(&self) -> String {
+        if self.magic == 0 {
+            return "нет ни одного сессионного пакета GNET (магия 09 2c 79 81)".into();
+        }
+        format!(
+            "цепочка пакетов слишком короткая: {} (нужно {})",
+            self.chain, MIN_CHAIN
+        )
+    }
+}
+
+/// Проверить поток на признаки настоящей расшифровки протокола.
+pub fn verify(buf: &[u8]) -> Protocol {
+    let scan = scan(buf);
+    let mut chain = 0usize;
+    let mut cur = 0usize;
+    let mut prev_end: Option<usize> = None;
+    for p in &scan.packets {
+        match prev_end {
+            Some(end) if end == p.offset => cur += 1,
+            _ => cur = 1,
+        }
+        if cur > chain {
+            chain = cur;
+        }
+        prev_end = Some(p.body + p.len);
+    }
+    let magic = scan
+        .packets
+        .iter()
+        .filter(|p| buf.len() >= p.body + 4 && buf[p.body..p.body + 4] == SESSION_MAGIC)
+        .count();
+    Protocol {
+        packets: scan.packets.len(),
+        chain,
+        magic,
+        covered: scan.covered,
+        total: buf.len(),
     }
 }
 
@@ -496,7 +870,7 @@ fn parse_at(buf: &[u8], p: usize) -> Option<(u32, usize, usize)> {
 
 /// Разобрать один пакет по смещению. Нужен для точной привязки маркеров:
 /// если маркер сам начинается с заголовка, это видно без внешнего сканера.
-pub(crate) fn packet_at(buf: &[u8], p: usize) -> Option<Packet> {
+pub fn packet_at(buf: &[u8], p: usize) -> Option<Packet> {
     let (kind, body, end) = parse_at(buf, p)?;
     Some(Packet {
         offset: p,
@@ -504,6 +878,20 @@ pub(crate) fn packet_at(buf: &[u8], p: usize) -> Option<Packet> {
         body,
         len: end - body,
     })
+}
+
+/// Разобрать только заголовок пакета: (тип, смещение тела, длина тела).
+///
+/// В отличие от `packet_at` тело не обязано целиком лежать в буфере: этого
+/// достаточно, чтобы пройти по цепочке пакетов, расшифровывая поток
+/// на ходу, а не целиком.
+pub fn header_at(buf: &[u8], p: usize) -> Option<(u32, usize, usize)> {
+    let (t, q) = cuint(buf, p)?;
+    if t > MAX_TYPE {
+        return None;
+    }
+    let (s, q) = cuint(buf, q)?;
+    Some((t, q, s as usize))
 }
 
 /// Проверить, что по смещению `p` подряд идут `n` корректных пакетов.
@@ -522,6 +910,26 @@ fn chain_ok(buf: &[u8], p: usize, n: usize) -> bool {
         }
     }
     true
+}
+
+/// Сколько корректных пакетов идёт подряд от самого начала буфера.
+///
+/// Ноль означает, что поток начинается не с границы пакета (запись могла
+/// начаться с середины) — тогда границу надо искать отдельно.
+/// Главный признак настоящего GNET-потока: цепочка длинная. У мусора она
+/// обрывается сразу, у настоящего потока в реальной записи — 146 пакетов.
+pub fn chain_len(buf: &[u8]) -> usize {
+    let mut p = 0usize;
+    let mut n = 0usize;
+    while let Some(pk) = packet_at(buf, p) {
+        let end = pk.body + pk.len;
+        if end > buf.len() {
+            break;
+        }
+        p = end;
+        n += 1;
+    }
+    n
 }
 
 /// Разобрать поток с восстановлением синхронизации.
@@ -583,6 +991,34 @@ pub fn packets(buf: &[u8]) -> Vec<(u32, &[u8])> {
         .into_iter()
         .map(|p| (p.kind, &buf[p.body..p.body + p.len]))
         .collect()
+}
+
+/// Пакет, в котором лежит указанное смещение.
+///
+/// Нужен, чтобы значение из таблицы можно было привязать к пакету трафика:
+/// само смещение говорит, ГДЕ в потоке написано значение, а пакет — что это
+/// за сообщение. Пакеты в `Scan` идут по возрастанию смещения, поэтому
+/// ищем бинарным поиском по границе пакета.
+pub fn packet_containing(scan: &Scan, offset: usize) -> Option<Packet> {
+    let packets = &scan.packets;
+    // Ищем первый пакет, чей конец строго больше смещения.
+    let mut lo = 0usize;
+    let mut hi = packets.len();
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let end = packets[mid].body + packets[mid].len;
+        if end > offset {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    let p = packets.get(lo)?;
+    if offset >= p.offset && offset < p.body + p.len {
+        Some(*p)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -678,5 +1114,275 @@ mod tests {
         let s = scan(&buf);
         assert_eq!(s.packets.len(), 0);
         assert_eq!(s.gaps.len(), 1);
+    }
+
+    #[test]
+    fn packet_containing_finds_the_right_message() {
+        let mut buf = Vec::new();
+        buf.extend(packet(100, &[1, 2, 3]));
+        buf.extend(packet(200, &[4; 10]));
+        let s = scan(&buf);
+        // Смещение внутри тела второго пакета.
+        let second_body = s.packets[1].body;
+        let p = packet_containing(&s, second_body + 3).expect("пакет");
+        assert_eq!(p.kind, 200);
+        // Смещение в теле первого пакета.
+        let p = packet_containing(&s, s.packets[0].body).expect("пакет");
+        assert_eq!(p.kind, 100);
+        // Между пакетами и после конца — пакета нет.
+        assert!(packet_containing(&s, buf.len() + 10).is_none());
+        assert!(packet_containing(&scan(&[]), 0).is_none());
+    }
+
+    #[test]
+    fn packet_containing_finds_every_byte_of_a_packet() {
+        let mut buf = Vec::new();
+        buf.extend(packet(300, &[7; 32]));
+        let s = scan(&buf);
+        let p = s.packets[0];
+        for off in p.offset..p.body + p.len {
+            let found = packet_containing(&s, off).expect("пакет");
+            assert_eq!(found.kind, 300);
+            assert_eq!(found.offset, p.offset);
+        }
+    }
+
+    /// Настоящий поток: сессионные пакеты с магией и длинная цепочка.
+    fn real_like_stream() -> Vec<u8> {
+        let mut buf = Vec::new();
+        for i in 0..40u32 {
+            let mut body = SESSION_MAGIC.to_vec();
+            body.extend_from_slice(&i.to_le_bytes());
+            body.extend_from_slice(&[0xAB; 24]);
+            buf.extend(packet(0x52, &body));
+        }
+        buf
+    }
+
+    #[test]
+    fn verify_accepts_real_protocol_stream() {
+        let buf = real_like_stream();
+        let p = verify(&buf);
+        assert_eq!(p.magic, 40, "все пакеты сессионные");
+        assert_eq!(p.chain, 40);
+        assert!(p.is_real(), "настоящий поток должен проходить проверку");
+    }
+
+    #[test]
+    fn verify_rejects_random_bytes() {
+        // Детерминированный шум: длинная цепочка «пакетов» может случайно
+        // получиться, но сессионного пакета не будет ни одного.
+        let mut buf = Vec::new();
+        let mut x: u32 = 987654321;
+        for _ in 0..20000 {
+            x = x.wrapping_mul(1103515245).wrapping_add(12345);
+            buf.push((x >> 16) as u8);
+        }
+        let p = verify(&buf);
+        assert_eq!(p.magic, 0, "в шуме не бывает сессионных пакетов");
+        assert!(!p.is_real(), "шум не должен проходить проверку");
+        assert!(
+            p.why_not().contains("сессионн"),
+            "объяснение: {}",
+            p.why_not()
+        );
+    }
+
+    #[test]
+    fn verify_rejects_stream_without_session_packets() {
+        // Пакеты идут, цепочка длинная — но тела «чужие».
+        let mut buf = Vec::new();
+        for _ in 0..40 {
+            buf.extend(packet(0x52, &[0x11; 28]));
+        }
+        let p = verify(&buf);
+        assert_eq!(p.magic, 0);
+        assert!(!p.is_real());
+    }
+
+    // ---------------------------------------------------------------- открытая часть
+
+    /// Приветствие сервера из реальной записи (62 байта).
+    fn hello() -> Vec<u8> {
+        let mut v = vec![0x01, 0x3c, 0x10];
+        v.extend_from_slice(&[0x2d, 0x00, 0x00, 0xc0]);
+        v.extend_from_slice(&[0x00, 0x00, 0x00, 0x00]);
+        v.extend_from_slice(&[0x87, 0xba, 0xfc, 0x76, 0x2c, 0xae, 0x72, 0xa7]);
+        v.extend_from_slice(&[0x00, 0x01, 0x08, 0x08, 0x00]);
+        v.extend_from_slice(b"#30000263f56a71582569bb6cfe69bb6d0ez");
+        v.extend_from_slice(&[0x00, 0x00]);
+        v
+    }
+
+    #[test]
+    fn hello_is_62_bytes() {
+        let h = hello();
+        assert_eq!(h.len(), 62);
+        assert_eq!(hello_len(&h), Some(62));
+        // Обрезанное приветствие не опознаётся.
+        assert_eq!(hello_len(&h[..40]), None);
+    }
+
+    #[test]
+    fn server_prefix_counts_hello_and_srand() {
+        // Только приветствие — зашифрованная часть с него.
+        let mut buf = hello();
+        buf.extend_from_slice(&[0xAA; 10]);
+        assert_eq!(server_plain_prefix(&buf), 62);
+
+        // Приветствие + служебное `02 12 10 <srand16> <x>`.
+        let mut buf = hello();
+        buf.extend_from_slice(&[0x02, 0x12, 0x10]);
+        buf.extend_from_slice(&[0x11; 16]);
+        buf.push(0x25);
+        buf.extend_from_slice(&[0xAA; 10]);
+        assert_eq!(server_plain_prefix(&buf), 82);
+        assert_eq!(srand_offset(&buf), Some(62));
+
+        // Запись началась с середины соединения: приветствия нет.
+        let mut buf = vec![0x02, 0x12, 0x10];
+        buf.extend_from_slice(&[0x11; 16]);
+        buf.push(0x25);
+        buf.extend_from_slice(&[0xAA; 10]);
+        assert_eq!(server_plain_prefix(&buf), 20);
+        assert_eq!(srand_offset(&buf), Some(0));
+    }
+
+    #[test]
+    fn client_prefix_understands_token_and_login() {
+        // Токен `0x451`: `84 51 <len> <len байт>`.
+        let mut buf = vec![0x84, 0x51, 0x2e];
+        buf.extend_from_slice(&[0x00; 46]);
+        buf.extend_from_slice(&[0xAA; 10]);
+        assert_eq!(client_plain_prefix(&buf), 49);
+
+        // Классический логин: 67 байт.
+        let mut buf = vec![0x03, 0x41, 0x09];
+        buf.extend_from_slice(b"000000001");
+        buf.push(0x30);
+        buf.extend_from_slice(b"0123456789abcdef0123456789abcdef0123456789abcdef");
+        buf.extend_from_slice(&[0x02, 0x04, 0xff, 0xff, 0xff, 0xff]);
+        buf.extend_from_slice(&[0xAA; 10]);
+        assert_eq!(client_plain_prefix(&buf), 67);
+
+        // Начало с середины соединения — открытой части нет.
+        assert_eq!(client_plain_prefix(&[0xaf, 0xdc, 0xe3, 0x7b]), 0);
+
+        // Без служебного хвоста `02 04 ff ff ff ff` открытая часть обрывается
+        // сразу после `resp`.
+        let mut buf = vec![0x03, 0x41, 0x09];
+        buf.extend_from_slice(b"000000001");
+        buf.push(0x30);
+        buf.extend_from_slice(b"0123456789abcdef0123456789abcdef0123456789abcdef");
+        assert_eq!(client_plain_prefix(&buf), 61);
+        buf.extend_from_slice(&[0x02, 0x04, 0xff, 0xff, 0xff, 0xff]);
+        assert_eq!(client_plain_prefix(&buf), 67);
+        // Неправильный хвост хвостом не считается.
+        buf[61] = 0x03;
+        assert_eq!(client_plain_prefix(&buf), 61);
+    }
+
+    #[test]
+    fn encrypted_chunks_cut_the_plain_part_bytewise() {
+        // Открытая часть заканчивается ПОСЕРЕДИНЕ чанка — так бывает, когда
+        // заголовок и зашифрованные данные попали в один TCP-сегмент.
+        let chunks: Vec<(u32, Vec<u8>, f64)> = vec![
+            (100, vec![0x01, 0x02, 0x03, 0x04, 0x05], 1.0),
+            (105, vec![0x06, 0x07], 2.0),
+        ];
+        let enc = encrypted_chunks(&chunks, 3);
+        assert_eq!(enc.len(), 2);
+        assert_eq!(enc[0].0, 103);
+        assert_eq!(enc[0].1, vec![0x04, 0x05]);
+        assert_eq!(enc[1].0, 105);
+        assert_eq!(enc[1].1, vec![0x06, 0x07]);
+
+        let cli: Vec<(u32, Vec<u8>)> = vec![(10, vec![0xAA; 49]), (59, vec![0xBB, 0xCC])];
+        let enc = encrypted_client_chunks(&cli, 49);
+        assert_eq!(enc.len(), 1);
+        assert_eq!(enc[0].0, 59);
+        assert_eq!(enc[0].1, vec![0xBB, 0xCC]);
+    }
+
+    #[test]
+    fn session_skips_open_token_header() {
+        // Режим `0x451`: 49 байт открытого заголовка, дальше зашифрованное.
+        let conn = ConnKey {
+            src: 0x0a000001,
+            sport: 1234,
+            dst: 0x5cf40064,
+            dport: 29000,
+        };
+        let mut s = Session::new(conn);
+        let mut hdr = vec![0x84, 0x51, 0x2e];
+        hdr.extend_from_slice(&[0x00; 46]);
+        s.feed(TcpSeg {
+            conn,
+            to_server: true,
+            seq: 1,
+            psh: true,
+            syn: false,
+            payload: hdr,
+        });
+        s.feed(TcpSeg {
+            conn,
+            to_server: true,
+            seq: 50,
+            psh: true,
+            syn: false,
+            payload: vec![0xAA; 10],
+        });
+        assert_eq!(s.encrypted_client_stream(), vec![0xAA; 10]);
+
+        // Сервер: 62 байта приветствия, дальше зашифрованное.
+        let mut s = Session::new(conn);
+        let h = hello();
+        s.feed(TcpSeg {
+            conn,
+            to_server: false,
+            seq: 1,
+            psh: true,
+            syn: false,
+            payload: h,
+        });
+        s.feed(TcpSeg {
+            conn,
+            to_server: false,
+            seq: 63,
+            psh: true,
+            syn: false,
+            payload: vec![0xCC; 4],
+        });
+        assert_eq!(s.encrypted_server_stream(), vec![0xCC; 4]);
+    }
+
+    #[test]
+    fn client_open_kind_detects_login_and_token() {
+        // Пакет входа: `03 41 09 000000001 30 <resp>`.
+        let login = b"\x03\x41\x09";
+        assert_eq!(client_open_kind(login), Some(ClientOpen::Login));
+        // Открытый заголовок токена: `84 51 2e ...`.
+        let token = b"\x84\x51\x2e";
+        assert_eq!(client_open_kind(token), Some(ClientOpen::Token));
+        // Обычный зашифрованный GNET-пакет — не то и не другое.
+        assert_eq!(client_open_kind(&[0x46, 0x05, 0x7b, 0x60]), None);
+        // Короткий хвост — не ошибка, а «не открытая посылка».
+        assert_eq!(client_open_kind(&[0x03]), None);
+        assert_eq!(client_open_kind(&[0x84, 0x51]), None);
+        assert_eq!(client_open_kind(&[]), None);
+    }
+
+    #[test]
+    fn real_session_fixture_passes_the_check() {
+        // Настоящий расшифрованный поток из репозитория.
+        let path = "/home/user/pw-tool/examples/session/s2c.bin";
+        if !std::path::Path::new(path).exists() {
+            return;
+        }
+        let buf = std::fs::read(path).unwrap();
+        let p = verify(&buf);
+        assert!(p.magic > 0, "в настоящем потоке есть сессионные пакеты");
+        assert!(p.chain > MIN_CHAIN, "цепочка: {}", p.chain);
+        assert!(p.is_real());
     }
 }

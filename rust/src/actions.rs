@@ -65,6 +65,38 @@ impl PcapStatus {
 }
 
 /// Собрать состояние окружения захвата.
+/// Состояние правила брандмауэра вместе с причиной, почему оно не работает.
+///
+/// Здесь ничего не проверяется: берётся последнее известное состояние.
+/// Настоящая проверка идёт при захвате (PowerShell занимает время, а
+/// интерфейс спрашивает про правило на каждом кадре).
+pub fn firewall_state() -> pwcap::capture::Firewall {
+    #[cfg(windows)]
+    {
+        pwcap::capture::firewall_rule()
+    }
+    #[cfg(not(windows))]
+    {
+        // На других системах брандмауэр Windows не используется.
+        pwcap::capture::Firewall::Ready
+    }
+}
+
+/// Проверить правило на самом деле и создать, если его нет.
+///
+/// Вызывается один раз перед захватом: с этого момента входящие кадры
+/// доходят до программы.
+pub fn refresh_firewall_rule() -> pwcap::capture::Firewall {
+    #[cfg(windows)]
+    {
+        pwcap::capture::refresh_firewall_rule()
+    }
+    #[cfg(not(windows))]
+    {
+        pwcap::capture::Firewall::Ready
+    }
+}
+
 pub fn pcap_status() -> PcapStatus {
     PcapStatus {
         devices: device_list(),
@@ -237,6 +269,65 @@ pub struct CaptureStats {
     pub outgoing: usize,
 }
 
+/// Единая функция захвата: пишет исходный трафик И сразу расшифровывает его.
+///
+/// Раньше было две разные функции — `capture` (просто пишет pcap) и
+/// `capture_live` (пишет pcap и параллельно расшифровывает). Пользователю
+/// это различие было не нужно: он просто хотел записать игру и получить
+/// разбор. Теперь захват всегда один: пишет `запись.pcap` в папку сессии и
+/// одновременно учит ключи, а после остановки вызывает `post_process`,
+/// который раскладывает по той же папке все результаты.
+///
+/// Если ключа нет — это не ошибка: исходная запись сохраняется как есть,
+/// а статус честно сообщает, что расшифровать не удалось.
+pub fn capture_session(
+    out: &Path,
+    session_dir: &Path,
+    dev_idx: Option<usize>,
+    stop: Arc<AtomicBool>,
+    events: std::sync::mpsc::Sender<LiveEvent>,
+) -> Result<CaptureSummary, String> {
+    let live = capture_live(out, session_dir, dev_idx, stop, events)?;
+    // Расшифровка идёт после остановки: сначала собираем всё, что успели
+    // расшифровать на лету, потом — полный разбор файла.
+    let post = post_process(session_dir);
+    Ok(CaptureSummary { live, post })
+}
+
+/// Итог единого захвата: что записано и что удалось разобрать.
+#[derive(Clone, Debug, Default)]
+pub struct CaptureSummary {
+    /// Статистика живого захвата.
+    pub live: LiveSummary,
+    /// Результат пост-обработки (расшифровка и разборы).
+    pub post: PostResult,
+}
+
+/// Что получилось после остановки записи.
+#[derive(Clone, Debug, Default)]
+pub struct PostResult {
+    /// Расшифровка удалась.
+    pub decoded: bool,
+    /// Понятный статус для пользователя.
+    pub status: String,
+    /// Строки журнала разбора.
+    pub lines: Vec<String>,
+    /// Покрытие расшифровки в процентах (если удалось посчитать).
+    pub coverage: Option<crate::sessions::Coverage>,
+    /// Пакетов GNET в записи.
+    pub gnet_packets: usize,
+    /// Соединений в записи.
+    pub connections: usize,
+    /// Размер расшифрованного потока s2c.
+    pub s2c_bytes: usize,
+    /// Размер расшифрованного потока c2s.
+    pub c2s_bytes: usize,
+    /// CSV-таблицы, собранные из записи.
+    pub table_files: Vec<std::path::PathBuf>,
+    /// Разбор боя по записи.
+    pub damage: Option<crate::damage::Analysis>,
+}
+
 pub fn capture(
     out: &Path,
     dev_idx: Option<usize>,
@@ -294,6 +385,199 @@ pub fn capture(
     Ok(stats)
 }
 
+/// Сохранить карту «смещение в s2c → секунды от начала записи».
+/// Она позволяет привязывать события боя ко времени, не перешифровывая pcap.
+fn write_time_map(path: &Path, map: &[(usize, f64)], t0: f64) {
+    if map.is_empty() {
+        return;
+    }
+    let mut out = String::from("offset;seconds\n");
+    for (off, ts) in map {
+        let rel = if *ts > 0.0 { (ts - t0).max(0.0) } else { 0.0 };
+        out.push_str(&format!("{};{:.6}\n", off, rel));
+    }
+    let _ = fs::write(path, out);
+}
+
+/// Итог восстановления ключа.
+#[derive(Clone, Debug, Default)]
+pub struct RecoverOutcome {
+    /// Человеческие строки для журнала.
+    pub lines: Vec<String>,
+    /// Найден ли ключ.
+    pub found: bool,
+    /// Оценка качества расшифровки: 0..=100.
+    pub score: u32,
+    /// Куда сохранён расшифрованный поток (если нашлось).
+    pub saved: Option<PathBuf>,
+}
+
+/// Восстановить ключ для записи, в которой нет рукопожатия.
+///
+/// Порядок работы:
+///   1. читаем запись и собираем соединения;
+///   2. для каждого соединения берём зашифрованные байты клиента и сервера;
+///   3. перебираем ключи из кэша и сдвиги ключевого потока;
+///   4. клиентский поток после RC4 — обычный GNET: длинная цепочка пакетов
+///      подтверждает ключ и сдвиг;
+///   5. серверный поток после RC4 — MPPC: оцениваем его через блоки MPPC;
+///   6. расшифровываем потоки и сохраняем рядом с записью.
+///
+/// Ничего не угадывается: сдвиг подтверждается только тем, что после него
+/// поток действительно разбирается.
+pub fn recover_key(pcap: &Path, dir: &Path) -> Result<RecoverOutcome, String> {
+    let mut out = RecoverOutcome::default();
+    let path = ascii_path(pcap).to_string_lossy().into_owned();
+    let magic = std::fs::read(&path)
+        .map(|b| b.iter().take(4).copied().collect::<Vec<u8>>())
+        .unwrap_or_default();
+
+    // Собираем соединения из записи.
+    let mut sessions: HashMap<net::ConnKey, Session> = HashMap::new();
+    let feed = |seg: net::TcpSeg, ts: f64, sessions: &mut HashMap<net::ConnKey, Session>| {
+        sessions
+            .entry(seg.conn)
+            .or_insert_with(|| Session::new(seg.conn))
+            .feed_at(seg, ts);
+    };
+
+    if magic == [0x0a, 0x0d, 0x0d, 0x0a] {
+        let mut rd = pwcap::pcapio::PcapNgReader::open(&path)
+            .map_err(|e| format!("{}: {}", pcap.display(), e))?;
+        loop {
+            match rd.next_packet() {
+                Ok(Some((ts, p))) => {
+                    let link = rd.linktype as i32;
+                    if let Some(seg) = net::parse_frame(&p, link) {
+                        feed(seg, ts, &mut sessions);
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => break,
+            }
+        }
+    } else {
+        let mut rd = pwcap::pcapio::PcapReader::open(&path)
+            .map_err(|e| format!("{}: {}", pcap.display(), e))?;
+        let link = rd.linktype as i32;
+        while let Ok(Some((ts, p))) = rd.next_packet() {
+            if let Some(seg) = net::parse_frame(&p, link) {
+                feed(seg, ts, &mut sessions);
+            }
+        }
+    }
+
+    if sessions.is_empty() {
+        return Err(format!("в {} нет соединений порта 29000", pcap.display()));
+    }
+
+    // Ключи из кэша.
+    let cached = crate::keys::load();
+    if cached.is_empty() {
+        return Err("кэш ключей пуст — восстанавливать нечего".to_string());
+    }
+    out.lines.push(format!(
+        "соединений в записи: {}, ключей в кэше: {}",
+        sessions.len(),
+        cached.len()
+    ));
+
+    // Перебираем соединения: ищем то, где ключ подходит.
+    let mut ordered: Vec<&Session> = sessions.values().collect();
+    ordered.sort_by_key(|s| (s.conn.src, s.conn.sport, s.conn.dst, s.conn.dport));
+
+    // Максимальный сдвиг — разумный предел: больше 4 МБ ключевого потока
+    // до начала записи не бывает.
+    let max_skip = crate::recover::MAX_SKIP;
+
+    for sess in &ordered {
+        // После RC4 клиентский поток — обычный GNET, серверный — MPPC.
+        // Строгий критерий даёт клиентский поток; серверный оцениваем через
+        // блоки MPPC (искать сдвиг по нему дороже, но проверка честная).
+        let client_cipher = sess.encrypted_client_stream();
+        let server_cipher = sess.encrypted_server_stream();
+        if client_cipher.len() < 512 && server_cipher.len() < 512 {
+            continue;
+        }
+        // Ключи этого же сервера — сначала, потом остальные.
+        let server = format!(
+            "{}:{}",
+            std::net::Ipv4Addr::from(sess.conn.dst),
+            sess.conn.dport
+        );
+        let mut mine: Vec<&crate::keys::CachedKey> = Vec::new();
+        let mut others: Vec<&crate::keys::CachedKey> = Vec::new();
+        for k in &cached {
+            if k.server_id() == server {
+                mine.push(k);
+            } else {
+                others.push(k);
+            }
+        }
+        for key in mine.iter().chain(others.iter()) {
+            let Some(rec) = crate::recover::recover_from_cache(
+                &client_cipher,
+                &server_cipher,
+                std::slice::from_ref(key),
+                max_skip,
+            ) else {
+                continue;
+            };
+            out.lines.push(format!(
+                "ключ {} подтверждён: сдвиг клиента {} байт, сервера {} байт",
+                key.server_id(),
+                rec.skip_client,
+                rec.skip_server
+            ));
+            out.lines.push(rec.note.clone());
+            out.found = true;
+            out.score = rec.score;
+
+            // Расшифровываем потоки найденным ключом и сохраняем их рядом
+            // с записью.
+            let _ = fs::create_dir_all(dir);
+            let mut rc = crate::crypto::Rc4::new(&key.key_c);
+            rc.skip(rec.skip_client);
+            let c2s = rc.crypt(&client_cipher);
+            let mut rc = crate::crypto::Rc4::new(&key.key_s);
+            rc.skip(rec.skip_server);
+            let s2c_raw = rc.crypt(&server_cipher);
+            // Серверный поток после RC4 — MPPC: распаковываем, чтобы рядом
+            // лежали настоящие данные, а не сжатые байты.
+            let mut s2c = Vec::new();
+            let st = crate::mppc::decode_chunk_resync_stats(&s2c_raw, &mut s2c);
+            out.lines.push(format!(
+                "сервер: блоков MPPC {}, плохих {}, распаковано {} байт",
+                st.blocks,
+                st.bad,
+                s2c.len()
+            ));
+            out.lines.push(crate::integrity::check(&s2c).report());
+
+            let saved_c = dir.join("c2s_восстановленный.bin");
+            match fs::write(&saved_c, &c2s) {
+                Ok(()) => {
+                    out.lines
+                        .push(format!("поток клиента сохранён: {}", saved_c.display()));
+                    out.saved = Some(saved_c);
+                }
+                Err(e) => out.lines.push(format!("поток клиента не сохранён: {}", e)),
+            }
+            let saved_s = dir.join("s2c_восстановленный.bin");
+            match fs::write(&saved_s, &s2c) {
+                Ok(()) => out
+                    .lines
+                    .push(format!("поток сервера сохранён: {}", saved_s.display())),
+                Err(e) => out.lines.push(format!("поток сервера не сохранён: {}", e)),
+            }
+            return Ok(out);
+        }
+    }
+
+    out.lines.push("подходящий ключ не найден".to_string());
+    Ok(out)
+}
+
 pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), String> {
     // pwcap: classic pcap + pcapNG, без Npcap.
     let path = ascii_path(pcap).to_string_lossy().into_owned();
@@ -302,6 +586,7 @@ pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), S
         .unwrap_or_default();
     let mut sessions = HashMap::new();
     let mut seen = 0usize;
+    let mut t0 = f64::INFINITY;
 
     if magic == [0x0a, 0x0d, 0x0d, 0x0a] {
         // pcapNG
@@ -309,14 +594,15 @@ pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), S
             .map_err(|e| format!("{}: {}", pcap.display(), e))?;
         loop {
             match rd.next_packet() {
-                Ok(Some((_ts, p))) => {
+                Ok(Some((ts, p))) => {
                     let link = rd.linktype as i32;
                     if let Some(seg) = net::parse_frame(&p, link) {
                         let conn = seg.conn;
+                        t0 = t0.min(ts);
                         sessions
                             .entry(conn)
                             .or_insert_with(|| Session::new(conn))
-                            .feed(seg);
+                            .feed_at(seg, ts);
                         seen += 1;
                     }
                 }
@@ -328,16 +614,20 @@ pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), S
         let mut rd = pwcap::pcapio::PcapReader::open(&path)
             .map_err(|e| format!("{}: {}", pcap.display(), e))?;
         let link = rd.linktype as i32;
-        while let Ok(Some((_ts, p))) = rd.next_packet() {
+        while let Ok(Some((ts, p))) = rd.next_packet() {
             if let Some(seg) = net::parse_frame(&p, link) {
                 let conn = seg.conn;
+                t0 = t0.min(ts);
                 sessions
                     .entry(conn)
                     .or_insert_with(|| Session::new(conn))
-                    .feed(seg);
+                    .feed_at(seg, ts);
                 seen += 1;
             }
         }
+    }
+    if !t0.is_finite() {
+        t0 = 0.0;
     }
 
     let count = sessions.len();
@@ -407,6 +697,7 @@ pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), S
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("s2c.bin"), &best.s2c).map_err(|e| e.to_string())?;
     fs::write(dir.join("c2s.bin"), &best.c2s).map_err(|e| e.to_string())?;
+    write_time_map(&dir.join("s2c_time.csv"), &best.time_map, t0);
 
     // Каждое соединение — отдельно, чтобы ничего не терялось.
     let conns_dir = dir.join("connections");
@@ -432,6 +723,7 @@ pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), S
         let _ = fs::create_dir_all(&cdir);
         let _ = fs::write(cdir.join("s2c.bin"), &d.s2c);
         let _ = fs::write(cdir.join("c2s.bin"), &d.c2s);
+        write_time_map(&cdir.join("s2c_time.csv"), &d.time_map, t0);
         let _ = fs::write(cdir.join("session.txt"), &d.info);
         session_info.push_str(&format!(
             "\n[{}] s2c {}, c2s {}\n",
@@ -448,9 +740,213 @@ pub fn decode_file(pcap: &Path, dir: &Path) -> Result<(Decoded, usize, usize), S
     Ok((best.clone(), seen, count))
 }
 
+/// Полный разбор записи после остановки: расшифровка, таблицы, отчёты,
+/// покрытие — всё складывается в папку этой же записи.
+///
+/// Порядок важен:
+///   1. расшифровка (`запись.pcap` → `s2c.bin`, `c2s.bin`, `session.txt`,
+///      `connections\`, `dump\`);
+///   2. таблицы → `таблицы\`;
+///   3. покрытие расшифровки → `покрытие.md` и `покрытие.csv`;
+///   4. сводка по записи → `разборы\разбор_записи.md`;
+///   5. общая база → `База\` (персонажи, гильдии, факты).
+///
+/// Если ключа нет — `decode_file` вернёт ошибку, но исходная запись и её
+/// описание остаются на месте, а статус объясняет, что произошло.
+pub fn post_process(dir: &Path) -> PostResult {
+    let mut res = PostResult::default();
+    let pcap = dir.join(crate::sessions::RAW_PCAP);
+    let cfg = config_path();
+
+    // 1) расшифровка.
+    let decoded = if pcap.is_file() {
+        match decode_file(&pcap, dir) {
+            Ok((dec, seen, count)) => {
+                res.gnet_packets = seen;
+                res.connections = count;
+                res.s2c_bytes = dec.s2c.len();
+                res.c2s_bytes = dec.c2s.len();
+                res.lines.push(format!(
+                    "расшифровано: пакетов GNET {} в {} соединениях",
+                    seen, count
+                ));
+                // 2) таблицы.
+                match make_tables(dir, &cfg, &dec) {
+                    Ok(lines) => res.lines.extend(lines),
+                    Err(e) => res.lines.push(format!("таблицы: {}", e)),
+                }
+                // Собранные CSV — чтобы сводка показывала те же таблицы,
+                // что и ручной разбор.
+                if let Ok(rd) = fs::read_dir(dir.join(crate::sessions::TABLES_DIR)) {
+                    let mut files: Vec<std::path::PathBuf> =
+                        rd.flatten().map(|e| e.path()).collect();
+                    files.sort();
+                    res.table_files = files;
+                }
+                // 3) покрытие.
+                if let Some(cov) = crate::sessions::coverage_in(dir) {
+                    res.coverage = Some(cov);
+                    match crate::sessions::save_coverage(dir, &cov) {
+                        Ok((md, csv)) => res.lines.push(format!(
+                            "покрытие: {} (и {})",
+                            md.display(),
+                            csv.display()
+                        )),
+                        Err(e) => res.lines.push(format!("покрытие: {}", e)),
+                    }
+                }
+                // 3б) чат: `чат_весь.csv` рядом с потоком.
+                let chat_lines =
+                    crate::chatextract::extract_to_csv(&dir.join(crate::sessions::S2C));
+                if chat_lines > 0 {
+                    res.lines.push(format!(
+                        "чат: {} реплик ({})",
+                        chat_lines,
+                        dir.join(crate::chatextract::FILE_NAME).display()
+                    ));
+                }
+                // 4) сводка по записи.
+                write_session_report(dir, &dec, seen, count);
+                // 5) общая база: персонажи и гильдии из таблиц, боевые факты
+                //    из разбора удара по целям.
+                let dmg = crate::damage::analyze_dir(dir).ok();
+                res.damage = dmg.clone();
+                match crate::db::absorb(dir, dmg.as_ref()) {
+                    Ok(m) => res.lines.push(m.summary()),
+                    Err(e) => res.lines.push(format!("общая база: {}", e)),
+                }
+                Some(dec)
+            }
+            Err(e) => {
+                res.lines.push(format!("расшифровка не удалась: {}", e));
+                None
+            }
+        }
+    } else {
+        res.lines
+            .push(format!("исходная запись не найдена: {}", pcap.display()));
+        None
+    };
+
+    res.decoded = decoded.is_some();
+    res.status = match (&decoded, res.coverage.as_ref()) {
+        (Some(_), Some(c)) => format!(
+            "готово: расшифровано, разобрано {:.1}% байт. Файлы в {}",
+            c.parsed_percent(),
+            dir.display()
+        ),
+        (Some(_), None) => format!("готово: расшифровано. Файлы в {}", dir.display()),
+        (None, _) => format!(
+            "запись сохранена без расшифровки: ключ не найден. Исходный трафик в {}",
+            dir.display()
+        ),
+    };
+    res
+}
+
+/// Числа сессии из `session.txt`: (соединений, пакетов GNET).
+///
+/// Файл пишет сама программа, поэтому строки известного вида. Нужны, чтобы
+/// пересобрать сводку по записи, не расшифровывая pcap заново.
+pub fn session_stats(dir: &Path) -> Option<(usize, usize)> {
+    let text = fs::read_to_string(dir.join(crate::sessions::SESSION_TXT)).ok()?;
+    let mut conns = None;
+    let mut packets = None;
+    for line in text.lines() {
+        // Строка целиком: «всего соединений: 8, расшифровано: 2,
+        // пакетов GNET: 32868» — числа стоят в середине.
+        let l = line.trim();
+        if let Some(rest) = l.split("всего соединений:").nth(1) {
+            let n = rest.split(',').next().unwrap_or("").trim();
+            conns = n.parse::<usize>().ok();
+        }
+        if let Some(rest) = l.split("пакетов GNET:").nth(1) {
+            let n = rest.split(',').next().unwrap_or("").trim();
+            packets = n.parse::<usize>().ok();
+        }
+    }
+    Some((conns?, packets?))
+}
+
+/// Откуда запись — путь, как его видел пользователь.
+///
+/// В `описание.txt` сохраняется путь на машине, где шла запись. Он и есть
+/// источник: путь текущей машины в отчёте о записи только вводит в
+/// заблуждение.
+fn source_label(dir: &Path) -> String {
+    let local = dir.join(crate::sessions::RAW_PCAP).display().to_string();
+    let Ok(text) = fs::read_to_string(dir.join("описание.txt")) else {
+        return local;
+    };
+    for line in text.lines() {
+        let l = line.trim();
+        let Some(rest) = l.strip_prefix("Источник:") else {
+            continue;
+        };
+        // «Источник:  запись трафика (C:\...\2026-12-03_16-18-06)»
+        if let Some(open) = rest.find('(') {
+            if let Some(close) = rest.rfind(')') {
+                let p = rest[open + 1..close].trim();
+                if !p.is_empty() {
+                    // В описании путь к папке; в отчёте — к самому pcap.
+                    return format!(
+                        "{}\\{}",
+                        p.trim_end_matches(['\\', '/']),
+                        crate::sessions::RAW_PCAP
+                    );
+                }
+            }
+        }
+    }
+    local
+}
+
+/// Сводка по записи: `разборы\разбор_записи.md`.
+pub fn write_session_report(dir: &Path, dec: &Decoded, seen: usize, count: usize) {
+    let reports = dir.join(crate::sessions::REPORTS_DIR);
+    let _ = fs::create_dir_all(&reports);
+    let cov = crate::sessions::coverage_in(dir);
+    let mut body = String::new();
+    body.push_str("# Разбор записи\n\n");
+    body.push_str(&format!("Источник: `{}`\n\n", source_label(dir)));
+    body.push_str(&format!("Пакетов GNET: {}\n", seen));
+    body.push_str(&format!("Соединений: {}\n", count));
+    body.push_str(&format!("s2c: {} байт\n", dec.s2c.len()));
+    body.push_str(&format!("c2s: {} байт\n", dec.c2s.len()));
+    if let Some(c) = cov.as_ref() {
+        body.push_str(&format!(
+            "Разобрано байт: {:.1}% (известные типы {:.1}%, неизвестные {:.1}%, потеряно {:.1}%)\n",
+            c.parsed_percent(),
+            c.known_percent(),
+            c.unknown_percent(),
+            c.lost_percent()
+        ));
+    }
+    body.push_str("\n## Что в папке записи\n\n");
+    body.push_str("| файл | что это |\n|---|---|\n");
+    body.push_str(&format!(
+        "| `{}` | исходная запись трафика (порт 29000) |\n",
+        crate::sessions::RAW_PCAP
+    ));
+    body.push_str(&format!(
+        "| `{}` | ключи сеанса и статистика пакетов |\n",
+        crate::sessions::SESSION_TXT
+    ));
+    body.push_str("| `s2c.bin` / `c2s.bin` | расшифрованные потоки основной сессии |\n");
+    body.push_str("| `connections\\` | каждое TCP-соединение отдельно |\n");
+    body.push_str("| `таблицы\\` | CSV, собранные из этих потоков |\n");
+    body.push_str("| `разборы\\` | отчёты по этой записи |\n");
+    body.push_str("| `dump\\` | полный дамп без потерь |\n");
+    let _ = fs::write(reports.join("разбор_записи.md"), body);
+}
+
 pub fn make_tables(dir: &Path, cfg: &Path, dec: &Decoded) -> Result<Vec<String>, String> {
     let tables = tables::load(cfg)?;
     let mut lines = vec![format!("конфиг: {}", cfg.display())];
+    // Таблицы живут в подпапке `таблицы\`: в корне сессии остаются только
+    // исходная запись и потоки, поэтому структура папки всегда одинакова.
+    let tdir = dir.join(crate::sessions::TABLES_DIR);
+    let _ = fs::create_dir_all(&tdir);
     for t in &tables {
         let src = if t.source == "c2s" {
             &dec.c2s
@@ -462,8 +958,14 @@ pub fn make_tables(dir: &Path, cfg: &Path, dec: &Decoded) -> Result<Vec<String>,
             lines.push(format!("  {}: ничего (порог {} строк)", t.name, t.min_rows));
             continue;
         }
-        let path = dir.join(format!("{}.csv", t.name));
+        let path = tdir.join(format!("{}.csv", t.name));
         tables::write_csv(&path, t, &rows)?;
+        // Файл происхождения: где в потоке лежит каждое значение.
+        // Без него в базу попадут только сами числа, без привязки к пакету.
+        let prov = tdir.join(format!("{}.provenance", t.name));
+        if let Err(e) = tables::write_provenance(&prov, t, &rows, src) {
+            lines.push(format!("  {}: происхождение не записано ({})", t.name, e));
+        }
         lines.push(format!(
             "  {}: {} строк -> {}",
             t.name,
@@ -535,7 +1037,7 @@ pub enum LiveEvent {
     NewConn {
         conn: String,
     },
-    #[allow(dead_code)]
+    /// Рукопожатие поймано: сессионные ключи известны.
     Handshake {
         conn: String,
         ident: String,
@@ -552,11 +1054,13 @@ pub enum LiveEvent {
         c2s: usize,
         blocks: usize,
         bad: usize,
+        /// Сколько байт последнего блока MPPC осталось недописанным.
+        pending: usize,
         matched_known: bool,
     },
     LiveLog(String),
     Done(LiveSummary),
-    #[allow(dead_code)]
+    /// Что-то пошло не так: не расшифровалось соединение, не открылся файл.
     Error(String),
 }
 
@@ -590,6 +1094,9 @@ pub fn capture_live(
     use crate::gnet::Session;
     use std::collections::HashMap;
 
+    // Правило брандмауэра: без него входящие кадры не доходят, и рукопожатие
+    // поймать нельзя. Проверяем и создаём один раз — до открытия сокетов.
+    let fw = refresh_firewall_rule();
     // Слушаем ВСЕ локальные IPv4: LAN + TUN-адаптер прокси (Karing и т.п.).
     // Иначе виден только исходящий трафик и рукопожатие не ловится.
     let caps = open_captures(dev_idx)?;
@@ -605,6 +1112,11 @@ pub fn capture_live(
     let mut live_log = String::new();
     macro_rules! note { ($($a:tt)*) => {{ let s = format!($($a)*); live_log.push_str(&s); live_log.push('\n'); let _ = events.send(LiveEvent::LiveLog(s.clone())); s }}; }
     let _ = note!("адаптеры: {}", adapters.join(", "));
+    if !fw.ready() {
+        // Говорим сразу и прямо: иначе запись получится пустой, а человек
+        // будет гадать, почему.
+        let _ = note!("ВНИМАНИЕ: {}", fw.hint());
+    }
     let _ =
         note!("ожидание рукопожатия: начните запись ДО входа в игру (на экране входа/лаунчера)");
 
@@ -631,6 +1143,9 @@ pub fn capture_live(
         // Последний удачно расшифрованный результат на соединение: на стопе
         // пишем его в файлы, а не перешифруем всё заново.
         let mut last_ok: HashMap<net::ConnKey, Decoded> = HashMap::new();
+        // Соединения, которые уже не расшифровались: о неудаче сообщаем
+        // один раз, иначе журнал забивается одинаковыми строками.
+        let mut failed: std::collections::HashSet<net::ConnKey> = std::collections::HashSet::new();
         let mut last_report = Instant::now();
         while let Ok((conn, to_server, seq, psh, syn, payload)) = seg_rx.recv() {
             let s = sessions.entry(conn).or_insert_with(|| {
@@ -711,6 +1226,7 @@ pub fn capture_live(
                                     c2s: d.c2s.len(),
                                     blocks: parse_blocks(&info),
                                     bad: parse_bad(&info),
+                                    pending: d.pending,
                                     matched_known: info.contains("кэш keys.txt")
                                         || !crate::keys::load().is_empty(),
                                 });
@@ -723,7 +1239,17 @@ pub fn capture_live(
                             }
                             last_ok.insert(conn, d);
                         }
-                        Err(_) => {}
+                        Err(e) => {
+                            // Ошибка расшифровки — это не «ничего страшного»:
+                            // без неё не понять, почему запись осталась пустой.
+                            if failed.insert(conn) {
+                                let _ = ev.send(LiveEvent::Error(format!(
+                                    "{}: {}",
+                                    conn_str(&conn),
+                                    e
+                                )));
+                            }
+                        }
                     }
                 }
             }
@@ -755,6 +1281,10 @@ pub fn capture_live(
 
     let mut stats = CaptureStats::default();
     let mut seen: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    // Соединения, у которых уже была первая клиентская посылка: её и
+    // смотрим на открытый заголовок (вход `03 41` или токен `84 51`).
+    let mut first_client: std::collections::HashSet<net::ConnKey> =
+        std::collections::HashSet::new();
     let mut last_note = std::time::Instant::now();
     while stop.load(Ordering::SeqCst) {
         match rx.recv_timeout(std::time::Duration::from_millis(200)) {
@@ -779,6 +1309,26 @@ pub fn capture_live(
                     let _ = file.write_packet(ts, &frame);
                     if seg.syn {
                         stats.syn += 1;
+                    }
+                    // Открытая клиентская посылка — признак того, что запись
+                    // поймала нужное: `03 41` (вход, из него берётся ключ) или
+                    // `84 51` (токен `0x451`, вход на игровой сервер). Раньше в
+                    // живом логе были только счётчики, и было не видно, поймано
+                    // ли токенное соединение — а это и есть цель записи.
+                    //
+                    // Смотрим ТОЛЬКО первую клиентскую посылку соединения:
+                    // дальше идёт шифротекст, где случайные байты `84 51` не
+                    // должны выглядеть как токен.
+                    if seg.to_server && !seg.payload.is_empty() && first_client.insert(seg.conn) {
+                        if let Some(kind) = crate::gnet::client_open_kind(&seg.payload) {
+                            let what = match kind {
+                                crate::gnet::ClientOpen::Token => {
+                                    "открытый токен 0x451 — вход на игровой сервер"
+                                }
+                                crate::gnet::ClientOpen::Login => "пакет входа 03 41 — рукопожатие",
+                            };
+                            let _ = note!("{}: {}", conn_str(&seg.conn), what);
+                        }
                     }
                     // Не шлём событие на каждый пакет: при живом трафике очередь
                     // разрасталась быстрее GUI, и кнопка «Остановить» не дожидалась

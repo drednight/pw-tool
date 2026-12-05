@@ -32,6 +32,8 @@ pub struct Book {
     exact: BTreeMap<u32, SkillName>,
     /// Справочник хранит ID × 10 (проверено для 7936 и 8603; остальное — гипотеза).
     scaled: BTreeMap<u32, SkillName>,
+    /// Резервные имена с другого сервера.
+    forum: BTreeMap<u32, SkillName>,
 }
 
 fn read(path: &Path) -> Vec<(u32, SkillName)> {
@@ -68,8 +70,8 @@ fn read(path: &Path) -> Vec<(u32, SkillName)> {
 }
 
 impl Book {
-    /// Загрузить все три справочника из рабочей папки.
-    pub fn load() -> Self {
+    /// Загрузить справочники CSV из рабочей папки.
+    pub fn load_files() -> Self {
         let dir = crate::workspace::root().join("skills");
         let mut book = Self::default();
         for (id, name) in read(&dir.join("skill_names.csv")) {
@@ -79,17 +81,94 @@ impl Book {
             book.scaled.entry(id).or_insert(name);
         }
         for (id, name) in read(&dir.join("skill_names_forum.csv")) {
-            book.exact.entry(id).or_insert(name);
+            book.forum.entry(id).or_insert(name);
         }
         book
     }
 
+    /// Загрузить из pwtool.db, предварительно импортировав доступные источники.
+    pub fn load_from_base() -> Self {
+        let dir = crate::workspace::root().join(crate::db::DIR);
+        match crate::base::Base::open(&dir) {
+            Ok(store) => {
+                if let Err(e) = crate::db::Database::sync_catalogs(&store) {
+                    eprintln!("не удалось обновить справочник навыков: {}", e);
+                    return Self::load_files();
+                }
+                match store.skill_names() {
+                    Ok(rows) if !rows.is_empty() => {
+                        let mut book = Self::default();
+                        for row in rows {
+                            let name = SkillName {
+                                name: row.name,
+                                source: row.source,
+                                status: row.status,
+                            };
+                            match row.priority {
+                                2 => {
+                                    book.scaled.entry(row.id).or_insert(name);
+                                }
+                                1 => {
+                                    book.forum.entry(row.id).or_insert(name);
+                                }
+                                _ => {
+                                    book.exact.entry(row.id).or_insert(name);
+                                }
+                            }
+                        }
+                        book
+                    }
+                    Ok(_) => Self::load_files(),
+                    Err(e) => {
+                        eprintln!("не удалось прочитать справочник навыков: {}", e);
+                        Self::load_files()
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("не удалось открыть базу для справочника навыков: {}", e);
+                Self::load_files()
+            }
+        }
+    }
+
+    /// Загрузить все три справочника из рабочей папки.
+    pub fn load() -> Self {
+        Self::load_files()
+    }
+
+    /// Подготовить CSV-названия для хранения в SQLite.
+    pub fn catalog_rows() -> Vec<crate::base::SkillNameRow> {
+        let dir = crate::workspace::root().join("skills");
+        let mut rows = Vec::new();
+        for (priority, file) in [
+            (3, "skill_names.csv"),
+            (2, "skill_names_l10n.csv"),
+            (1, "skill_names_forum.csv"),
+        ] {
+            for (id, name) in read(&dir.join(file)) {
+                rows.push(crate::base::SkillNameRow {
+                    id,
+                    name: name.name,
+                    source: name.source,
+                    status: name.status,
+                    priority,
+                    source_id: id,
+                });
+            }
+        }
+        rows
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.exact.is_empty() && self.scaled.is_empty()
+        self.exact.is_empty() && self.scaled.is_empty() && self.forum.is_empty()
     }
 
     pub fn lookup(&self, id: u32) -> Option<&SkillName> {
-        self.exact.get(&id).or_else(|| self.scaled.get(&id))
+        self.exact
+            .get(&id)
+            .or_else(|| self.scaled.get(&id))
+            .or_else(|| self.forum.get(&id))
     }
 
     /// Две ячейки для таблицы: название и откуда оно взято.
@@ -119,7 +198,7 @@ mod tests {
     #[test]
     fn parse_rows() {
         let dir = crate::workspace::root().join("skills");
-        let book = Book::load();
+        let book = Book::load_files();
         // Файлы пользовательские и могут отсутствовать — тест не требует их.
         if dir.join("skill_names.csv").exists() {
             if let Some(n) = book.lookup(7936) {
@@ -130,6 +209,13 @@ mod tests {
                 assert_eq!(n.name, "Пань Гу·Стрелы мороза");
             }
         }
-        assert!(!book.is_empty() || !dir.exists());
+        let has_csv = [
+            "skill_names.csv",
+            "skill_names_l10n.csv",
+            "skill_names_forum.csv",
+        ]
+        .iter()
+        .any(|name| dir.join(name).exists());
+        assert!(!book.is_empty() || !has_csv);
     }
 }

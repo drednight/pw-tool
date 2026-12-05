@@ -1,16 +1,33 @@
 // Ключи GNET, сохранённые после успешного рукопожатия.
 // Позволяют расшифровывать последующие записи без рукопожатия.
 //
-// Ключи копятся в ОДНОМ файле `keys.txt` в корне проекта. Кэш не ограничен
+// Ключи копятся в ОДНОМ файле `PWtool\Ключи\keys.txt`. Кэш не ограничен
 // фиксированным числом записей: каждое новое соединение (и каждый новый
 // сервер при переходе с сервера на сервер) добавляет свою строку, старые
 // не вытесняются. Совпадающие по соединению записи обновляются на месте.
 //
+// ФОРМАТ — обычный текст, одна строка на соединение:
+//
+//   conn=10.0.0.1:5000-10.0.0.2:29000|kc=<32 hex>|ks=<32 hex>|cs=1234|ss=5678
+//
+// Почему текст, а не JSON/бинарник/SQLite:
+//   * файл маленький (одна строка на сервер) — выигрыш в размере нулевой;
+//   * его можно открыть блокнотом, грепнуть и починить руками;
+//   * ключи нужны на ДРУГИХ машинах: анализ чужих .pcap часто делают не там,
+//     где играли. Шифрование привязало бы файл к учётной записи Windows и
+//     сломало бы перенос;
+//   * файл лежит в папке данных, которая не попадает в git (в старой истории
+//     репозитория он остался — там он больше не нужен).
+//
+// Строки, начинающиеся с `#`, — комментарии, они игнорируются. Первая строка
+// файла — заголовок с версией формата, чтобы при следующем изменении старые
+// копии читались без сюрпризов.
+//
 // Для совместимости при чтении дополнительно просматриваются старые копии
 // `keys.txt` рядом с программой и в `PWtool\`, и `keys.txt` в текущей папке;
-// при сохранении всё сливается в канонический файл `<корень>\keys.txt`.
-// Новые ключи, появившиеся на диске (другой сервер, другая сессия, другая
-// копия программы), подхватываются автоматически при каждой загрузке.
+// при сохранении всё сливается в канонический файл. Новые ключи, появившиеся
+// на диске (другой сервер, другая сессия, другая копия программы),
+// подхватываются автоматически при каждой загрузке.
 
 use std::collections::HashMap;
 use std::env;
@@ -27,7 +44,27 @@ pub struct CachedKey {
     pub key_s: [u8; 16],
     pub cli_seq: u32,
     pub srv_seq: u32,
+    /// Отпечаток сервера: строка `адрес:порт`, к которому шло подключение.
+    ///
+    /// Нужен, чтобы при смене сервера старый ключ не применялся молча: у
+    /// другого сервера другой ключ, и подстановка чужого ключа даёт мусор
+    /// вместо данных. Пустая строка — отпечаток неизвестен (старый формат).
+    pub server: String,
 }
+
+impl CachedKey {
+    /// Отпечаток сервера, если известен; иначе — адрес из соединения.
+    pub fn server_id(&self) -> String {
+        if self.server.is_empty() {
+            format!("{}:{}", Ipv4Addr::from(self.conn.dst), self.conn.dport)
+        } else {
+            self.server.clone()
+        }
+    }
+}
+
+/// Заголовок файла ключей: версия формата и пояснение полей.
+const HEADER: &str = "# PWtool keys v1 | conn=IP:порт-IP:порт | kc,ks=ключ по 16 байт (hex) | cs,ss=счётчики пакетов | srv=отпечаток сервера (необязательно)";
 
 /// Канонический файл ключей.
 pub fn path() -> PathBuf {
@@ -102,9 +139,15 @@ pub fn load() -> Vec<CachedKey> {
 fn parse(text: &str) -> Vec<CachedKey> {
     text.lines()
         .filter_map(|line| {
+            let line = line.trim();
+            // Комментарий или пустая строка — не запись.
+            if line.is_empty() || line.starts_with('#') {
+                return None;
+            }
             let mut conn = None;
             let (mut kc, mut ks) = ([0u8; 16], [0u8; 16]);
             let (mut cs, mut ss) = (0u32, 0u32);
+            let mut server = String::new();
             let mut complete = false;
             for part in line.split('|') {
                 let (k, v) = part.split_once('=')?;
@@ -136,6 +179,9 @@ fn parse(text: &str) -> Vec<CachedKey> {
                         ss = v.parse().ok()?;
                         complete = true;
                     }
+                    "srv" => {
+                        server = v.trim().to_string();
+                    }
                     _ => {}
                 }
             }
@@ -147,6 +193,7 @@ fn parse(text: &str) -> Vec<CachedKey> {
                     key_s: ks,
                     cli_seq: cs,
                     srv_seq: ss,
+                    server,
                 })
             } else {
                 None
@@ -157,7 +204,7 @@ fn parse(text: &str) -> Vec<CachedKey> {
 
 fn render(key: &CachedKey) -> String {
     let c = key.conn;
-    format!(
+    let mut out = format!(
         "conn={}:{}-{}:{}|kc={}|ks={}|cs={}|ss={}",
         Ipv4Addr::from(c.src),
         c.sport,
@@ -167,7 +214,11 @@ fn render(key: &CachedKey) -> String {
         hex(&key.key_s),
         key.cli_seq,
         key.srv_seq,
-    )
+    );
+    if !key.server.is_empty() {
+        out.push_str(&format!("|srv={}", key.server));
+    }
+    out
 }
 
 /// Сохранить ключ. Обновляет запись того же соединения, ничего не вытесняет,
@@ -204,6 +255,8 @@ pub fn save(key: &CachedKey) -> Result<(), String> {
     }
 
     let mut body = String::new();
+    body.push_str(HEADER);
+    body.push('\n');
     for k in &merged {
         body.push_str(&render(k));
         body.push('\n');
@@ -281,4 +334,82 @@ fn hex16(s: &str, out: &mut [u8; 16]) -> Option<()> {
         out[i] = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()?;
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key() -> CachedKey {
+        CachedKey {
+            conn: ConnKey {
+                src: u32::from(Ipv4Addr::new(10, 0, 0, 1)),
+                sport: 5000,
+                dst: u32::from(Ipv4Addr::new(10, 0, 0, 2)),
+                dport: 29000,
+            },
+            key_c: [0xab; 16],
+            key_s: [0xcd; 16],
+            cli_seq: 7,
+            srv_seq: 9,
+            server: "10.0.0.2:29000".to_string(),
+        }
+    }
+
+    #[test]
+    fn server_fingerprint_is_parsed_and_kept() {
+        let text = "conn=10.0.0.1:5000-10.0.0.2:29000|kc=abababababababababababababababab|\
+                    ks=cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd|cs=1|ss=2|srv=10.0.0.2:29000\n";
+        let keys = parse(text);
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].server, "10.0.0.2:29000");
+        assert_eq!(keys[0].server_id(), "10.0.0.2:29000");
+    }
+
+    #[test]
+    fn old_key_without_fingerprint_still_reads() {
+        let text = "conn=10.0.0.1:5000-10.0.0.2:29000|kc=abababababababababababababababab|\
+                    ks=cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd|cs=1|ss=2\n";
+        let keys = parse(text);
+        assert_eq!(keys.len(), 1);
+        assert!(keys[0].server.is_empty());
+        // Отпечаток неизвестен — берём адрес из соединения.
+        assert_eq!(keys[0].server_id(), "10.0.0.2:29000");
+    }
+
+    #[test]
+    fn render_includes_fingerprint() {
+        let line = render(&key());
+        assert!(line.contains("srv=10.0.0.2:29000"));
+    }
+
+    #[test]
+    fn header_and_comments_are_ignored_when_parsing() {
+        let text = format!("{}\n# просто комментарий\n\n{}\n", HEADER, render(&key()));
+        let parsed = parse(&text);
+        assert_eq!(parsed.len(), 1, "должна остаться одна запись");
+        assert_eq!(parsed[0].cli_seq, 7);
+        assert_eq!(parsed[0].srv_seq, 9);
+        assert_eq!(parsed[0].key_c, [0xab; 16]);
+    }
+
+    #[test]
+    fn round_trip_keeps_connection_and_keys() {
+        let k = key();
+        let parsed = parse(&render(&k));
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(conn_id(&parsed[0].conn), conn_id(&k.conn));
+        assert_eq!(parsed[0].key_s, [0xcd; 16]);
+    }
+
+    #[test]
+    fn broken_lines_are_skipped_not_fatal() {
+        let text = format!("{}\nерунда\nconn=|||\n{}\n", HEADER, render(&key()));
+        let parsed = parse(&text);
+        assert_eq!(
+            parsed.len(),
+            1,
+            "битые строки пропускаются, хорошая читается"
+        );
+    }
 }

@@ -1,0 +1,4 @@
+# Вырезанный из gui.rs код — он генерируется extract.py.
+extracted.rs
+poll_body.rs
+target/

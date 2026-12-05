@@ -1,6 +1,10 @@
 // Красивая таблица: липкая шапка, чередование строк, выравнивание чисел,
 // сортировка по клику, поиск, выделение строки, экспорт в CSV и настройка
-// внешнего вида/колонок пользователем (сохраняется в PWtool\table_layout.ini).
+// внешнего вида/колонок пользователем (сохраняется в PWtool\Настройки\table_layout.ini).
+//
+// Решения таблицы (что показывать, в каком порядке, какой ширины колонки)
+// вынесены в `gridlogic.rs` — там нет egui, и их можно проверять тестами.
+// Здесь только рисование.
 
 use std::fs;
 use std::path::Path;
@@ -10,89 +14,33 @@ use eframe::egui::{self, Color32, FontId, Pos2, Rect, RichText, Sense, Vec2};
 
 use crate::csv;
 use crate::fmt;
+use crate::gridlogic::{self, Empty};
+use crate::theme::{tint, HEADING};
 
-pub const PAD: f32 = 12.0;
-pub const HEADER_H: f32 = 32.0;
-pub const ROW_H: f32 = 26.0;
+// Геометрия таблицы — из общей темы (theme.rs).
+pub const PAD: f32 = crate::theme::CELL_PAD;
+pub const HEADER_H: f32 = crate::theme::GRID_HEADER_H;
+pub const ROW_H: f32 = crate::theme::GRID_ROW_H;
 
-pub const BG: Color32 = Color32::from_rgb(20, 23, 31);
-pub const HEAD_BG: Color32 = Color32::from_rgb(31, 36, 48);
-pub const ZEBRA: Color32 = Color32::from_rgb(24, 28, 37);
-pub const HOVER: Color32 = Color32::from_rgb(34, 42, 56);
-pub const SELECTED: Color32 = Color32::from_rgb(38, 68, 112);
-pub const TEXT: Color32 = Color32::from_rgb(226, 231, 240);
-pub const TEXT_DIM: Color32 = Color32::from_rgb(150, 160, 178);
-pub const LINE: Color32 = Color32::from_rgb(46, 53, 68);
-pub const ACCENT: Color32 = Color32::from_rgb(96, 165, 250);
+// Цвета таблицы — из общей темы (theme.rs). Названия оставлены прежними:
+// на них ссылается gui.rs.
+pub const BG: Color32 = crate::theme::GRID_BG;
+pub const HEAD_BG: Color32 = crate::theme::GRID_HEAD;
+pub const ZEBRA: Color32 = crate::theme::GRID_ZEBRA;
+pub const HOVER: Color32 = crate::theme::TILE_HOVER;
+pub const SELECTED: Color32 = crate::theme::GRID_SELECTED;
+pub const TEXT: Color32 = crate::theme::TEXT;
+pub const TEXT_DIM: Color32 = crate::theme::MUTED;
+pub const LINE: Color32 = crate::theme::CARD_BORDER;
+pub const ACCENT: Color32 = crate::theme::ACCENT;
 
-/// Настройки вида таблицы. Сохраняются по имени таблицы, чтобы пользователь
-/// один раз подстроил колонки под себя — и они остались после перезапуска.
-#[derive(Clone, Debug)]
-pub struct GridPrefs {
-    /// Порядок колонок: индексы из исходного заголовка.
-    pub order: Vec<usize>,
-    /// Скрытые колонки (по индексу из исходного заголовка).
-    pub hidden: Vec<bool>,
-    /// Ширина колонки; 0 — автоматически по содержимому.
-    pub widths: Vec<f32>,
-    /// Высота области прокрутки таблицы.
-    pub height: f32,
-    pub row_h: f32,
-    pub header_h: f32,
-    pub font_size: f32,
-    pub zebra: bool,
-    pub lines: bool,
-}
+/// Настройки вида таблицы живут в `gridlogic`, но прежнее имя
+/// `datagrid::GridPrefs` используется в gui.rs — оставляем переэкспорт.
+pub use gridlogic::GridPrefs;
 
-impl Default for GridPrefs {
-    fn default() -> Self {
-        Self {
-            order: Vec::new(),
-            hidden: Vec::new(),
-            widths: Vec::new(),
-            height: 420.0,
-            row_h: ROW_H,
-            header_h: HEADER_H,
-            font_size: 14.0,
-            zebra: true,
-            lines: false,
-        }
-    }
-}
-
-impl GridPrefs {
-    /// Привести массивы к числу колонок и отбросить несуществующие индексы.
-    pub fn sync(&mut self, n: usize) {
-        if self.order.is_empty() {
-            self.order = (0..n).collect();
-        }
-        self.order.retain(|i| *i < n);
-        for i in 0..n {
-            if !self.order.contains(&i) {
-                self.order.push(i);
-            }
-        }
-        self.hidden.resize(n, false);
-        self.widths.resize(n, 0.0);
-        self.height = self.height.clamp(160.0, 900.0);
-        self.row_h = self.row_h.clamp(18.0, 48.0);
-        self.header_h = self.header_h.clamp(22.0, 52.0);
-        self.font_size = self.font_size.clamp(10.0, 20.0);
-        // Нельзя спрятать все колонки — таблица станет пустой.
-        if self.hidden.iter().all(|h| *h) && n > 0 {
-            let first = self.order[0];
-            self.hidden[first] = false;
-        }
-    }
-
-    pub fn visible(&self) -> Vec<usize> {
-        self.order
-            .iter()
-            .copied()
-            .filter(|i| !self.hidden.get(*i).copied().unwrap_or(false))
-            .collect()
-    }
-}
+/// Выравнивание содержимого колонки — тоже из `gridlogic`, но переключатель
+/// выбора в интерфейсе идёт через `datagrid`.
+pub use gridlogic::Align;
 
 /// Таблица с данными.
 pub struct DataGrid {
@@ -112,8 +60,22 @@ pub struct DataGrid {
     pub accent: Vec<Option<Color32>>,
     /// Разделять тысячи при показе чисел.
     pub thousands: bool,
+    /// Выделенная ячейка: (строка, колонка исходного заголовка).
+    pub selected_cell: Option<(usize, usize)>,
+    /// Пояснение к колонке — показывается в подсказке над шапкой.
+    pub hints: Vec<String>,
+    /// Последнее скопированное значение — видно, что именно ушло в буфер.
+    pub last_copy: String,
+    last_copy_at: Option<std::time::Instant>,
     /// Всё, что пользователь может настроить сам.
     pub prefs: GridPrefs,
+    /// Пользователь перетащил границу колонки — вид надо сохранить.
+    pub layout_dirty: bool,
+    /// Ширины колонок, какими они получились при последней отрисовке.
+    /// Нужны для снимка интерфейса: по ним видно, что влезло в окно.
+    pub last_widths: Vec<f32>,
+    /// Сколько строк показано (последняя отрисовка).
+    pub shown: usize,
 }
 
 impl DataGrid {
@@ -130,7 +92,14 @@ impl DataGrid {
             empty_text: "Данных нет".into(),
             accent: Vec::new(),
             thousands: true,
+            selected_cell: None,
+            hints: Vec::new(),
+            last_copy: String::new(),
+            last_copy_at: None,
             prefs: GridPrefs::default(),
+            layout_dirty: false,
+            last_widths: Vec::new(),
+            shown: 0,
         };
         g.detect_numeric();
         g.prefs.sync(g.header.len());
@@ -143,17 +112,28 @@ impl DataGrid {
         // Пустая таблица при первом вызове не должна стирать загруженные
         // из ini настройки — там число колонок уже известно.
         let same = self.header.is_empty() || header.len() == self.header.len();
+        // Выделение переносим на прежнюю строку: таблицу базы
+        // перерисовывают каждый кадр, и без этого «история объекта»
+        // гасла бы сразу после щелчка.
+        let prev_rows = std::mem::replace(&mut self.rows, rows);
+        let prev_sel = self.selected;
         self.header = header;
-        self.rows = rows;
-        self.selected = None;
+        self.selected = crate::gridlogic::keep_selection(&prev_rows, prev_sel, &self.rows);
         self.accent = Vec::new();
         self.detect_numeric();
         if !same {
             self.prefs.order.clear();
             self.prefs.hidden.clear();
             self.prefs.widths.clear();
+            self.hints.clear();
+            self.selected_cell = None;
         }
         self.prefs.sync(self.header.len());
+    }
+
+    /// Пояснение к колонкам: одна строка на колонку, пусто — нет подсказки.
+    pub fn set_hints(&mut self, hints: Vec<String>) {
+        self.hints = hints;
     }
 
     /// Сбросить вид таблицы к умолчаниям.
@@ -163,16 +143,18 @@ impl DataGrid {
         self.prefs.sync(n);
     }
 
-    pub fn load_layout(&mut self, path: &Path, id: &str) {
+    pub fn load_layout(&mut self, path: &Path, id: &str) -> bool {
         let Ok(text) = fs::read_to_string(path) else {
-            return;
+            return false;
         };
         let mut inside = false;
+        let mut found = false;
         let mut p = GridPrefs::default();
         for line in text.lines() {
             let l = line.trim();
             if l.starts_with('[') && l.ends_with(']') {
                 inside = l[1..l.len() - 1].trim() == id;
+                found |= inside;
                 continue;
             }
             if !inside || l.is_empty() || l.starts_with('#') || l.starts_with(';') {
@@ -186,17 +168,23 @@ impl DataGrid {
                 "order" => p.order = parse_usize_list(v),
                 "hidden" => p.hidden = parse_usize_list(v).into_iter().map(|x| x != 0).collect(),
                 "widths" => p.widths = parse_f32_list(v),
+                "align" => p.align = parse_align_list(v),
                 "height" => p.height = v.parse().unwrap_or(420.0),
                 "row_h" => p.row_h = v.parse().unwrap_or(ROW_H),
                 "header_h" => p.header_h = v.parse().unwrap_or(HEADER_H),
-                "font" => p.font_size = v.parse().unwrap_or(14.0),
+                "font" => p.font_size = v.parse().unwrap_or(crate::theme::FS_BODY),
                 "zebra" => p.zebra = v != "0",
                 "lines" => p.lines = v != "0",
+                "fill_width" => p.fill_width = v != "0",
                 _ => {}
             }
         }
+        if !found {
+            return false;
+        }
         p.sync(self.header.len());
         self.prefs = p;
+        true
     }
 
     pub fn save_layout(&self, path: &Path, id: &str) -> Result<(), String> {
@@ -244,12 +232,17 @@ impl DataGrid {
                 .collect::<Vec<_>>()
                 .join(",")
         ));
+        out.push_str(&format!("align={}\n", join_align(&self.prefs.align)));
         out.push_str(&format!("height={:.0}\n", self.prefs.height));
         out.push_str(&format!("row_h={:.0}\n", self.prefs.row_h));
         out.push_str(&format!("header_h={:.0}\n", self.prefs.header_h));
         out.push_str(&format!("font={:.1}\n", self.prefs.font_size));
         out.push_str(&format!("zebra={}\n", u8::from(self.prefs.zebra)));
         out.push_str(&format!("lines={}\n", u8::from(self.prefs.lines)));
+        out.push_str(&format!(
+            "fill_width={}\n",
+            u8::from(self.prefs.fill_width)
+        ));
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
@@ -258,63 +251,35 @@ impl DataGrid {
 
     /// Определить числовые колонки.
     pub fn detect_numeric(&mut self) {
-        let mut numeric = vec![false; self.header.len()];
-        for (i, n) in numeric.iter_mut().enumerate() {
-            let mut seen = false;
-            let mut ok = true;
-            for r in &self.rows {
-                let Some(cell) = r.get(i) else {
-                    ok = false;
-                    break;
-                };
-                let t = cell.trim();
-                if t.is_empty() {
-                    continue;
-                }
-                if t.parse::<f64>().is_err() {
-                    ok = false;
-                    break;
-                }
-                seen = true;
-            }
-            *n = ok && seen;
-        }
-        self.numeric = numeric;
+        self.numeric = gridlogic::detect_numeric(&self.rows, self.header.len());
+    }
+
+    /// Итоговое выравнивание колонки.
+    ///
+    /// Что выбрал пользователь — то и применяется; если он ничего не
+    /// выбирал, работает умолчание: числа справа, текст слева.
+    pub fn align_of(&self, col: usize) -> gridlogic::Align {
+        self.prefs.align(col).unwrap_or_else(|| {
+            gridlogic::Align::default_for(self.numeric.get(col).copied().unwrap_or(false))
+        })
     }
 
     /// Индексы строк после фильтра и сортировки.
     pub fn view(&self) -> Vec<usize> {
-        let needle = self.filter.trim().to_lowercase();
-        let mut idx: Vec<usize> = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| {
-                needle.is_empty() || r.iter().any(|c| c.to_lowercase().contains(&needle))
-            })
-            .map(|(i, _)| i)
-            .collect();
-        if let Some(col) = self.sort_col {
-            let numeric = self.numeric.get(col).copied().unwrap_or(false);
-            idx.sort_by(|a, b| {
-                let x = self.rows[*a].get(col).map(String::as_str).unwrap_or("");
-                let y = self.rows[*b].get(col).map(String::as_str).unwrap_or("");
-                let ord = if numeric {
-                    match (x.trim().parse::<f64>(), y.trim().parse::<f64>()) {
-                        (Ok(p), Ok(q)) => p.partial_cmp(&q).unwrap_or(std::cmp::Ordering::Equal),
-                        _ => x.cmp(y),
-                    }
-                } else {
-                    x.to_lowercase().cmp(&y.to_lowercase())
-                };
-                if self.sort_desc {
-                    ord.reverse()
-                } else {
-                    ord
-                }
-            });
-        }
-        idx
+        self.plan().rows
+    }
+
+    /// План показа таблицы: строки, колонки, геометрия.
+    pub fn plan(&self) -> gridlogic::Plan {
+        gridlogic::plan(
+            &self.rows,
+            &self.prefs,
+            &self.filter,
+            self.sort_col,
+            self.sort_desc,
+            &self.numeric,
+            self.footer.is_some(),
+        )
     }
 
     /// Сортировать по колонке (переключает направление).
@@ -346,45 +311,61 @@ impl DataGrid {
         csv::text(&header, &rows)
     }
 
+    /// Строка выделения текстом (для буфера обмена).
+    pub fn selected_row_text(&self) -> Option<String> {
+        let row = self.rows.get(self.selected?)?;
+        Some(row.join("\t"))
+    }
+
     /// Показать таблицу.
     pub fn show(&mut self, ui: &mut egui::Ui, id: &str) {
         self.prefs.sync(self.header.len());
-        if self.rows.is_empty() {
-            egui::Frame::new()
-                .fill(BG)
-                .corner_radius(8.0)
-                .inner_margin(egui::Margin::same(18))
-                .stroke(egui::Stroke::new(1.0, LINE))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("▦").size(18.0).color(TEXT_DIM));
-                        ui.label(RichText::new(&self.empty_text).color(TEXT_DIM));
-                    });
-                });
+        let plan = self.plan();
+        if let Some(reason) = plan.empty {
+            self.show_empty(ui, reason);
             return;
         }
         let font = FontId::proportional(self.prefs.font_size);
         let row_h = self.prefs.row_h;
         let head_h = self.prefs.header_h;
-        let view = self.view();
-        let cols = self.prefs.visible();
-        let content_h = view.len() as f32 * row_h + head_h;
+        let view = &plan.rows;
+        let cols = &plan.cols;
+        self.shown = view.len();
+        let content_h = plan.content_h;
+        let area_h = plan.area_h;
         let grid_id = ui.make_persistent_id(id);
+        let mut copied_row: Option<String> = None;
+        let mut copied_cell: Option<String> = None;
+        let mut picked_cell: Option<(usize, usize)> = None;
+        let mut picked_row: Option<usize> = None;
 
         egui::ScrollArea::both()
             .id_salt(id)
-            .max_height(self.prefs.height)
+            .max_height(area_h)
+            .min_scrolled_height(area_h)
             .show_viewport(ui, |ui, viewport| {
-                let mut widths = self.column_widths(ui, &font, &cols);
-                let base_w: f32 = widths.iter().sum::<f32>() + PAD * 2.0 * cols.len() as f32;
-                // Растянуть колонки на всю ширину окна, если их мало.
-                if cols.len() > 0 && viewport.width() > base_w {
-                    let add = (viewport.width() - base_w) / cols.len() as f32;
-                    for w in &mut widths {
-                        *w += add;
-                    }
+                let mut widths = self.column_widths(ui, &font, cols);
+                let pad_sum = PAD * 2.0 * cols.len() as f32;
+                let fixed: f32 = cols
+                    .iter()
+                    .enumerate()
+                    .filter(|(k, _)| self.prefs.user_width(cols[*k]).is_none())
+                    .map(|(k, _)| widths[k])
+                    .sum();
+                // Свободное место делим между «гибкими» колонками: те, что
+                // пользователь не растянул руками, тянутся до края окна.
+                //
+                // Если пользователь выбрал «по содержимому», колонки остаются
+                // ровно такой ширины, какая нужна их содержимому: пустая или
+                // короткая колонка не занимает лишнего места.
+                let free = viewport.width() - fixed - pad_sum;
+                if self.prefs.fill_width {
+                    gridlogic::stretch(&mut widths, cols, &self.prefs, free);
                 }
-                let total_w: f32 = widths.iter().sum::<f32>() + PAD * 2.0 * cols.len() as f32;
+                // Запоминаем итоговые ширины — они попадут в снимок экрана.
+                self.last_widths = widths.clone();
+
+                let total_w: f32 = widths.iter().sum::<f32>() + pad_sum;
                 let origin = ui.min_rect().min;
                 let off = viewport.min;
                 let header_y = origin.y + off.y;
@@ -417,10 +398,41 @@ impl DataGrid {
                     }
                     let row_rect =
                         Rect::from_min_size(Pos2::new(origin.x, y), Vec2::new(total_w, row_h));
-                    let resp =
-                        ui.interact(row_rect, grid_id.with(("row", *row_idx)), Sense::click());
-                    if resp.clicked() {
-                        self.selected = Some(*row_idx);
+                    let resp = ui.interact(
+                        row_rect,
+                        grid_id.clone().with(("row", *row_idx)),
+                        Sense::click(),
+                    );
+                    let Some(row) = self.rows.get(*row_idx) else {
+                        continue;
+                    };
+                    // Какая ячейка под курсором: по ней и копируем значение.
+                    let mut hover_cell: Option<usize> = None;
+                    if resp.hovered() {
+                        if let Some(p) = ui.ctx().pointer_hover_pos() {
+                            let mut hx = origin.x;
+                            for (k, &col) in cols.iter().enumerate() {
+                                let w = widths.get(k).copied().unwrap_or(0.0);
+                                if p.x >= hx && p.x < hx + w {
+                                    hover_cell = Some(col);
+                                    break;
+                                }
+                                hx += w;
+                            }
+                        }
+                    }
+                    if resp.double_clicked() {
+                        // Двойной клик по строке — копировать строку целиком.
+                        copied_row = Some(row.join("\t"));
+                    } else if resp.clicked() {
+                        picked_row = Some(*row_idx);
+                        if let Some(col) = hover_cell {
+                            // Обычный клик по ячейке — копировать только её.
+                            picked_cell = Some((*row_idx, col));
+                            if let Some(v) = row.get(col) {
+                                copied_cell = Some(v.clone());
+                            }
+                        }
                     }
                     let selected = self.selected == Some(*row_idx);
                     let bg = if selected {
@@ -442,28 +454,33 @@ impl DataGrid {
                         );
                     }
 
-                    let Some(row) = self.rows.get(*row_idx) else {
-                        continue;
-                    };
                     let mut x = origin.x;
                     for (k, &col) in cols.iter().enumerate() {
                         let Some(w) = widths.get(k) else { break };
+                        if resp.hovered() && hover_cell == Some(col) {
+                            ui.painter().rect_filled(
+                                Rect::from_min_size(Pos2::new(x, y), Vec2::new(*w, row_h)),
+                                0.0,
+                                tint(ACCENT, 26),
+                            );
+                        } else if self.selected_cell == Some((*row_idx, col)) {
+                            ui.painter().rect_filled(
+                                Rect::from_min_size(Pos2::new(x, y), Vec2::new(*w, row_h)),
+                                0.0,
+                                tint(ACCENT, 42),
+                            );
+                        }
                         let numeric = self.numeric.get(col).copied().unwrap_or(false);
                         let text = row
                             .get(col)
                             .map(|s| self.display(s, numeric))
                             .unwrap_or_default();
-                        let color = if selected {
-                            Color32::from_rgb(245, 250, 255)
-                        } else {
-                            TEXT
-                        };
+                        // На выбранной строке текст светлее — иначе строка
+                        // сливается с подложкой выделения.
+                        let color = if selected { HEADING } else { TEXT };
                         let galley = fit_text(ui, &font, &text, w - PAD * 2.0, color);
-                        let gx = if numeric {
-                            x + w - PAD - galley.size().x
-                        } else {
-                            x + PAD
-                        };
+                        let gx = x
+                            + gridlogic::align_offset(self.align_of(col), *w, galley.size().x, PAD);
                         let gy = y + (row_h - galley.size().y) / 2.0;
                         ui.painter().galley(Pos2::new(gx, gy), galley, color);
                         if self.prefs.lines {
@@ -477,26 +494,29 @@ impl DataGrid {
                     }
                 }
 
+                // Итоговая строка. Раньше она рисовалась ниже границы
+                // содержимого и потому не была видна вовсе.
                 if let Some(footer) = &self.footer {
                     let y = rows_top + view.len() as f32 * row_h;
                     let rect =
                         Rect::from_min_size(Pos2::new(origin.x, y), Vec2::new(total_w, row_h));
                     ui.painter().rect_filled(rect, 0.0, HEAD_BG);
+                    ui.painter().hline(
+                        egui::Rangef::new(rect.min.x, rect.max.x),
+                        rect.min.y,
+                        egui::Stroke::new(1.0, LINE),
+                    );
                     let mut x = origin.x;
                     for (k, &col) in cols.iter().enumerate() {
                         let Some(w) = widths.get(k) else { break };
                         let Some(cell) = footer.get(col) else {
                             continue;
                         };
-                        let numeric = self.numeric.get(col).copied().unwrap_or(false);
-                        let galley = fit_text(ui, &font, cell, w - PAD * 2.0, TEXT);
-                        let gx = if numeric {
-                            x + w - PAD - galley.size().x
-                        } else {
-                            x + PAD
-                        };
+                        let galley = fit_text(ui, &font, cell, w - PAD * 2.0, HEADING);
+                        let gx = x
+                            + gridlogic::align_offset(self.align_of(col), *w, galley.size().x, PAD);
                         let gy = y + (row_h - galley.size().y) / 2.0;
-                        ui.painter().galley(Pos2::new(gx, gy), galley, TEXT);
+                        ui.painter().galley(Pos2::new(gx, gy), galley, HEADING);
                         x += w;
                     }
                 }
@@ -515,7 +535,8 @@ impl DataGrid {
                 for (k, &col) in cols.iter().enumerate() {
                     let Some(w) = widths.get(k) else { break };
                     let rect = Rect::from_min_size(Pos2::new(hx, header_y), Vec2::new(*w, head_h));
-                    let resp = ui.interact(rect, grid_id.with(("head", col)), Sense::click());
+                    let resp =
+                        ui.interact(rect, grid_id.clone().with(("head", col)), Sense::click());
                     if resp.clicked() {
                         sort_click = Some(col);
                     }
@@ -538,7 +559,10 @@ impl DataGrid {
                         w - PAD * 2.0,
                         color,
                     );
-                    let gx = hx + PAD;
+                    // Заголовок выравнивается так же, как содержимое колонки:
+                    // иначе подпись и числа смотрелись бы из разных краёв.
+                    let gx = hx
+                        + gridlogic::align_offset(self.align_of(col), *w, galley.size().x, PAD);
                     let gy = header_y + (head_h - galley.size().y) / 2.0;
                     ui.painter().galley(Pos2::new(gx, gy), galley, color);
                     if active {
@@ -548,12 +572,172 @@ impl DataGrid {
                             egui::Stroke::new(2.0, ACCENT),
                         );
                     }
+                    // Подсказка: название колонки, её смысл и сортировка.
+                    let hint = self.hints.get(col).map(String::as_str).unwrap_or("");
+                    resp.on_hover_text(if hint.is_empty() {
+                        format!(
+                            "{}  ·  клик — сортировка{}",
+                            title,
+                            if active {
+                                if self.sort_desc {
+                                    " (по убыванию)"
+                                } else {
+                                    " (по возрастанию)"
+                                }
+                            } else {
+                                ""
+                            }
+                        )
+                    } else {
+                        format!(
+                            "{}\n{}\nклик — сортировка{}",
+                            title,
+                            hint,
+                            if active {
+                                if self.sort_desc {
+                                    " (по убыванию)"
+                                } else {
+                                    " (по возрастанию)"
+                                }
+                            } else {
+                                ""
+                            }
+                        )
+                    });
                     hx += w;
+
+                    // Граница между колонками — её можно тянуть мышью.
+                    {
+                        let grip_x = hx;
+                        let grip = Rect::from_min_size(
+                            Pos2::new(grip_x - 3.0, header_y),
+                            Vec2::new(6.0, head_h),
+                        );
+                        let gr =
+                            ui.interact(grip, grid_id.clone().with(("grip", col)), Sense::drag());
+                        if gr.dragged() {
+                            let cur = self.prefs.user_width(col).unwrap_or(*w);
+                            let next = (cur + gr.drag_delta().x).clamp(48.0, 900.0);
+                            self.prefs.widths.resize(self.header.len(), 0.0);
+                            self.prefs.widths[col] = next;
+                            self.layout_dirty = true;
+                        }
+                        if gr.hovered() {
+                            ui.painter().vline(
+                                grip_x,
+                                egui::Rangef::new(header_y + 4.0, header_y + head_h - 4.0),
+                                egui::Stroke::new(1.5, ACCENT),
+                            );
+                        }
+                    }
                 }
                 if let Some(i) = sort_click {
                     self.toggle_sort(i);
                 }
             });
+
+        if let Some(r) = picked_row {
+            self.selected = Some(r);
+        }
+        if let Some((r, c)) = picked_cell {
+            self.selected_cell = Some((r, c));
+            self.last_copy = self
+                .rows
+                .get(r)
+                .and_then(|row| row.get(c))
+                .cloned()
+                .unwrap_or_default();
+            self.last_copy_at = Some(std::time::Instant::now());
+        }
+        if let Some(text) = copied_row {
+            ui.ctx().copy_text(text);
+            self.last_copy = "строка целиком".into();
+            self.last_copy_at = Some(std::time::Instant::now());
+        } else if let Some(text) = copied_cell {
+            ui.ctx().copy_text(text);
+        }
+        self.show_footer_line(ui, view.len());
+    }
+
+    /// Пустое состояние: сказать человеку, что именно не так.
+    fn show_empty(&mut self, ui: &mut egui::Ui, reason: Empty) {
+        let (icon, title, hint) = match reason {
+            Empty::NoData => (
+                "▦",
+                self.empty_text.clone(),
+                "Данных в этой таблице нет. Проверьте, что запись расшифрована.",
+            ),
+            Empty::NoMatch => (
+                "🔍",
+                format!("Фильтр «{}» ничего не нашёл", self.filter.trim()),
+                "Снимите фильтр или измените запрос — строки в таблице есть.",
+            ),
+        };
+        egui::Frame::new()
+            .fill(BG)
+            .corner_radius(8.0)
+            .inner_margin(egui::Margin::same(18))
+            .stroke(egui::Stroke::new(1.0, LINE))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(icon).size(18.0).color(TEXT_DIM));
+                    ui.label(RichText::new(&title).color(TEXT_DIM));
+                });
+                ui.add_space(4.0);
+                ui.label(RichText::new(hint).small().color(TEXT_DIM));
+                if reason == Empty::NoMatch && ui.small_button("сбросить фильтр").clicked()
+                {
+                    self.filter.clear();
+                }
+            });
+    }
+
+    /// Строка под таблицей: сколько показано, что скопировано и как копировать.
+    fn show_footer_line(&self, ui: &mut egui::Ui, shown: usize) {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                RichText::new(format!("показано {} из {}", shown, self.rows.len()))
+                    .small()
+                    .color(TEXT_DIM),
+            );
+            // Недавнее копирование видно сразу: иначе непонятно, сработал ли клик.
+            let fresh = self
+                .last_copy_at
+                .map(|t| t.elapsed().as_secs() < 5)
+                .unwrap_or(false);
+            if fresh && !self.last_copy.is_empty() {
+                ui.add_space(10.0);
+                let shown_copy: String = self.last_copy.chars().take(60).collect();
+                ui.label(
+                    RichText::new(format!("✓ скопировано: {}", shown_copy))
+                        .small()
+                        .color(crate::theme::GOOD),
+                );
+            }
+            if let Some(row) = self.selected.and_then(|i| self.rows.get(i)) {
+                ui.add_space(10.0);
+                let text = row
+                    .iter()
+                    .filter(|c| !c.trim().is_empty())
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("  ·  ");
+                let text = if text.chars().count() > 120 {
+                    let t: String = text.chars().take(120).collect();
+                    format!("{}…", t)
+                } else {
+                    text
+                };
+                ui.label(RichText::new(format!("выбрано: {}", text)).small().color(TEXT_DIM));
+            }
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new("клик по ячейке — скопировать значение · двойной клик по строке — скопировать строку")
+                    .small()
+                    .color(crate::theme::FAINT),
+            );
+        });
     }
 
     /// Как показать значение ячейки.
@@ -572,41 +756,14 @@ impl DataGrid {
 
     /// Ширины видимых колонок: по заголовку и первым строкам.
     fn column_widths(&self, ui: &egui::Ui, font: &FontId, cols: &[usize]) -> Vec<f32> {
-        let mut w: Vec<f32> = cols
-            .iter()
-            .map(|&i| {
-                let title = self.header.get(i).map(String::as_str).unwrap_or("");
-                ui.painter()
-                    .layout_no_wrap(title.to_string(), font.clone(), TEXT)
-                    .size()
-                    .x
-                    + PAD * 2.0
-                    + 16.0
-            })
-            .collect();
-        let sample = self.rows.len().min(80);
-        for r in self.rows.iter().take(sample) {
-            for (k, &i) in cols.iter().enumerate() {
-                let Some(cell) = r.get(i) else { continue };
-                let width = ui
-                    .painter()
-                    .layout_no_wrap(cell.clone(), font.clone(), TEXT)
-                    .size()
-                    .x
-                    + PAD * 2.0;
-                if width > w[k] {
-                    w[k] = width;
-                }
-            }
-        }
-        for (k, &i) in cols.iter().enumerate() {
-            if let Some(own) = self.prefs.widths.get(i).copied() {
-                if own >= 48.0 {
-                    w[k] = own;
-                }
-            }
-            w[k] = w[k].clamp(64.0, 480.0);
-        }
+        let mut measure = |text: &str| -> f32 {
+            ui.painter()
+                .layout_no_wrap(text.to_string(), font.clone(), TEXT)
+                .size()
+                .x
+        };
+        let mut w = gridlogic::natural_widths(&self.header, &self.rows, cols, PAD, &mut measure);
+        gridlogic::apply_user_widths(&mut w, cols, &self.prefs);
         w
     }
 }
@@ -622,6 +779,46 @@ fn parse_f32_list(s: &str) -> Vec<f32> {
 fn join_usize(v: &[usize]) -> String {
     v.iter()
         .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Разобрать список выравниваний: `0=center,2=right`.
+///
+/// Пустые элементы пропускаются: колонка без выравнивания получает
+/// значение по умолчанию.
+fn parse_align_list(s: &str) -> Vec<Option<gridlogic::Align>> {
+    let mut out = Vec::new();
+    for part in s.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let Some((col, code)) = part.split_once('=') else {
+            continue;
+        };
+        let (Ok(col), Some(align)) = (
+            col.trim().parse::<usize>(),
+            gridlogic::Align::parse(code),
+        ) else {
+            continue;
+        };
+        if out.len() <= col {
+            out.resize(col + 1, None);
+        }
+        out[col] = Some(align);
+    }
+    out
+}
+
+/// Собрать список выравниваний для файла настроек.
+///
+/// В файл попадают только явно заданные значения: умолчание не пишется,
+/// чтобы файл оставался коротким и читаемым.
+fn join_align(v: &[Option<gridlogic::Align>]) -> String {
+    v.iter()
+        .enumerate()
+        .filter_map(|(i, a)| a.map(|a| format!("{}={}", i, a.code())))
         .collect::<Vec<_>>()
         .join(",")
 }

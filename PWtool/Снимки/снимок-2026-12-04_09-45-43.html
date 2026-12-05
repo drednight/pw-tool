@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<title>PWtool — снимок интерфейса</title><style>
+
+body{background:#0b0d13;color:#cdd5e4;font:13.5px/1.45 "Segoe UI",Inter,system-ui,sans-serif;padding:18px}
+.win{border:1px solid #292f3c;border-radius:12px;overflow:hidden;background:#0b0d13}
+.top{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid #292f3c;background:#0f1219}
+.logo{font-weight:700;color:#eaf0fa}
+.sep{width:1px;height:20px;background:#292f3c}
+.crumb{color:#8e99ac;font-size:12px}
+.crumb b{color:#cdd5e4}
+.main{padding:18px 20px}
+.card{background:#141820;border:1px solid #292f3c;border-left:3px solid #60a5fa;border-radius:12px;padding:16px 18px;margin-bottom:14px}
+.card.alt{border-left-color:#a78bfa}
+.card h2{font-size:15px;color:#eaf0fa;margin-bottom:4px;font-weight:650}
+.hint{color:#8e99ac;font-size:12px;margin-bottom:10px}
+.hint code{background:#1c212b;border:1px solid #292f3c;border-radius:4px;padding:1px 6px;font-size:12px;color:#cdd5e4}
+.tiles{display:flex;gap:10px;flex-wrap:wrap}
+.tile{background:#1c212b;border:1px solid #292f3c;border-radius:10px;padding:10px 14px;min-width:118px}
+.tile .v{font-weight:700}
+.tile .c{font-size:12px;color:#8e99ac;margin-top:2px}
+table{width:100%;border-collapse:collapse;font-size:12px;table-layout:fixed}
+th{position:sticky;top:0;background:#1e232e;text-align:left;padding:8px 10px;font-weight:600;color:#8e99ac;border-bottom:1px solid #3b4455;overflow:hidden;text-overflow:ellipsis}
+tbody tr:nth-child(even){background:#171b24}
+td{padding:6px 10px;border-bottom:1px solid #292f3c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.note{color:#8e99ac;font-size:12px;margin-top:8px}
+.node{padding:4px 0;border-bottom:1px solid #1c212b;font-size:12.5px}
+.node .k{color:#5eced6}
+.node .dim{color:#687284;margin-left:8px}
+.log{background:#1c212b;border:1px solid #292f3c;border-radius:8px;padding:10px 12px;color:#cdd5e4;font-size:12px;white-space:pre-wrap;max-height:320px;overflow:auto}
+</style></head><body>
+<div class="win">
+  <div class="top"><span class="logo">PWtool</span><span class="sep"></span>
+    <span class="crumb">снимок &nbsp;/&nbsp; <b>Обзор</b></span>
+  </div>
+  <div class="body">
+    <div class="main">
+      <div class="card">
+        <h2>Состояние окна</h2>
+        <div class="tiles">
+          <div class="tile"><div class="v" style="font-size:14px">1360 × 860</div><div class="c">окно</div></div>
+          <div class="tile"><div class="v" style="font-size:14px">100%</div><div class="c">масштаб</div></div>
+          <div class="tile"><div class="v" style="font-size:14px">развёрнуто</div><div class="c">меню</div></div>
+          <div class="tile"><div class="v" style="font-size:14px">нет</div><div class="c">плотный вид</div></div>
+          <div class="tile"><div class="v" style="font-size:14px">Обзор</div><div class="c">раздел</div></div>
+        </div>
+      </div>
+      <div class="card"><h2>Дерево вёрстки</h2>
+        <div class="hint">узлы показывают, из чего собрана страница и какие у них размеры</div>
+    <div class="node" style="margin-left:0px"><span class="k">окно</span> <b>PWtool</b> <span class="dim">1360 × 860 px</span><span class="dim">масштаб: 100%</span></div>
+      <div class="node" style="margin-left:18px"><span class="k">меню</span> <b>боковая панель</b> <span class="dim">228 × 860 px</span><span class="dim">состояние: развёрнуто · пунктов: 7</span></div>
+      <div class="node" style="margin-left:18px"><span class="k">раздел</span> <b>Обзор</b> <span class="dim">1132 × 860 px</span><span class="dim">масштаб: 100%</span></div>
+        <div class="node" style="margin-left:36px"><span class="k">таблица</span> <b>Чат</b> <span class="dim">-0 × 420 px</span><span class="dim">id: grid_chat · строк: 296 из 296 · колонок: 7 (скрыто 7)</span></div>
+      </div>
+      <div class="card alt"><h2>Таблицы записи</h2>
+        <div class="hint">идентификатор <code>grid_tables</code> &nbsp;•&nbsp; строк: 0 всего, 0 показано &nbsp;•&nbsp; фильтр: нет</div>
+        <table><thead><tr></tr></thead><tbody></tbody></table>
+      </div>
+      <div class="card alt"><h2>История гильдии</h2>
+        <div class="hint">идентификатор <code>grid_history</code> &nbsp;•&nbsp; строк: 0 всего, 0 показано &nbsp;•&nbsp; фильтр: нет</div>
+        <table><thead><tr></tr></thead><tbody></tbody></table>
+      </div>
+      <div class="card alt"><h2>Разбор боя</h2>
+        <div class="hint">идентификатор <code>grid_damage</code> &nbsp;•&nbsp; строк: 0 всего, 0 показано &nbsp;•&nbsp; фильтр: нет</div>
+        <table><thead><tr></tr></thead><tbody></tbody></table>
+      </div>
+      <div class="card alt"><h2>Чат</h2>
+        <div class="hint">идентификатор <code>grid_chat</code> &nbsp;•&nbsp; строк: 296 всего, 296 показано &nbsp;•&nbsp; фильтр: нет</div>
+        <table><thead><tr><th style="width:0px">время</th><th style="width:0px">тип</th><th style="width:0px">канал</th><th style="width:0px">id</th><th style="width:0px">автор</th><th style="width:0px">текст</th><th style="width:0px">смещение</th></tr></thead><tbody><tr><td>30.235</td><td>реплика игрока</td><td>4</td><td></td><td>Меnstrual</td><td>Я его накажу! у себя на стриме! пишите в пм</td><td>158718</td></tr><tr><td>33.867</td><td>реплика игрока</td><td>0</td><td></td><td>Sonker</td><td>Продам Император, Кисть императора, Радужка, Камень казни, ДДС</td><td>247839</td></tr><tr><td>48.829</td><td>реплика игрока</td><td>2</td><td></td><td>ＹＵＴＡ</td><td>СТРАЖ ТАНК ДРУ +3 В ОР В ПМ </td><td>263067</td></tr><tr><td>49.830</td><td>реплика игрока</td><td>0</td><td></td><td>darmoED</td><td>4-1 танк дд</td><td>263452</td></tr><tr><td>62.432</td><td>реплика игрока</td><td>0</td><td></td><td>Сержик</td><td>в ПП 6 мест  го кому надо - танк сик дру</td><td>321054</td></tr><tr><td>66.830</td><td>реплика игрока</td><td>0</td><td></td><td>Ноексツ</td><td>ЛЕГА СЛОЖКА СИК ПРИСТ ГОСТ ШОТЫ ЛЮБЫЕ</td><td>321993</td></tr><tr><td>67.229</td><td>реплика игрока</td><td>0</td><td></td><td>Spinу</td><td>ГШ ВАР СТРАЖ +1★Высшее начало: атака</td><td>322221</td></tr><tr><td>67.676</td><td>реплика игрока</td><td>0</td><td></td><td>Zig_Zag</td><td>ГШ ВАР СТРАЖ  ДД</td><td>322656</td></tr></tbody></table>
+      </div>
+      <div class="card alt"><h2>Логи клиента</h2>
+        <div class="hint">идентификатор <code>grid_clientlogs</code> &nbsp;•&nbsp; строк: 0 всего, 0 показано &nbsp;•&nbsp; фильтр: нет</div>
+        <table><thead><tr></tr></thead><tbody></tbody></table>
+      </div>
+      <div class="card alt"><h2>Отчёты</h2>
+        <div class="hint">идентификатор <code>grid_reports</code> &nbsp;•&nbsp; строк: 0 всего, 0 показано &nbsp;•&nbsp; фильтр: нет</div>
+        <table><thead><tr></tr></thead><tbody></tbody></table>
+      </div>
+      <div class="card"><h2>Журнал</h2>
+        <pre class="log">чат загружен: 296 записей из C:\Projects\Клан-доблесть\PW-Tool\PWtool\Записи\2026-12-03_16-18-06\чат_весь.csv (действий: 33)
+снимок интерфейса сохранён: последний.txt, последний.json, последний.html, последний.md (текст в буфере обмена)
+</pre>
+      </div>
+    </div>
+  </div>
+</div>
+</body></html>

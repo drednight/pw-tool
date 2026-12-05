@@ -8,11 +8,79 @@
 //! Winsock вызывается напрямую через FFI (ws2_32), внешние crates не нужны.
 use std::net::{IpAddr, UdpSocket};
 use std::sync::atomic::AtomicBool;
+/// Состояние правила брандмауэра: None — ещё не проверяли.
 #[cfg(windows)]
-use std::sync::Once;
+static FIREWALL_STATE: std::sync::Mutex<Option<(std::time::Instant, Firewall)>> =
+    std::sync::Mutex::new(None);
 
+/// Последнее известное состояние правила.
 #[cfg(windows)]
-static FIREWALL_ONCE: Once = Once::new();
+fn firewall_state() -> Firewall {
+    match FIREWALL_STATE.lock() {
+        Ok(g) => g.as_ref().map(|(_, st)| st.clone()).unwrap_or(Firewall::Unknown),
+        Err(_) => Firewall::Unknown,
+    }
+}
+
+/// Запомнить состояние правила.
+#[cfg(windows)]
+fn set_firewall_state(st: Firewall) {
+    if let Ok(mut g) = FIREWALL_STATE.lock() {
+        *g = Some((std::time::Instant::now(), st));
+    }
+}
+
+/// Имя правила в брандмауэре Windows.
+///
+/// Имя одно и то же здесь и в командах, которые PWtool печатает для
+/// ручного создания правила, — иначе правило создалось бы с другим
+/// именем, и программа его не нашла бы.
+pub const FIREWALL_RULE_NAME: &str = "PWtool live capture";
+
+/// Состояние правила брандмауэра: без входящего правила raw-сокет видит
+/// только исходящие кадры, и рукопожатие поймать нельзя.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Firewall {
+    /// Ещё не проверяли: правило создастся при первом захвате.
+    Unknown,
+    /// Правило есть и разрешает входящие пакеты этой программе.
+    Ready,
+    /// Нет прав администратора: правило создать нельзя.
+    NotAdmin,
+    /// Не получилось: в сообщении — причина.
+    Failed(String),
+}
+
+impl Firewall {
+    /// Готово ли правило.
+    pub fn ready(&self) -> bool {
+        matches!(self, Firewall::Ready)
+    }
+
+    /// Короткая подпись для интерфейса.
+    pub fn short(&self) -> &'static str {
+        match self {
+            Firewall::Unknown => "правило создастся при захвате",
+            Firewall::Ready => "правило есть",
+            Firewall::NotAdmin => "нужны права администратора",
+            Firewall::Failed(_) => "правило не создано",
+        }
+    }
+
+    /// Что сказать человеку и что сделать.
+    pub fn hint(&self) -> String {
+        match self {
+            Firewall::Unknown => {
+                "правило создаётся автоматически при первом захвате".to_string()
+            }
+            Firewall::Ready => "правило есть — входящие кадры доходят".to_string(),
+            Firewall::NotAdmin => {
+                "нет прав администратора: запустите PWtool от имени администратора".to_string()
+            }
+            Firewall::Failed(e) => format!("не удалось создать правило: {}", e),
+        }
+    }
+}
 
 /// Выставляется обработчиком Ctrl+C.
 pub static STOP: AtomicBool = AtomicBool::new(false);
@@ -29,7 +97,7 @@ pub fn default_route_ip() -> Option<[u8; 4]> {
 
 #[cfg(windows)]
 mod imp {
-    use super::STOP;
+    use super::{Firewall, STOP};
     use std::os::raw::{c_char, c_int, c_void};
     use std::os::windows::process::CommandExt;
     use std::process::Command;
@@ -122,44 +190,96 @@ mod imp {
     }
 
     /// Без входящего правила Windows Firewall raw-сокет видит только исходящие
-    /// кадры (рукопожатие не ловится). Правило добавляется один раз, от имени
-    /// администратора; повторные запуски ничего не меняют.
+    /// кадры (рукопожатие не ловится). Правило добавляется от имени
+    /// администратора и привязано к текущему файлу программы: если exe
+    /// переехал, правило пересоздаётся.
+    ///
+    /// Проверка идёт через PowerShell и занимает заметное время, поэтому
+    /// результат запоминается: интерфейс спрашивает про правило на каждом
+    /// кадре, а запускать PowerShell каждый раз нельзя.
     pub fn ensure_firewall_rule() -> bool {
-        let mut ok = false;
-        super::FIREWALL_ONCE.call_once(|| {
-            if !is_admin() {
-                return;
-            }
-            let exe = match std::env::current_exe() {
-                Ok(p) => p.to_string_lossy().into_owned(),
-                Err(_) => return,
-            };
-            let name = "PWtool live capture";
-            let run = |cmd: &str| {
-                let mut p = Command::new("powershell.exe");
-                // GUI-приложение не должно отдавать консоль дочернему powershell.
-                p.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-                p.args(["-NoProfile", "-NonInteractive", "-Command", cmd]);
-                p.output().ok()
-            };
-            let check = format!(
-                "(Get-NetFirewallRule -DisplayName '{}' -ErrorAction SilentlyContinue | Measure-Object).Count",
-                name
-            );
-            if run(&check)
-                .map_or(false, |o| String::from_utf8_lossy(&o.stdout).trim() != "0")
-            {
-                ok = true;
-                return;
-            }
-            let add = format!(
-                "New-NetFirewallRule -DisplayName '{}' -Direction Inbound -Action Allow -Program '{}' -Enabled True | Out-Null",
+        matches!(refresh_firewall_rule(), Firewall::Ready)
+    }
+
+    /// Состояние правила без запуска PowerShell: последнее известное.
+    pub fn firewall_rule() -> Firewall {
+        super::firewall_state()
+    }
+
+    /// Проверить (и создать) правило заново, не беря кэш.
+    pub fn refresh_firewall_rule() -> Firewall {
+        let st = firewall_rule_now();
+        super::set_firewall_state(st.clone());
+        st
+    }
+
+    /// Настоящая проверка: права, наличие правила, его привязка к exe.
+    fn firewall_rule_now() -> Firewall {
+        if !is_admin() {
+            return Firewall::NotAdmin;
+        }
+        let exe = match std::env::current_exe() {
+            Ok(p) => p.to_string_lossy().into_owned(),
+            Err(e) => return Firewall::Failed(format!("не удалось узнать путь к программе: {}", e)),
+        };
+        let name = super::FIREWALL_RULE_NAME;
+        // Один вызов PowerShell: и проверяем правило, и создаём, если его нет
+        // или оно осталось от другой копии программы.
+        //
+        // Скрипт написан построчно (через `;`), потому что `-Command`
+        // принимает одну строку. Кавычки внутри скрипта — одинарные:
+        // подстановка путей в двойных кавычках PowerShell испортила бы
+        // обратные слэши.
+        let ps = format!(
+            "$ErrorActionPreference='Stop'; \
+             $n='{name}'; $e='{exe}'; \
+             $r = Get-NetFirewallRule -DisplayName $n -ErrorAction SilentlyContinue | \
+             Select-Object -First 1; \
+             if ($r) {{ \
+             $p = Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $r | \
+             Select-Object -First 1 -ExpandProperty Program; \
+             if ($p -and ($p -ne $e)) {{ \
+             Remove-NetFirewallRule -DisplayName $n -ErrorAction SilentlyContinue; $r = $null }} \
+             elseif (($r.Enabled -eq 'False') -or ($r.Action -ne 'Allow')) {{ \
+             Set-NetFirewallRule -DisplayName $n -Enabled True -Action Allow | Out-Null }} }}; \
+             if (-not $r) {{ \
+             New-NetFirewallRule -DisplayName $n -Direction Inbound -Action Allow \
+             -Program $e -Enabled True -Profile Any | Out-Null }}; \
+             if (Get-NetFirewallRule -DisplayName $n -ErrorAction SilentlyContinue) {{ 'PWTOOL_OK' }} \
+             else {{ 'PWTOOL_NO' }}",
+            name = name,
+            exe = exe.replace('\'', "''")
+        );
+        match run_powershell(&ps) {
+            Ok(out) if out.contains("PWTOOL_OK") => Firewall::Ready,
+            Ok(out) => Firewall::Failed(format!(
+                "правило «{}» не появилось (PowerShell: {})",
                 name,
-                exe.replace('\'', "''")
-            );
-            ok = run(&add).map_or(false, |o| o.status.success());
-        });
-        ok
+                out.trim()
+            )),
+            Err(e) => Firewall::Failed(e),
+        }
+    }
+
+    /// Выполнить команду PowerShell и вернуть её вывод.
+    fn run_powershell(cmd: &str) -> Result<String, String> {
+        let mut p = Command::new("powershell.exe");
+        // GUI-приложение не должно отдавать консоль дочернему powershell.
+        p.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        p.args(["-NoProfile", "-NonInteractive", "-Command", cmd]);
+        let out = p
+            .output()
+            .map_err(|e| format!("не удалось запустить PowerShell: {}", e))?;
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        if !out.status.success() {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            return Err(if err.is_empty() {
+                format!("PowerShell вернул код {}", out.status.code().unwrap_or(-1))
+            } else {
+                err
+            });
+        }
+        Ok(text)
     }
 
     /// Все локальные IPv4-адреса (для `SIO_RCVALL` нужен конкретный адрес, НЕ 0.0.0.0).
@@ -222,7 +342,10 @@ mod imp {
                         .to_string(),
                 );
             }
-            ensure_firewall_rule();
+            // Правило создаётся один раз перед открытием сокетов
+            // (refresh_firewall_rule). Здесь смотрим только кэш, чтобы
+            // не запускать PowerShell на каждый адаптер.
+            let _ = firewall_rule();
             unsafe {
                 let mut wsa = [0u8; 512]; // с запасом под WSADATA
                 let r = WSAStartup(0x0202, wsa.as_mut_ptr() as *mut c_void);
@@ -326,7 +449,15 @@ mod imp {
     }
 
     pub fn ensure_firewall_rule() -> bool {
-        false
+        true
+    }
+
+    pub fn firewall_rule() -> super::Firewall {
+        super::Firewall::Ready
+    }
+
+    pub fn refresh_firewall_rule() -> super::Firewall {
+        super::Firewall::Ready
     }
 
     pub fn local_ipv4s() -> Vec<[u8; 4]> {
@@ -348,4 +479,49 @@ mod imp {
     }
 }
 
-pub use imp::{ensure_firewall_rule, init_console, is_admin, local_ipv4s, RawCapture};
+pub use imp::{
+    ensure_firewall_rule, firewall_rule, init_console, is_admin, local_ipv4s,
+    refresh_firewall_rule, RawCapture,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_ready_counts_as_working() {
+        assert!(Firewall::Ready.ready());
+        assert!(!Firewall::Unknown.ready());
+        assert!(!Firewall::NotAdmin.ready());
+        assert!(!Firewall::Failed("нет прав".into()).ready());
+    }
+
+    #[test]
+    fn hint_explains_cause_and_action() {
+        // Сообщение должно говорить, что делать, а не просто «нет».
+        let not_admin = Firewall::NotAdmin.hint();
+        assert!(not_admin.contains("администратор"), "{}", not_admin);
+
+        let failed = Firewall::Failed("PowerShell не найден".into()).hint();
+        assert!(failed.contains("PowerShell не найден"), "{}", failed);
+
+        // Готовое правило — тоже с пояснением, что входящие кадры доходят.
+        assert!(Firewall::Ready.hint().contains("входящие"));
+        assert!(Firewall::Unknown.hint().contains("захват"));
+    }
+
+    #[test]
+    fn short_labels_are_distinct() {
+        let labels = [
+            Firewall::Unknown.short(),
+            Firewall::Ready.short(),
+            Firewall::NotAdmin.short(),
+            Firewall::Failed(String::new()).short(),
+        ];
+        for (i, a) in labels.iter().enumerate() {
+            for b in labels.iter().skip(i + 1) {
+                assert_ne!(a, b, "подписи состояний должны различаться: {} / {}", a, b);
+            }
+        }
+    }
+}

@@ -87,8 +87,8 @@ fn modified_unix(meta: &fs::Metadata) -> i64 {
 }
 
 /// Файл считается разбором, только если он лежит внутри одной из папок
-/// рабочего пространства. Корневые CSV — это справочники пользователя
-/// (`chat_channels.csv` и т.п.), а не отчёты, поэтому они не попадают в список.
+/// рабочего пространства. Прямо в `PWtool\` лежат настройки и справочники
+/// пользователя — это не отчёты, поэтому они не попадают в список.
 fn report_file(path: &Path, root: &Path) -> bool {
     if Kind::from_path(path).is_none() {
         return false;
@@ -100,8 +100,14 @@ fn report_file(path: &Path, root: &Path) -> bool {
     if rel.components().count() < 2 {
         return false;
     }
+    // Служебные папки: ключи, настройки и справочники навыков — не разборы.
     let lower = path.to_string_lossy().to_lowercase();
-    !lower.contains("\\skills\\") && !lower.contains("/skills/")
+    for skip in ["skills", "ключи", "настройки"] {
+        if lower.contains(&format!("\\{}\\", skip)) || lower.contains(&format!("/{}/", skip)) {
+            return false;
+        }
+    }
+    true
 }
 
 fn brief(path: &Path, kind: Kind, size: u64) -> String {
@@ -243,6 +249,16 @@ pub fn save_table(label: &str, header: &[String], rows: &[Vec<String>]) -> Resul
 /// Сохранить текстовый отчёт в `PWtool\Разбор боя\` с меткой времени.
 pub fn save_text(label: &str, body: &str) -> Result<PathBuf, String> {
     let dir = workspace::ensure_dir(&workspace::damage_out());
+    save_text_in(&dir, label, body)
+}
+
+/// Сохранить текстовый отчёт в указанную папку.
+///
+/// Отчёты по записи должны лежать в папке самой записи — тогда видно,
+/// к какой записи относится каждый файл. Поэтому у `save_text` есть
+/// вариант с явной папкой.
+pub fn save_text_in(dir: &Path, label: &str, body: &str) -> Result<PathBuf, String> {
+    let dir = workspace::ensure_dir(dir);
     let path = stamp_path(&dir, label, "md");
     let text = format!(
         "# {}\n\nСоздан: {}\n\n{}",
@@ -252,6 +268,54 @@ pub fn save_text(label: &str, body: &str) -> Result<PathBuf, String> {
     );
     fs::write(&path, text).map_err(|e| e.to_string())?;
     Ok(path)
+}
+
+/// Найти `tools\md_to_pdf.py` рядом с exe или в текущей папке.
+///
+/// PDF делается снаружи: в программе нет тяжёлой библиотеки, а скрипт
+/// использует уже установленный PyMuPDF. Если Python или скрипт не найдены,
+/// это не ошибка отчёта — Markdown и CSV уже сохранены.
+fn pdf_script() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("tools").join("md_to_pdf.py"));
+            // exe в rust\target\release — поднимаемся к корню репозитория.
+            candidates.push(
+                dir.join("..")
+                    .join("..")
+                    .join("..")
+                    .join("tools")
+                    .join("md_to_pdf.py"),
+            );
+        }
+    }
+    candidates.push(PathBuf::from("tools").join("md_to_pdf.py"));
+    candidates.into_iter().find(|p| p.exists())
+}
+
+/// Сделать PDF рядом с Markdown-отчётом. Возвращает путь к PDF.
+pub fn export_pdf(md: &Path) -> Result<PathBuf, String> {
+    let script = pdf_script().ok_or_else(|| "не найден tools\\md_to_pdf.py".to_string())?;
+    let mut cmd = std::process::Command::new("python");
+    cmd.arg(&script).arg(md);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Без мелькающего окна консоли.
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().map_err(|e| format!("python: {}", e))?;
+    let pdf = md.with_extension("pdf");
+    if out.status.success() && pdf.exists() {
+        Ok(pdf)
+    } else {
+        let text = String::from_utf8_lossy(&out.stderr);
+        Err(format!(
+            "pdf: {}",
+            text.trim().lines().next().unwrap_or("ошибка")
+        ))
+    }
 }
 
 /// Показать файл системной программой (для PDF и «открыть исходный файл»).
@@ -288,6 +352,15 @@ mod tests {
         assert!(report_file(&root.join("Разбор боя").join("бой.csv"), root));
         assert!(!report_file(
             &root.join("skills").join("skill_names.csv"),
+            root
+        ));
+        // Служебные папки (ключи, настройки) — не разборы.
+        assert!(!report_file(&root.join("Ключи").join("keys.csv"), root));
+        assert!(!report_file(&root.join("Настройки").join("что.csv"), root));
+        // А вот эти — обычные разборы.
+        assert!(report_file(&root.join("Отчёты").join("чат.csv"), root));
+        assert!(report_file(
+            &root.join("Таблицы").join("персонажи.csv"),
             root
         ));
     }

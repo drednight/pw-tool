@@ -106,6 +106,7 @@ mod tests {
     }
 }
 
+#[derive(Clone)]
 pub struct Rc4 {
     s: [u8; 256],
     i: u8,
@@ -138,12 +139,32 @@ impl Rc4 {
     pub fn crypt(&mut self, data: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(data.len());
         for b in data {
-            self.i = self.i.wrapping_add(1);
-            self.j = self.j.wrapping_add(self.s[self.i as usize]);
-            self.s.swap(self.i as usize, self.j as usize);
-            let k =
-                self.s[(self.s[self.i as usize].wrapping_add(self.s[self.j as usize])) as usize];
+            let i = self.i.wrapping_add(1);
+            self.i = i;
+            let j = self.j.wrapping_add(self.s[i as usize]);
+            self.j = j;
+            self.s.swap(i as usize, j as usize);
+            let k = self.s[(self.s[i as usize].wrapping_add(self.s[j as usize])) as usize];
             out.push(b ^ k);
+        }
+        out
+    }
+
+    /// Сгенерировать `n` байт ключевого потока (без шифрования данных).
+    ///
+    /// Ключевой поток RC4 не зависит от данных: это просто последовательность
+    /// байт, с которой XOR-ится шифротекст. Поэтому перебор сдвига не должен
+    /// каждый раз заново пропускать поток: достаточно один раз получить поток
+    /// целиком, а сдвиг брать срезом.
+    pub fn keystream(&mut self, n: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            let i = self.i.wrapping_add(1);
+            self.i = i;
+            let j = self.j.wrapping_add(self.s[i as usize]);
+            self.j = j;
+            self.s.swap(i as usize, j as usize);
+            out.push(self.s[(self.s[i as usize].wrapping_add(self.s[j as usize])) as usize]);
         }
         out
     }

@@ -1,0 +1,11 @@
+[package]
+name = "gui-check"
+version = "0.1.0"
+edition = "2021"
+description = "Проверка задач интерфейса: вырезанный из gui.rs код без egui"
+
+[workspace]
+
+[[bin]]
+name = "gui-check"
+path = "main.rs"

@@ -23,5 +23,8 @@
     "**/*.pcap": true,
     "**/*.pcapng": true
   },
-  "files.encoding": "utf8"
+  "files.encoding": "utf8",
+  "workbench.editorAssociations": {
+    "file:/c:/Projects/Клан-доблесть/PW-Tool/PWtool/Таблицы/monsters.csv": "default"
+  }
 }

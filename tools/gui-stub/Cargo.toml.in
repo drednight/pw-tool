@@ -1,0 +1,15 @@
+[package]
+name = "pwtool-gui-check"
+version = "0.1.0"
+edition = "2021"
+description = "Проверка типов интерфейса PWtool без настоящего egui (заглушка)"
+
+[lib]
+name = "pwtool_gui_check"
+path = "src/lib.rs"
+
+[dependencies]
+pw-capture = { path = "PWTOOL_RUST/pwcap" }
+eframe = { path = "PWTOOL_TOOLS/gui-stub" }
+rfd = { path = "PWTOOL_TOOLS/rfd-stub" }
+windows-sys = { path = "PWTOOL_TOOLS/probe-check/windows-sys-stub" }

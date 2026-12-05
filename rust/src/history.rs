@@ -8,11 +8,8 @@ pub struct Saved {
     pub id: String,
     pub dir: PathBuf,
     pub saved: String,
-    pub source: String,
-    pub rows_count: usize,
     pub header: Vec<String>,
     pub data: Vec<Vec<String>>,
-    pub label: String,
 }
 
 pub fn folder() -> PathBuf {
@@ -103,19 +100,28 @@ pub fn save_rows(
         id: id.clone(),
         dir,
         saved: saved.clone(),
-        source: source.to_string_lossy().into_owned(),
-        rows_count: data.len(),
         header: header.to_vec(),
         data: data.to_vec(),
-        label: format!("{} — {} · {} строк", saved, table, data.len()),
     })
 }
 
+/// Снимок таблицы клана из папки записи.
+///
+/// Таблицы живут в подпапке `таблицы\`; в корне ищем только у старых
+/// записей, сделанных до перехода на единую структуру.
 pub fn save_dir(source: &Path, result_dir: &Path) -> Result<Option<Saved>, String> {
-    let csv = result_dir.join("clan.csv");
-    if !csv.exists() {
-        return Ok(None);
-    }
+    let csv = result_dir
+        .join(crate::sessions::TABLES_DIR)
+        .join("clan.csv");
+    let csv = if csv.exists() {
+        csv
+    } else {
+        let root = result_dir.join("clan.csv");
+        if !root.exists() {
+            return Ok(None);
+        }
+        root
+    };
     let (header, data) = crate::actions::read_csv(&csv)?;
     let session = result_dir.join("session.txt");
     save_rows(source, "clan", &header, &data, Some(&session)).map(Some)
@@ -159,14 +165,10 @@ pub fn list() -> Vec<Saved> {
             continue;
         };
         let saved = meta_value(&meta, "saved");
-        let rows_count = data.len();
         out.push(Saved {
             id: id.clone(),
-            label: format!("{} — {} · {} строк", saved, name, rows_count),
             dir,
             saved,
-            source: meta_value(&meta, "source"),
-            rows_count,
             header,
             data,
         });

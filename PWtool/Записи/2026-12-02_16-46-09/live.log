@@ -1,0 +1,6 @@
+адаптеры: 192.168.1.100
+ожидание рукопожатия: начните запись ДО входа в игру (на экране входа/лаунчера)
+живой лог: gnet=0 in=0 out=0 syn=0
+живой лог: gnet=0 in=0 out=0 syn=0
+живой лог: gnet=0 in=0 out=0 syn=0
+capture done packets=1419 gnet=0 in=0 out=0 syn=0 conns=0 handshakes=0 keys=0 decoded=0
