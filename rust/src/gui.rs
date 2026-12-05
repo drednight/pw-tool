@@ -767,8 +767,10 @@ struct App {
     chat: Option<chat::Log>,
     chat_aliases: Vec<chat::Alias>,
     chat_emotes: Vec<chat::Emote>,
+    chat_faces: Vec<chat::Face>,
     chat_kind: String,
     chat_channel: String,
+    chat_set: String,
     chat_show_markup: bool,
     chat_table: bool,
     chat_sel: Option<usize>,
@@ -1055,8 +1057,10 @@ impl App {
             chat: None,
             chat_aliases: chat::load_aliases(),
             chat_emotes: chat::load_emotes(),
+            chat_faces: chat::load_faces(),
             chat_kind: "все".into(),
             chat_channel: "все".into(),
+            chat_set: "все".into(),
             chat_show_markup: false,
             chat_table: true,
             chat_sel: None,
@@ -2629,23 +2633,26 @@ impl App {
                 self.chat_path = path.to_string_lossy().into_owned();
                 self.chat_aliases = chat::load_aliases();
                 self.chat_emotes = chat::load_emotes();
+                self.chat_faces = chat::load_faces();
                 self.chat = Some(log);
                 self.chat_kind = "все".into();
                 self.chat_channel = "все".into();
+                self.chat_set = "все".into();
                 self.chat_sel = None;
                 self.fill_chat_grid();
                 self.say(format!(
-                    "чат загружен: {} записей из {} (действий: {})",
+                    "чат загружен: {} записей из {} (действий: {}, смайлов: {})",
                     n,
                     loaded_from,
-                    self.chat_emotes.len()
+                    self.chat_emotes.len(),
+                    self.chat_faces.len()
                 ));
             }
             Err(e) => self.say(format!("ошибка чата: {}", e)),
         }
     }
 
-    /// Индексы сообщений после фильтра по типу, каналу и поиску.
+    /// Индексы сообщений после фильтра по типу, каналу, набору и поиску.
     fn chat_indices(&self) -> Vec<usize> {
         let Some(log) = &self.chat else {
             return Vec::new();
@@ -2661,6 +2668,9 @@ impl App {
                 if self.chat_channel != "все" && chat::channel_key(m) != self.chat_channel {
                     return false;
                 }
+                if self.chat_set != "все" && m.emotion != self.chat_set {
+                    return false;
+                }
                 if q.is_empty() {
                     return true;
                 }
@@ -2669,6 +2679,7 @@ impl App {
                     || m.author.to_lowercase().contains(&q)
                     || m.text.to_lowercase().contains(&q)
                     || label.to_lowercase().contains(&q)
+                    || chat::set_label(&m.emotion).to_lowercase().contains(&q)
                     || m.offset.to_lowercase().contains(&q)
             })
             .map(|(i, _)| i)
@@ -2681,6 +2692,7 @@ impl App {
             log.rows_for(
                 &indices,
                 &self.chat_emotes,
+                &self.chat_faces,
                 &self.chat_aliases,
                 self.chat_show_markup,
             )
@@ -2693,10 +2705,11 @@ impl App {
             [
                 "секунды с начала записи (восстановлены по блокам сжатия)",
                 "реплика игрока — с ником; короткая — без ника; системное — от сервера",
-                "0 — мировой чат, 3 — клановый (предположительно)",
+                "поле channel из пакета; для 133 подтверждён как WorldChat",
+                "набор смайлов (emotion); он же <set:index> в тексте",
                 "игровой id автора, если он есть в пакете",
                 "ник автора (у коротких и системных его нет)",
-                "текст реплики без служебной разметки",
+                "текст реплики; смайлы заменены по таблице из файлов клиента",
                 "смещение пакета в s2c.bin — по нему ищется место в потоке",
             ]
             .iter()
@@ -2713,6 +2726,7 @@ impl App {
             log.rows_for(
                 &indices,
                 &self.chat_emotes,
+                &self.chat_faces,
                 &self.chat_aliases,
                 self.chat_show_markup,
             )
@@ -8096,11 +8110,13 @@ impl App {
             .unwrap_or(0);
         let kinds = self.chat.as_ref().map(|l| l.kinds()).unwrap_or_default();
         let pairs = self.chat.as_ref().map(|l| l.channels()).unwrap_or_default();
+        let sets = self.chat.as_ref().map(|l| l.sets()).unwrap_or_default();
         let aliases = self.chat_aliases.clone();
 
         let before = (
             self.chat_kind.clone(),
             self.chat_channel.clone(),
+            self.chat_set.clone(),
             self.chat_grid.filter.clone(),
             self.chat_show_markup,
         );
@@ -8125,6 +8141,7 @@ impl App {
                 if picked != self.chat_kind {
                     self.chat_kind = picked.clone();
                     self.chat_channel = "все".into();
+                    self.chat_set = "все".into();
                 }
 
                 ui.label(RichText::new("Канал:").color(MUTED));
@@ -8159,11 +8176,32 @@ impl App {
                     self.chat_channel = chan;
                 }
 
+                ui.label(RichText::new("Набор:").color(MUTED));
+                let mut set = self.chat_set.clone();
+                let set_label = if set == "все" {
+                    "все".to_string()
+                } else {
+                    chat::set_label(&set)
+                };
+                egui::ComboBox::from_id_salt("chat_set")
+                    .width(130.0)
+                    .selected_text(set_label)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut set, "все".to_string(), "все наборы");
+                        for id in &sets {
+                            ui.selectable_value(&mut set, id.clone(), chat::set_label(id))
+                                .on_hover_text(chat::set_info(id));
+                        }
+                    });
+                if set != self.chat_set {
+                    self.chat_set = set;
+                }
+
                 ui.label(RichText::new("Поиск:").color(MUTED));
                 ui.add_sized(
                     [220.0, 24.0],
                     egui::TextEdit::singleline(&mut self.chat_grid.filter)
-                        .hint_text("автор, текст, канал ..."),
+                        .hint_text("автор, текст, канал, набор ..."),
                 );
                 ui.checkbox(&mut self.chat_show_markup, "показывать разметку / PUA")
                     .on_hover_text("Без этой галки служебные теги и PUA-коды скрыты.");
@@ -8177,8 +8215,9 @@ impl App {
                 Self::pill(ui, &format!("системные: {}", system_count), WARN);
                 ui.label(
                     RichText::new(
-                        "Канал 0 — мировой чат, 3 — клановый (предположительно). Остальные названия можно \
-                         задать в PWtool\\Отчёты\\chat_channels.csv.",
+                        "«Набор» — это emotion из пакета и <set:index> в тексте, а не канал. \
+                         Имена смайлов берутся из Surfaces\\InGame\\Emotions<set>.txt; \
+                         названия каналов можно задать в PWtool\\Отчёты\\chat_channels.csv.",
                     )
                     .small()
                     .color(MUTED),
@@ -8198,6 +8237,7 @@ impl App {
         let after = (
             self.chat_kind.clone(),
             self.chat_channel.clone(),
+            self.chat_set.clone(),
             self.chat_grid.filter.clone(),
             self.chat_show_markup,
         );
@@ -8273,6 +8313,7 @@ impl App {
                             let text = chat::display_text(
                                 &m.text,
                                 &self.chat_emotes,
+                                &self.chat_faces,
                                 self.chat_show_markup,
                             );
                             let author = if m.author.is_empty() {
@@ -8282,6 +8323,12 @@ impl App {
                             };
                             let line = format!("{} │ {} │ {}: {}", m.time, label, author, text);
                             let mut hint = chat::channel_info(&m.kind, &m.channel, &aliases);
+                            hint.push_str("\n\n");
+                            hint.push_str(&chat::set_info(&m.emotion));
+                            if let Some(f) = chat::face_hint(&m.text, &self.chat_faces) {
+                                hint.push_str("\n\n");
+                                hint.push_str(&f);
+                            }
                             if let Some(e) = chat::marker_hint(&m.text, &self.chat_emotes) {
                                 hint.push_str("\n\n");
                                 hint.push_str(&e);
@@ -8316,8 +8363,12 @@ impl App {
                     ui.label(chat::display_text(
                         &m.text,
                         &self.chat_emotes,
+                        &self.chat_faces,
                         self.chat_show_markup,
                     ));
+                    if let Some(hint) = chat::face_hint(&m.text, &self.chat_faces) {
+                        ui.label(RichText::new(hint).small().color(MUTED));
+                    }
                     if let Some(hint) = chat::marker_hint(&m.text, &self.chat_emotes) {
                         ui.label(RichText::new(hint).small().color(MUTED));
                     }
@@ -8325,10 +8376,49 @@ impl App {
             }
         }
 
-        Self::card(ui, "Действия и каналы", |ui| {
+        Self::card(ui, "Смайлы, действия и каналы", |ui| {
             ui.label(
                 RichText::new(
-                    "FaceCmd_NN — действия персонажа, не чат-смайлы. PUA и <теги> смайлами не объявляются.",
+                    "Чат-смайл на проводе: <PUA E000..E3FF><0><set:index>. \
+                     PUA — только заглушка editbox; смайл задаёт пара <0><set:index>.",
+                )
+                .small()
+                .color(MUTED),
+            );
+            ui.collapsing(
+                format!(
+                    "Смайлы чата: {} (наборы из Surfaces\\InGame\\Emotions<set>.txt)",
+                    self.chat_faces.len()
+                ),
+                |ui| {
+                    for set in 0..=31u32 {
+                        let list: Vec<&chat::Face> =
+                            self.chat_faces.iter().filter(|f| f.set == set).collect();
+                        if list.is_empty() {
+                            continue;
+                        }
+                        ui.collapsing(format!("набор {}: {}", set, list.len()), |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                for f in list {
+                                    let label = if f.glyph.is_empty() {
+                                        f.name.clone()
+                                    } else {
+                                        format!("{} {}", f.glyph, f.name)
+                                    };
+                                    ui.label(RichText::new(label).small())
+                                        .on_hover_text(format!(
+                                            "{}:{}\n{}\nкадр {}, кадров {}\n{}",
+                                            f.set, f.index, f.status, f.frame, f.frames, f.source
+                                        ));
+                                }
+                            });
+                        });
+                    }
+                },
+            );
+            ui.label(
+                RichText::new(
+                    "FaceCmd_NN — действия персонажа, не чат-смайлы. Это отдельная таблица.",
                 )
                 .small()
                 .color(MUTED),

@@ -4,10 +4,15 @@
 // восстановлено по MPPC-блокам). Числовые коды каналов сохраняются; имя
 // показывается только с явной пометкой, если оно основано на наблюдениях.
 //
-// Смайлы: из `interfaces.pck` подтверждены 33 элемента панели `FaceCmd_01..33`
-// с русскими названиями в локализации. Это icon ID интерфейса, а НЕ сетевой
-// код; поэтому подстановка делается только для явных маркеров `FaceCmd_NN`
-// или `[Название]`. Служебные PUA-коды и теги не выдаются за смайлы.
+// Смайлы чата подтверждены по клиенту:
+//   * на проводе: `<PUA E000..E3FF><0><set:index>`;
+//   * `set` — номер файла `Surfaces\InGame\Emotions<set>.txt/.dds`;
+//   * `index` — строка этого файла (с нуля), она же `Face_NN` в popface;
+//   * имя берётся из `strHint` этого файла.
+// PUA-символ — только заглушка editbox, его номер НЕ равен индексу смайла.
+//
+// 33 элемента `FaceCmd_01..33` из `actionpop.xml` — действия персонажа,
+// а не чат-смайлы; они остаются отдельной подстановкой по явным маркерам.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -16,13 +21,27 @@ use std::path::{Path, PathBuf};
 use crate::workspace;
 
 /// Заголовок отчёта чата. Порядок важен: он же используется при экспорте.
-pub const HEADER: [&str; 7] = ["время", "тип", "канал", "id", "автор", "текст", "смещение"];
+pub const HEADER: [&str; 8] = [
+    "время",
+    "тип",
+    "канал",
+    "набор",
+    "id",
+    "автор",
+    "текст",
+    "смещение",
+];
+
+/// Заголовок старых отчётов, где «канал» на самом деле был набором смайлов.
+const LEGACY_HEADER: [&str; 7] = ["время", "тип", "канал", "id", "автор", "текст", "смещение"];
 
 #[derive(Clone, Debug)]
 pub struct Message {
     pub time: String,
     pub kind: String,
     pub channel: String,
+    /// Номер набора смайлов (`emotion`), не канал.
+    pub emotion: String,
     pub id: String,
     pub author: String,
     pub text: String,
@@ -52,6 +71,23 @@ pub struct Emote {
     pub status: String,
     pub source: String,
 }
+
+/// Один чат-смайл из `Surfaces\InGame\Emotions<set>.txt`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Face {
+    pub set: u32,
+    pub index: u32,
+    pub name: String,
+    pub frame: String,
+    pub frames: String,
+    /// Условный значок PWtool; не ресурс игры и может быть пустым.
+    pub glyph: String,
+    pub status: String,
+    pub source: String,
+}
+
+/// Встроенная таблица смайлов, извлечённая из файлов клиента.
+const FACES_CSV: &str = include_str!("data/chat_smileys.csv");
 
 /// Путь к готовому отчёту чата.
 pub fn default_path() -> PathBuf {
@@ -125,10 +161,13 @@ impl Log {
             .trim_start_matches('\u{feff}');
         let head = split_row(first);
         let expected: Vec<String> = HEADER.iter().map(|s| s.to_string()).collect();
-        if head != expected {
+        let legacy: Vec<String> = LEGACY_HEADER.iter().map(|s| s.to_string()).collect();
+        let is_legacy = head == legacy;
+        if head != expected && !is_legacy {
             return Err(format!(
-                "не тот заголовок CSV: ожидалось {}, получено {}",
+                "не тот заголовок CSV: ожидалось {} (или старый {}), получено {}",
                 HEADER.join(";"),
+                LEGACY_HEADER.join(";"),
                 head.join(";")
             ));
         }
@@ -138,6 +177,24 @@ impl Log {
                 continue;
             }
             let row = split_row(line);
+            if is_legacy {
+                if row.len() < LEGACY_HEADER.len() {
+                    continue;
+                }
+                // В старом отчёте третья колонка называлась «канал», но
+                // содержала набор смайлов. Канал там не сохранялся.
+                messages.push(Message {
+                    time: field(&row, 0),
+                    kind: field(&row, 1),
+                    channel: String::new(),
+                    emotion: field(&row, 2),
+                    id: field(&row, 3),
+                    author: field(&row, 4),
+                    text: field(&row, 5),
+                    offset: field(&row, 6),
+                });
+                continue;
+            }
             if row.len() < HEADER.len() {
                 continue;
             }
@@ -145,10 +202,11 @@ impl Log {
                 time: field(&row, 0),
                 kind: field(&row, 1),
                 channel: field(&row, 2),
-                id: field(&row, 3),
-                author: field(&row, 4),
-                text: field(&row, 5),
-                offset: field(&row, 6),
+                emotion: field(&row, 3),
+                id: field(&row, 4),
+                author: field(&row, 5),
+                text: field(&row, 6),
+                offset: field(&row, 7),
             });
         }
         Ok(Self {
@@ -158,10 +216,15 @@ impl Log {
     }
 
     /// Уникальные пары тип/канал в порядке появления — для комбобокса.
+    ///
+    /// В старых отчётах канал не сохранялся, поэтому список может быть пуст.
     pub fn channels(&self) -> Vec<(String, String)> {
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
         for m in &self.messages {
+            if m.channel.is_empty() {
+                continue;
+            }
             let key = (m.kind.clone(), m.channel.clone());
             if seen.insert(key.clone()) {
                 out.push(key);
@@ -171,6 +234,22 @@ impl Log {
             a.0.cmp(&b.0)
                 .then_with(|| numeric_id(&a.1).cmp(&numeric_id(&b.1)))
         });
+        out
+    }
+
+    /// Уникальные номера наборов смайлов в отчёте — для фильтра.
+    pub fn sets(&self) -> Vec<String> {
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for m in &self.messages {
+            if m.emotion.is_empty() {
+                continue;
+            }
+            if seen.insert(m.emotion.clone()) {
+                out.push(m.emotion.clone());
+            }
+        }
+        out.sort_by_key(|s| numeric_id(s));
         out
     }
 
@@ -201,6 +280,7 @@ impl Log {
         &self,
         indices: &[usize],
         emotes: &[Emote],
+        faces: &[Face],
         aliases: &[Alias],
         show_markup: bool,
     ) -> Vec<Vec<String>> {
@@ -212,9 +292,10 @@ impl Log {
                     m.time.clone(),
                     m.kind.clone(),
                     channel_label(&m.kind, &m.channel, aliases),
+                    set_label(&m.emotion),
                     m.id.clone(),
                     m.author.clone(),
-                    display_text(&m.text, emotes, show_markup),
+                    display_text(&m.text, emotes, faces, show_markup),
                     m.offset.clone(),
                 ]
             })
@@ -244,22 +325,13 @@ fn numeric_id(s: &str) -> (u8, u64) {
 /// `PWtool\Отчёты\chat_channels.csv`.
 pub fn default_aliases() -> Vec<Alias> {
     let mut out = Vec::new();
-    let presumed = "предположительно (по наблюдениям в записях)";
-    let source = "чат_весь.csv (поле «канал»)";
-    for (kind, id, label) in [
-        ("реплика игрока", "0", "Мировой чат"),
-        ("реплика игрока", "3", "Клан / гильдия"),
-        ("короткая реплика", "0", "Мировой чат"),
-        ("короткая реплика", "3", "Клан / гильдия"),
-    ] {
-        out.push(Alias {
-            kind: kind.into(),
-            id: id.into(),
-            label: label.into(),
-            status: presumed.into(),
-            source: source.into(),
-        });
-    }
+    out.push(Alias {
+        kind: "реплика игрока".into(),
+        id: "1".into(),
+        label: "Мировой чат".into(),
+        status: "подтверждено: тип пакета 133 = WorldChat".into(),
+        source: "chatwire.rs / callid.hxx (PROTOCOL_WORLDCHAT)".into(),
+    });
     // Старый формат отчёта: тип числом (1 — обычный чат, 8 — прочие).
     for id in ["0", "1", "2", "3", "4", "5", "10"] {
         out.push(Alias {
@@ -353,6 +425,26 @@ pub fn channel_label(kind: &str, id: &str, aliases: &[Alias]) -> String {
                 format!("Тип {} · {} [неизв.]", kind, id)
             }
         })
+}
+
+/// Подпись набора смайлов для таблицы.
+pub fn set_label(id: &str) -> String {
+    if id.is_empty() {
+        "—".to_string()
+    } else {
+        format!("набор {}", id)
+    }
+}
+
+/// Подсказка для набора: где лежат имена и иконки этого набора.
+pub fn set_info(id: &str) -> String {
+    if id.is_empty() {
+        return "набор смайлов не сохранён в этом отчёте".to_string();
+    }
+    format!(
+        "набор {}\nимена и кадры: Surfaces\\InGame\\Emotions{}.txt\nиконки: Surfaces\\InGame\\Emotions{}.dds (32x32)\nмаркер в тексте: <{}:index>",
+        id, id, id, id
+    )
 }
 
 /// Подсказка для канала: откуда взято название и подтверждено ли оно.
@@ -456,9 +548,99 @@ pub fn load_emotes() -> Vec<Emote> {
     }
 }
 
+/// Встроенная таблица чат-смайлов из файлов клиента.
+pub fn default_faces() -> Vec<Face> {
+    parse_faces(FACES_CSV)
+}
+
+/// Пользовательская таблица смайлов из `PWtool\Таблицы\chat_smileys.csv`.
+/// Если файла нет или он пуст — используется встроенная.
+pub fn load_faces() -> Vec<Face> {
+    let path = workspace::data_file(
+        &workspace::tables_dir(),
+        "chat_smileys.csv",
+        &[workspace::root().join("chat_smileys.csv")],
+    );
+    if let Ok(bytes) = fs::read(&path) {
+        let text = String::from_utf8_lossy(&bytes);
+        let faces = parse_faces(&text);
+        if !faces.is_empty() {
+            return faces;
+        }
+    }
+    default_faces()
+}
+
+fn parse_faces(text: &str) -> Vec<Face> {
+    let mut lines = text.lines();
+    lines.next();
+    let mut out = Vec::new();
+    for line in lines {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let row = split_row(line);
+        if row.len() < 8 {
+            continue;
+        }
+        let (Ok(set), Ok(index)) = (field(&row, 0).parse::<u32>(), field(&row, 1).parse::<u32>())
+        else {
+            continue;
+        };
+        out.push(Face {
+            set,
+            index,
+            name: field(&row, 2),
+            frame: field(&row, 3),
+            frames: field(&row, 4),
+            glyph: field(&row, 5),
+            status: field(&row, 6),
+            source: field(&row, 7),
+        });
+    }
+    out
+}
+
+/// Найти смайл по `set:index`.
+pub fn find_face(set: u32, index: u32, faces: &[Face]) -> Option<&Face> {
+    faces.iter().find(|f| f.set == set && f.index == index)
+}
+
+fn parse_set_index(info: &str) -> Option<(u32, u32)> {
+    let (set, index) = info.split_once(':')?;
+    Some((set.trim().parse().ok()?, index.trim().parse().ok()?))
+}
+
+/// Тег `<...>` начиная с позиции `at`: содержимое и позиция после `>`.
+fn tag_at(s: &str, at: usize) -> Option<(&str, usize)> {
+    if !s[at..].starts_with('<') {
+        return None;
+    }
+    let end = s[at..].find('>')?;
+    Some((&s[at + 1..at + end], at + end + 1))
+}
+
+fn face_text(f: &Face, show: bool) -> String {
+    if show {
+        format!("<{}:{} {}>", f.set, f.index, f.name)
+    } else if f.glyph.is_empty() {
+        format!("[{}]", f.name)
+    } else {
+        format!("{} {}", f.glyph, f.name)
+    }
+}
+
+fn unknown_face(set: u32, index: u32, show: bool) -> String {
+    if show {
+        format!("<{}:{}>", set, index)
+    } else {
+        format!("[смайл {}:{}]", set, index)
+    }
+}
+
 /// Убрать служебную разметку чата. Видимый текст внутри `<^цвет[...]>`
 /// сохраняется; PUA-коды по умолчанию скрываются, а не объявляются смайлами.
-fn strip_markup(s: &str, show: bool) -> String {
+fn strip_markup(s: &str, show: bool, faces: &[Face]) -> String {
     let mut out = String::new();
     let mut rest = s;
     while let Some(start) = rest.find('<') {
@@ -468,6 +650,29 @@ fn strip_markup(s: &str, show: bool) -> String {
             return out;
         };
         let tag = &rest[start + 1..start + end];
+        let after = start + end + 1;
+
+        // AUI-элемент: <PUA><0><set:index>. Тип 0 — эмоция/смайл.
+        // PUA-символ перед тегом — только заглушка editbox, поэтому его
+        // убираем и заменяем всю последовательность именем смайла.
+        if tag == "0" {
+            if let Some((info, next)) = tag_at(rest, after) {
+                if let Some((set, index)) = parse_set_index(info) {
+                    if let Some(c) = out.chars().last() {
+                        if (0xe000..=0xe3ff).contains(&(c as u32)) {
+                            out.pop();
+                        }
+                    }
+                    match find_face(set, index, faces) {
+                        Some(f) => out.push_str(&face_text(f, show)),
+                        None => out.push_str(&unknown_face(set, index, show)),
+                    }
+                    rest = &rest[next..];
+                    continue;
+                }
+            }
+        }
+
         if let Some(color) = tag.strip_prefix('^') {
             let inner = if let Some(lb) = color.rfind('[') {
                 color[lb + 1..].trim_end_matches(']')
@@ -482,7 +687,7 @@ fn strip_markup(s: &str, show: bool) -> String {
             out.push_str(tag);
             out.push('>');
         }
-        rest = &rest[start + end + 1..];
+        rest = &rest[after..];
     }
     out.push_str(rest);
     out
@@ -490,13 +695,17 @@ fn strip_markup(s: &str, show: bool) -> String {
 
 /// Текст для показа: смайлы подставляются по явным маркерам, разметка —
 /// по переключателю. Незнакомые коды остаются видимыми как коды.
-pub fn display_text(raw: &str, emotes: &[Emote], show_markup: bool) -> String {
-    let mut out = strip_markup(raw, show_markup);
+///
+/// `faces` — таблица `Surfaces\InGame\Emotions<set>.txt`; `emotes` —
+/// действия персонажа `FaceCmd_NN`. Это разные вещи, поэтому и параметры
+/// разные.
+pub fn display_text(raw: &str, emotes: &[Emote], faces: &[Face], show_markup: bool) -> String {
+    let mut out = strip_markup(raw, show_markup, faces);
     if show_markup {
         let mut marked = String::new();
         for c in out.chars() {
             let n = c as u32;
-            if (0xe000..=0xf8ff).contains(&n) {
+            if (0xe000..=0xe3ff).contains(&n) {
                 marked.push_str(&format!("<U+{:04X}>", n));
             } else {
                 marked.push(c);
@@ -506,7 +715,7 @@ pub fn display_text(raw: &str, emotes: &[Emote], show_markup: bool) -> String {
     } else {
         out.retain(|c| {
             let n = c as u32;
-            !(0xe000..=0xf8ff).contains(&n)
+            !(0xe000..=0xe3ff).contains(&n)
         });
     }
     for e in emotes {
@@ -528,12 +737,36 @@ pub fn display_text(raw: &str, emotes: &[Emote], show_markup: bool) -> String {
     out
 }
 
-/// Подсказка для первого найденного в тексте маркера смайла.
+/// Подсказка для первого найденного в тексте действия персонажа.
 pub fn marker_hint(raw: &str, emotes: &[Emote]) -> Option<String> {
     emotes
         .iter()
         .find(|e| raw.contains(&e.marker) || raw.contains(&format!("[{}]", e.name)))
         .map(|e| format!("{} — {}\n{}: {}", e.name, e.status, e.marker, e.source))
+}
+
+/// Подсказка для первого чат-смайла `<0><set:index>`.
+pub fn face_hint(raw: &str, faces: &[Face]) -> Option<String> {
+    let mut rest = raw;
+    while let Some(start) = rest.find("<0>") {
+        let after = start + 3;
+        if let Some((info, _)) = tag_at(rest, after) {
+            if let Some((set, index)) = parse_set_index(info) {
+                return Some(match find_face(set, index, faces) {
+                    Some(f) => format!(
+                        "Смайл {}:{} — {}\n{}\n{}",
+                        f.set, f.index, f.name, f.status, f.source
+                    ),
+                    None => format!(
+                        "Смайл {}:{}\nназвание не найдено в таблице chat_smileys.csv",
+                        set, index
+                    ),
+                });
+            }
+        }
+        rest = &rest[after..];
+    }
+    None
 }
 
 /// Подсказка по каналам из локализации: названя известны, привязка к ID — нет.
@@ -555,15 +788,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn guessed_channels_are_marked_and_unknown_codes_stay_unknown() {
+    fn world_channel_is_confirmed_and_unknown_codes_stay_unknown() {
         let aliases = default_aliases();
         assert_eq!(
-            channel_label("реплика игрока", "0", &aliases),
-            "Мировой чат? (0)"
+            channel_label("реплика игрока", "1", &aliases),
+            "Мировой чат (1)"
         );
         assert_eq!(
-            channel_label("реплика игрока", "3", &aliases),
-            "Клан / гильдия? (3)"
+            channel_label("реплика игрока", "0", &aliases),
+            "Канал 0 [неизв.]"
         );
         assert_eq!(
             channel_label("реплика игрока", "7", &aliases),
@@ -590,9 +823,27 @@ mod tests {
                     20:00:01;8;0x38;8;Other;\"a; b\";0x2\n";
         let log = Log::parse(Path::new("x.csv"), text).unwrap();
         assert_eq!(log.messages.len(), 2);
-        assert_eq!(log.messages[1].channel, "0x38");
-        assert_eq!(log.channels().len(), 2);
-        assert_eq!(log.count("1", "1|0"), 1);
+        // Старый формат: третья колонка была набором смайлов, не каналом.
+        assert_eq!(log.messages[1].channel, "");
+        assert_eq!(log.messages[1].emotion, "0x38");
+        assert!(log.channels().is_empty());
+        assert_eq!(log.sets(), vec!["0", "0x38"]);
+        // Канал в старом отчёте не сохранялся, поэтому ключ канала пустой.
+        assert_eq!(log.count("1", "1|"), 1);
+    }
+
+    #[test]
+    fn parse_new_report_with_channel_and_set() {
+        let text = "время;тип;канал;набор;id;автор;текст;смещение\n\
+                    20:00:00;реплика игрока;1;2;7;Nick;привет;0x1\n";
+        let log = Log::parse(Path::new("x.csv"), text).unwrap();
+        assert_eq!(log.messages.len(), 1);
+        assert_eq!(log.messages[0].channel, "1");
+        assert_eq!(log.messages[0].emotion, "2");
+        assert_eq!(log.messages[0].author, "Nick");
+        assert_eq!(log.messages[0].text, "привет");
+        assert_eq!(log.messages[0].offset, "0x1");
+        assert_eq!(log.channels().len(), 1);
     }
 
     #[test]
@@ -610,15 +861,91 @@ mod tests {
     #[test]
     fn emote_and_markup() {
         let emotes = default_emotes();
+        let faces = default_faces();
         assert_eq!(emotes.len(), 33);
         assert_eq!(
-            display_text("привет [FaceCmd_02]", &emotes, false),
+            display_text("привет [FaceCmd_02]", &emotes, &faces, false),
             "привет 👌 Кивнуть"
         );
-        assert_eq!(display_text("\u{e000}<0><1>", &emotes, false), "");
-        assert!(display_text("\u{e000}<0><1>", &emotes, true).contains("U+E000"));
-        assert_eq!(display_text("<^ff0000[Item]>", &emotes, false), "Item");
+        assert_eq!(display_text("\u{e000}<0><1>", &emotes, &faces, false), "");
+        assert!(display_text("\u{e000}<0><1>", &emotes, &faces, true).contains("U+E000"));
+        assert_eq!(
+            display_text("<^ff0000[Item]>", &emotes, &faces, false),
+            "Item"
+        );
         assert!(marker_hint("Сесть рядом", &emotes).is_none());
         assert!(marker_hint("Сесть [FaceCmd_12]", &emotes).is_some());
+    }
+
+    #[test]
+    fn chat_face_marker_is_resolved() {
+        let emotes = default_emotes();
+        let faces = default_faces();
+        // Настоящий фрагмент из записи: PUA + <0> + <2:32>.
+        let raw = "СТРАЖ ТАНК ДРУ \u{e003}<0><2:32>";
+        assert_eq!(
+            display_text(raw, &emotes, &faces, false),
+            "СТРАЖ ТАНК ДРУ 🤢 Бяка"
+        );
+        let marked = display_text(raw, &emotes, &faces, true);
+        assert!(marked.contains("<2:32 Бяка>"), "разметка: {}", marked);
+        assert!(
+            !marked.contains("U+E003"),
+            "PUA съеден маркером: {}",
+            marked
+        );
+    }
+
+    #[test]
+    fn unknown_face_and_foreign_pua() {
+        let emotes = default_emotes();
+        let faces = default_faces();
+        assert_eq!(
+            display_text("\u{e000}<0><9:99>", &emotes, &faces, false),
+            "[смайл 9:99]"
+        );
+        // PUA вне диапазона editbox (E000..E3FF) — обычный текст.
+        assert_eq!(
+            display_text("x\u{f000}y", &emotes, &faces, false),
+            "x\u{f000}y"
+        );
+        assert_eq!(
+            display_text("x\u{f000}y", &emotes, &faces, true),
+            "x\u{f000}y"
+        );
+    }
+
+    #[test]
+    fn face_hint_points_to_source() {
+        let faces = default_faces();
+        let hint = face_hint("...\u{e003}<0><2:32>", &faces).expect("подсказка должна быть");
+        assert!(hint.contains("2:32"));
+        assert!(hint.contains("Бяка"));
+        assert!(hint.contains("Emotions2.txt"));
+    }
+
+    #[test]
+    fn embedded_face_table_matches_client_files() {
+        let faces = default_faces();
+        assert_eq!(faces.len(), 533, "ожидалось 533 смайла из Emotions0..11");
+        for f in &faces {
+            assert!(
+                !f.name.trim().is_empty(),
+                "пустое имя у {}:{}",
+                f.set,
+                f.index
+            );
+            assert!(f.source.contains(&format!("Emotions{}.txt", f.set)));
+        }
+        // Числа подтверждены на записи 2026-12-03_16-18-06.
+        let byaka = find_face(2, 32, &faces).expect("2:32 должен быть в таблице");
+        assert_eq!(byaka.name, "Бяка");
+        let smile = find_face(4, 0, &faces).expect("4:0 должен быть в таблице");
+        assert_eq!(smile.name, "Улыбаюсь");
+        assert_eq!(
+            find_face(9, 32, &faces),
+            None,
+            "в наборе 9 только 32 записи"
+        );
     }
 }
