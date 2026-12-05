@@ -7,9 +7,10 @@
   2. достаёт Surfaces/InGame/Emotions<N>.txt и .dds (N = 0..31);
   3. .dds в файлах игры уже DDS; если попадётся сырой 8-битный тайл-атлас,
      собирает из него DDS с палитрой;
-  4. режет атлас на кадры 32x32 по NUM из .txt (индекс строки = index смайла);
-  5. сохраняет assets/smileys/<set>_<index>.webp (lossless, с альфой),
-     атлас assets/smileys/atlas.webp и atlas.png (для отладки);
+  4. использует начальный кадр и число кадров из каждой строки .txt;
+  5. сохраняет превью assets/smileys/<set>_<index>.webp, полный набор
+     исходных кадров — в assets/smileys/frames/set_<set>.png, и общий атлас
+     превью assets/smileys/atlas.webp и atlas.png (для отладки);
   6. печатает сводку для проверки.
 
 Зависимости: Pillow (с поддержкой WebP). Rust-приложение WebP не читает —
@@ -138,8 +139,11 @@ def main(argv: list[str]) -> int:
     entries = {e[0]: e for e in read_directory(buf)}
 
     OUT.mkdir(parents=True, exist_ok=True)
+    frame_dir = OUT / "frames"
+    frame_dir.mkdir(parents=True, exist_ok=True)
     pat = re.compile(r'(\d+)\s+(\d+)\s+"([^"]*)"')
     tiles: list[tuple[int, int, str, Path]] = []
+    frame_total = 0
     for n in range(32):
         key_txt = f"surfaces/ingame/emotions{n}.txt"
         key_dds = f"surfaces/ingame/emotions{n}.dds"
@@ -154,15 +158,24 @@ def main(argv: list[str]) -> int:
         sheet = Image.open(tmp).convert("RGBA")
         tmp.unlink()
         cols = sheet.width // TILE
-        for idx, (start, count, name) in enumerate(items):
-            if idx >= cols * (sheet.height // TILE):
-                print(f"  набор {n}: кадров в атласе меньше, чем записей ({len(items)})")
-                break
-            tx, ty = idx % cols, idx // cols
+        available = cols * (sheet.height // TILE)
+        # Сохраняем полный исходный atlas кадров отдельно. Значения `frame`
+        # и `frames` в chat_smileys.csv адресуют именно эту раскладку.
+        sheet.save(frame_dir / f"set_{n}.png", "PNG")
+        for idx, (start_text, count_text, name) in enumerate(items):
+            start, count = int(start_text), int(count_text)
+            if count <= 0 or start < 0 or start + count > available:
+                print(
+                    f"  набор {n}, смайл {idx}: кадры {start}..{start + count} "
+                    f"вне атласа ({available} кадров)"
+                )
+                continue
+            tx, ty = start % cols, start // cols
             tile = sheet.crop((tx * TILE, ty * TILE, tx * TILE + TILE, ty * TILE + TILE))
             out = OUT / f"{n}_{idx}.webp"
             tile.save(out, "WEBP", lossless=True, quality=100, method=6)
             tiles.append((n, idx, name, out))
+            frame_total += count
 
     tiles.sort(key=lambda r: (r[0], r[1]))
     rows = (len(tiles) + ATLAS_COLS - 1) // ATLAS_COLS
@@ -173,7 +186,8 @@ def main(argv: list[str]) -> int:
     atlas.save(OUT / "atlas.png")
 
     total = sum(p.stat().st_size for *_, p in tiles)
-    print(f"наборов: {len({t[0] for t in tiles})}, смайлов: {len(tiles)}")
+    print(f"наборов: {len({t[0] for t in tiles})}, смайлов: {len(tiles)}, кадров: {frame_total}")
+    print(f"кадры по наборам: {frame_dir}")
     print(f"каталог: {OUT}")
     print(f"webp: {total} байт, атлас {atlas.width}x{atlas.height}: {(OUT / 'atlas.webp').stat().st_size} байт")
     return 0

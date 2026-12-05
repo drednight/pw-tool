@@ -2703,7 +2703,7 @@ impl App {
         self.chat_grid.set_rows(header, rows);
         self.chat_grid.set_hints(
             [
-                "секунды с начала записи (восстановлены по блокам сжатия)",
+                "чч:мм:сс.мсс — прошедшее время от первого распознанного пакета захвата; исходное значение в чат_весь.csv остаётся в секундах",
                 "реплика игрока — с ником; короткая — без ника; системное — от сервера",
                 "поле channel из пакета; для 133 подтверждён как WorldChat",
                 "набор смайлов (emotion); он же <set:index> в тексте",
@@ -8232,6 +8232,14 @@ impl App {
                 .small()
                 .color(MUTED),
             );
+            ui.label(
+                RichText::new(
+                    "Время — длительность от первого распознанного пакета захвата, не часы игры: \
+                     412.006 секунды = 00:06:52.006. Исходный чат_весь.csv хранит точное значение в секундах.",
+                )
+                .small()
+                .color(INFO),
+            );
         });
 
         let after = (
@@ -8321,7 +8329,13 @@ impl App {
                             } else {
                                 m.author.as_str()
                             };
-                            let line = format!("{} │ {} │ {}: {}", m.time, label, author, text);
+                            let line = format!(
+                                "{} │ {} │ {}: {}",
+                                chat::format_capture_time(&m.time),
+                                label,
+                                author,
+                                text
+                            );
                             let mut hint = chat::channel_info(&m.kind, &m.channel, &aliases);
                             hint.push_str("\n\n");
                             hint.push_str(&chat::set_info(&m.emotion));
@@ -8351,7 +8365,7 @@ impl App {
             if let Some(m) = self.chat.as_ref().and_then(|l| l.messages.get(i)) {
                 Self::card(ui, "Выбранное сообщение", |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(&m.time).color(ACCENT));
+                        ui.label(RichText::new(chat::format_capture_time(&m.time)).color(ACCENT));
                         ui.label(
                             RichText::new(chat::channel_label(&m.kind, &m.channel, &aliases))
                                 .color(MUTED),
