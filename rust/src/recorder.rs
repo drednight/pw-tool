@@ -16,6 +16,17 @@ use crate::{actions, theme, time, workspace};
 const WINDOW_TITLE: &str = "PWtool — сбор записи";
 const OUTPUT_DIR: &str = "Записи для отправки";
 
+const APP_BG: egui::Color32 = theme::RECORDER_BG;
+const APP_SURFACE: egui::Color32 = theme::RECORDER_SURFACE;
+const APP_TILE: egui::Color32 = theme::RECORDER_TILE;
+const APP_BORDER: egui::Color32 = theme::RECORDER_BORDER;
+const APP_ACCENT: egui::Color32 = theme::RECORDER_ACCENT;
+const APP_ACCENT_2: egui::Color32 = theme::RECORDER_ACCENT_2;
+const APP_TEXT: egui::Color32 = theme::RECORDER_TEXT;
+const APP_MUTED: egui::Color32 = theme::RECORDER_MUTED;
+const APP_GOOD: egui::Color32 = theme::RECORDER_GOOD;
+const APP_WARN: egui::Color32 = theme::RECORDER_WARN;
+
 #[derive(Clone, Copy, Default)]
 struct RecorderStats {
     packets: usize,
@@ -228,26 +239,28 @@ impl eframe::App for RecorderApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             egui::Frame::new()
-                .fill(theme::mix(theme::CARD, theme::ACCENT, 0.10))
-                .stroke(egui::Stroke::new(1.0, theme::tint(theme::ACCENT, 72)))
+                .fill(APP_SURFACE)
+                .stroke(egui::Stroke::new(1.0, APP_ACCENT))
                 .corner_radius(14.0)
                 .inner_margin(egui::Margin::same(18))
                 .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
                     ui.label(
                         RichText::new("PWTOOL  /  РЕЖИМ УЧАСТНИКА")
                             .small()
                             .strong()
-                            .color(theme::ACCENT),
+                            .color(APP_ACCENT_2),
                     );
                     ui.add_space(5.0);
                     ui.heading(
                         RichText::new("Сбор записи для расшифровки")
                             .size(26.0)
-                            .strong(),
+                            .strong()
+                            .color(APP_TEXT),
                     );
                     ui.label(
                         RichText::new("Запишите игровой сеанс — программа сохранит трафик, ключи и статистику для автора.")
-                            .color(theme::MUTED),
+                            .color(APP_MUTED),
                     );
                 });
             ui.add_space(12.0);
@@ -276,7 +289,7 @@ impl eframe::App for RecorderApp {
                 ui.horizontal(|ui| {
                     if !self.running() {
                         let button = egui::Button::new(RichText::new("●  Начать запись").strong().color(theme::ON_COLOR_GREEN))
-                            .fill(theme::GOOD)
+                            .fill(APP_GOOD)
                             .min_size(egui::vec2(180.0, 42.0));
                         if ui.add(button).clicked() {
                             self.start();
@@ -307,13 +320,13 @@ impl eframe::App for RecorderApp {
                     }
                 });
                 ui.add_space(6.0);
-                ui.label(RichText::new(&self.status).color(theme::ACCENT));
+                ui.label(RichText::new(&self.status).color(APP_ACCENT));
                 if self.running() {
-                    ui.label(RichText::new("В файл попадают только пакеты игрового TCP-порта 29000. Это всё равно игровые сетевые данные — не публикуйте запись открыто.").small().color(theme::MUTED));
+                    ui.label(RichText::new("В файл попадают только пакеты игрового TCP-порта 29000. Это всё равно игровые сетевые данные — не публикуйте запись открыто.").small().color(APP_MUTED));
                 }
                 if let Some(directory) = &self.output {
                     ui.add_space(2.0);
-                    ui.label(RichText::new(format!("Папка: {}", directory.display())).small().monospace().color(theme::MUTED));
+                    ui.label(RichText::new(format!("Папка: {}", directory.display())).small().monospace().color(APP_MUTED));
                     if !self.running() {
                         ui.label(RichText::new("Отправьте автору «запись.pcap», «keys.txt» и «описание.txt».").small().strong());
                     }
@@ -324,23 +337,23 @@ impl eframe::App for RecorderApp {
             panel(ui, "Статистика захвата", |ui| {
                 let s = self.live_stats;
                 ui.horizontal_wrapped(|ui| {
-                    metric_tile(ui, "Пакеты", s.packets, theme::MUTED);
-                    metric_tile(ui, "GNET", s.gnet, if s.gnet > 0 { theme::GOOD } else { theme::FAINT });
-                    metric_tile(ui, "SYN", s.syn, if s.syn > 0 { theme::GOOD } else { theme::FAINT });
-                    metric_tile(ui, "Соединения", s.connections, theme::INFO);
-                    metric_tile(ui, "Рукопожатия", s.handshakes, if s.handshakes > 0 { theme::GOOD } else { theme::FAINT });
-                    metric_tile(ui, "Ключи", s.keys, if s.keys > 0 { theme::GOOD } else { theme::FAINT });
-                    metric_tile(ui, "Расшифровано", s.decoded, theme::ACCENT_2);
+                    metric_tile(ui, "Пакеты", s.packets, APP_MUTED);
+                    metric_tile(ui, "GNET", s.gnet, if s.gnet > 0 { APP_GOOD } else { APP_MUTED });
+                    metric_tile(ui, "SYN", s.syn, if s.syn > 0 { APP_GOOD } else { APP_MUTED });
+                    metric_tile(ui, "Соединения", s.connections, APP_ACCENT);
+                    metric_tile(ui, "Рукопожатия", s.handshakes, if s.handshakes > 0 { APP_GOOD } else { APP_MUTED });
+                    metric_tile(ui, "Ключи", s.keys, if s.keys > 0 { APP_GOOD } else { APP_MUTED });
+                    metric_tile(ui, "Расшифровано", s.decoded, APP_ACCENT_2);
                 });
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new(format!("Входящих: {}", s.incoming)).small().color(theme::MUTED));
-                    ui.label(RichText::new(format!("Исходящих: {}", s.outgoing)).small().color(theme::MUTED));
-                    ui.label(RichText::new(format!("Объём трафика: {} КБ", s.bytes / 1024)).small().color(theme::MUTED));
+                    ui.label(RichText::new(format!("Входящих: {}", s.incoming)).small().color(APP_MUTED));
+                    ui.label(RichText::new(format!("Исходящих: {}", s.outgoing)).small().color(APP_MUTED));
+                    ui.label(RichText::new(format!("Объём трафика: {} КБ", s.bytes / 1024)).small().color(APP_MUTED));
                 });
                 if self.running() && s.packets == 0 {
                     ui.add_space(4.0);
-                    ui.label(RichText::new("Ожидание игрового трафика…").small().color(theme::WARN));
+                    ui.label(RichText::new("Ожидание игрового трафика…").small().color(APP_WARN));
                 }
             });
 
@@ -353,7 +366,7 @@ impl eframe::App for RecorderApp {
                 warning(ui, error);
             }
             ui.add_space(6.0);
-            ui.label(RichText::new("Важно: keys.txt позволяет расшифровывать эту запись. Отправляйте всю папку только автору напрямую и не публикуйте её открыто.").small().color(theme::WARN));
+            ui.label(RichText::new("Важно: keys.txt позволяет расшифровывать эту запись. Отправляйте всю папку только автору напрямую и не публикуйте её открыто.").small().color(APP_WARN));
         });
     }
 }
@@ -361,8 +374,8 @@ impl eframe::App for RecorderApp {
 pub fn run() -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([760.0, 720.0])
-            .with_min_inner_size([640.0, 600.0])
+            .with_inner_size([900.0, 780.0])
+            .with_min_inner_size([680.0, 620.0])
             .with_title(WINDOW_TITLE),
         ..Default::default()
     };
@@ -370,22 +383,54 @@ pub fn run() -> Result<(), String> {
         WINDOW_TITLE,
         options,
         Box::new(|cc| {
-            theme::install(&cc.egui_ctx);
+            install_recorder_theme(&cc.egui_ctx);
             Ok(Box::new(RecorderApp::new()))
         }),
     )
     .map_err(|e| e.to_string())
 }
 
+fn install_recorder_theme(ctx: &egui::Context) {
+    theme::install(ctx);
+    let mut visuals = egui::Visuals::dark();
+    visuals.override_text_color = Some(APP_TEXT);
+    visuals.panel_fill = APP_BG;
+    visuals.window_fill = APP_BG;
+    visuals.extreme_bg_color = theme::RECORDER_EXTREME;
+    visuals.faint_bg_color = APP_TILE;
+    visuals.hyperlink_color = APP_ACCENT;
+    visuals.selection.bg_fill = theme::tint(APP_ACCENT, 75);
+    visuals.selection.stroke = egui::Stroke::new(1.0, APP_ACCENT);
+    visuals.widgets.noninteractive.bg_fill = APP_SURFACE;
+    visuals.widgets.noninteractive.weak_bg_fill = APP_SURFACE;
+    visuals.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, APP_BORDER);
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, APP_TEXT);
+    visuals.widgets.inactive.bg_fill = APP_TILE;
+    visuals.widgets.inactive.weak_bg_fill = APP_TILE;
+    visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, APP_BORDER);
+    visuals.widgets.inactive.fg_stroke = egui::Stroke::new(1.0, APP_TEXT);
+    visuals.widgets.hovered.bg_fill = APP_SURFACE;
+    visuals.widgets.hovered.weak_bg_fill = APP_SURFACE;
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, APP_ACCENT);
+    visuals.widgets.hovered.fg_stroke = egui::Stroke::new(1.0, APP_TEXT);
+    visuals.widgets.active.bg_fill = APP_ACCENT;
+    visuals.widgets.active.weak_bg_fill = APP_ACCENT;
+    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, APP_ACCENT);
+    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.0, APP_BG);
+    visuals.widgets.open.bg_fill = APP_SURFACE;
+    visuals.widgets.open.weak_bg_fill = APP_SURFACE;
+    ctx.set_visuals(visuals);
+}
+
 fn panel(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::group(ui.style())
-        .fill(theme::CARD)
-        .stroke(egui::Stroke::new(1.0, theme::CARD_BORDER))
+        .fill(APP_SURFACE)
+        .stroke(egui::Stroke::new(1.0, APP_BORDER))
         .corner_radius(10.0)
         .inner_margin(egui::Margin::same(14))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).strong().size(15.0));
+            ui.label(RichText::new(title).strong().size(15.0).color(APP_TEXT));
             ui.add_space(7.0);
             body(ui);
         });
@@ -393,10 +438,10 @@ fn panel(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
 
 fn instruction(ui: &mut egui::Ui, number: &str, title: &str, detail: &str) {
     ui.horizontal_top(|ui| {
-        ui.label(RichText::new(number).strong().color(theme::ACCENT));
+        ui.label(RichText::new(number).strong().color(APP_ACCENT_2));
         ui.vertical(|ui| {
-            ui.label(RichText::new(title).strong());
-            ui.label(RichText::new(detail).small().color(theme::MUTED));
+            ui.label(RichText::new(title).strong().color(APP_TEXT));
+            ui.label(RichText::new(detail).small().color(APP_MUTED));
         });
     });
     ui.add_space(4.0);
@@ -404,20 +449,20 @@ fn instruction(ui: &mut egui::Ui, number: &str, title: &str, detail: &str) {
 
 fn metric_tile(ui: &mut egui::Ui, title: &str, value: usize, color: egui::Color32) {
     egui::Frame::new()
-        .fill(theme::TILE)
-        .stroke(egui::Stroke::new(1.0, theme::CARD_BORDER))
+        .fill(APP_TILE)
+        .stroke(egui::Stroke::new(1.0, APP_BORDER))
         .corner_radius(8.0)
         .inner_margin(egui::Margin::symmetric(10, 7))
         .show(ui, |ui| {
             ui.set_min_width(92.0);
-            ui.label(RichText::new(title).small().color(theme::MUTED));
+            ui.label(RichText::new(title).small().color(APP_MUTED));
             ui.label(RichText::new(value.to_string()).size(20.0).strong().color(color));
         });
 }
 
 fn warning(ui: &mut egui::Ui, message: &str) {
     ui.add_space(8.0);
-    ui.label(RichText::new(message).color(theme::WARN).strong());
+    ui.label(RichText::new(message).color(APP_WARN).strong());
 }
 
 fn capture_with_session_keys(

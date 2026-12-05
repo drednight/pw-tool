@@ -63,6 +63,19 @@ pub const ON_COLOR: Color32 = Color32::from_rgb(9, 23, 21);
 pub const ON_COLOR_GREEN: Color32 = Color32::from_rgb(8, 22, 16);
 pub const ON_COLOR_RED: Color32 = Color32::from_rgb(24, 10, 9);
 
+// Отдельная холодная палитра упрощённого сборщика для участников.
+pub const RECORDER_BG: Color32 = Color32::from_rgb(12, 17, 30);
+pub const RECORDER_EXTREME: Color32 = Color32::from_rgb(8, 12, 22);
+pub const RECORDER_SURFACE: Color32 = Color32::from_rgb(22, 31, 51);
+pub const RECORDER_TILE: Color32 = Color32::from_rgb(30, 43, 68);
+pub const RECORDER_BORDER: Color32 = Color32::from_rgb(57, 76, 109);
+pub const RECORDER_ACCENT: Color32 = Color32::from_rgb(119, 181, 255);
+pub const RECORDER_ACCENT_2: Color32 = Color32::from_rgb(105, 222, 212);
+pub const RECORDER_TEXT: Color32 = Color32::from_rgb(242, 246, 255);
+pub const RECORDER_MUTED: Color32 = Color32::from_rgb(181, 195, 218);
+pub const RECORDER_GOOD: Color32 = Color32::from_rgb(91, 208, 157);
+pub const RECORDER_WARN: Color32 = Color32::from_rgb(255, 193, 101);
+
 /// Текст обычной строки журнала.
 pub const LOG_TEXT: Color32 = Color32::from_rgb(198, 212, 209);
 
