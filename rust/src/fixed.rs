@@ -1338,41 +1338,47 @@ mod tests {
         }
     }
 
-    /// Блок типа 117 побайтово совпадает с блоком из хвоста записи типа 92
-    /// для того же ID объекта. Это единственная связь 117 и 92, которая
-    /// доказана байт в байт.
+    /// Блоки типа 117 побайтово совпадают с блоком в хвосте типа 92
+    /// для того же ID объекта. Сверяем все экземпляры, а не один: это
+    /// регрессионная проверка границы и содержимого, не трактовка полей.
     #[test]
     fn entity_block_matches_type_92_tail() {
         let Some(buf) = capture("PWtool/Записи/2026-12-03_16-18-06/s2c.bin") else {
             return;
         };
-        let block = bodies_of(&buf, 117).remove(0);
-        // Блок типа 92: маркер | u32 | u8 | id | u8 длина ника | ник,
-        // затем три поля (u32 | u32 | u8) и сам блок с префиксом `cuint`.
-        let mut found = None;
-        for body in bodies_of(&buf, 92) {
-            if body.len() < 18 || &body[4..8] != &GROUP_MARKER {
-                continue;
+        let blocks = bodies_of(&buf, 117);
+        assert_eq!(blocks.len(), 3, "три блока типа 117");
+        let records = bodies_of(&buf, 92);
+        assert_eq!(records.len(), 611, "пакеты типа 92 в контрольной записи");
+
+        for block in &blocks {
+            // Блок типа 92: маркер | u32 | u8 | id | u8 длина ника | ник,
+            // затем три поля (u32 | u32 | u8) и сам блок с префиксом `cuint`.
+            let mut found = false;
+            for body in &records {
+                if body.len() < 18 || &body[4..8] != &GROUP_MARKER {
+                    continue;
+                }
+                if &body[13..17] != &block[12..16] {
+                    continue;
+                }
+                // После длины и UTF-16LE ника идут три поля, затем блок.
+                let nick_len = body[17] as usize;
+                let start = 18 + nick_len + 9;
+                let Some(end) = start.checked_add(2 + 180) else {
+                    continue;
+                };
+                if body.len() >= end && &body[start..end] == &block[16..198] {
+                    found = true;
+                    break;
+                }
             }
-            if &body[13..17] != &block[12..16] {
-                continue;
-            }
-            // Хвост записи типа 92: длина ника, ник, три поля, затем блок.
-            let nick_len = body[17] as usize;
-            let start = 18 + nick_len + 9;
-            if body.len() < start + 2 || &body[start..start + 2] != &block[16..18] {
-                continue;
-            }
-            if &body[start..start + 2 + 180] != &block[16..198] {
-                continue;
-            }
-            found = Some(body.len());
-            break;
+            assert!(
+                found,
+                "блок 117 для ID {} должен побайтово найтись в хвосте 92",
+                be32(&block[12..16])
+            );
         }
-        assert!(
-            found.is_some(),
-            "блок типа 117 должен найтись в записи типа 92"
-        );
     }
 
     /// Чужое тело типа 117 не принимается: и префикс, и маркер, и длина.
