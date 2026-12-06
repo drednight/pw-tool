@@ -1523,6 +1523,9 @@ pub mod egui {
         pub fn make_persistent_id(&self, _id_salt: impl std::hash::Hash) -> Id {
             Id(0)
         }
+        pub fn scope_id(&self) -> Id {
+            Id(0)
+        }
         pub fn interact(&self, _rect: Rect, _id: Id, _sense: Sense) -> Response {
             Response::default()
         }

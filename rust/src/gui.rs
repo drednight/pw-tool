@@ -8426,7 +8426,7 @@ impl App {
                                 }
                             });
                             let response = ui
-                                .interact(row.response.rect, ui.id().with(("chat-message", i)), egui::Sense::click())
+                                .interact(row.response.rect, ui.scope_id().with(("chat-message", i)), egui::Sense::click())
                                 .on_hover_text(hint);
                             if self.chat_sel == Some(i) {
                                 ui.painter().rect_stroke(

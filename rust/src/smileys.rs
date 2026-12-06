@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use egui::{ColorImage, Context, TextureHandle};
+use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
 
 /// Сторона одного смайла в пикселях (кадры в `Emotions<set>.dds` по 32×32).
 pub const TILE: u32 = 32;
@@ -67,7 +67,7 @@ impl Book {
         let handle = ctx.load_texture(
             format!("smileys/{}_{}", set, index),
             ColorImage::from_rgba_unmultiplied([image.width as usize, image.height as usize], &image.pixels),
-            egui::TextureOptions::NEAREST,
+            TextureOptions::NEAREST,
         );
         self.icons.insert(key, handle);
         true

@@ -13,3 +13,4 @@ pw-capture = { path = "PWTOOL_RUST/pwcap" }
 eframe = { path = "PWTOOL_TOOLS/gui-stub" }
 rfd = { path = "PWTOOL_TOOLS/rfd-stub" }
 windows-sys = { path = "PWTOOL_TOOLS/probe-check/windows-sys-stub" }
+image = { version = "0.25", default-features = false, features = ["webp"] }
