@@ -46,6 +46,16 @@ pub struct SkillNameRow {
     pub source_id: u32,
 }
 
+/// Исходная ссылка навыка на ресурс графики. Имя ресурса не обязательно
+/// является именно UI-иконкой, поэтому сопоставление с atlas всегда кандидат.
+#[derive(Clone, Debug)]
+pub struct SkillIconRef {
+    pub id: u32,
+    pub name: String,
+    pub icon: String,
+    pub pack: String,
+}
+
 // ─────────────────────────────── наблюдения ───────────────────────────────
 
 /// Откуда взялось значение: парсер, запись, пакет и смещение.
@@ -1745,6 +1755,28 @@ impl Base {
             )?;
         }
         Ok(())
+    }
+
+    /// Прочитать ресурсы графики навыков для поиска только предварительных
+    /// совпадений с именами плиток `iconlist_skill`.
+    pub fn skill_icon_refs(&self) -> Result<Vec<SkillIconRef>, String> {
+        let rows = self.conn.query(
+            "select id, name_rus, icon, icon_pack from skills
+             where trim(icon) <> '' order by id",
+            &[],
+        )?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|r| {
+                let id = r[0].as_i64()?.try_into().ok()?;
+                Some(SkillIconRef {
+                    id,
+                    name: r[1].as_text(),
+                    icon: r[2].as_text(),
+                    pack: r[3].as_text(),
+                })
+            })
+            .collect())
     }
 
     /// Прочитать названия навыков с отметками источника и достоверности.

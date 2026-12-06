@@ -136,6 +136,41 @@ pub fn load() -> Vec<CachedKey> {
         .collect()
 }
 
+/// Сформировать переносимый файл ключей только для соединений этой записи.
+/// `connections` использует строку `conn=...` из существующего формата.
+pub fn export_for_connections(connections: &[String]) -> (String, usize) {
+    let wanted: std::collections::HashSet<String> = connections.iter().cloned().collect();
+    let selected: Vec<CachedKey> = load()
+        .into_iter()
+        .filter(|key| wanted.contains(&conn_id(&key.conn)))
+        .collect();
+    let mut text = format!("{}\n", HEADER);
+    text.push_str("# Ключи только для соединений, вошедших в эту запись.\n");
+    for key in &selected {
+        text.push_str(&render(key));
+        text.push('\n');
+    }
+    if selected.is_empty() {
+        text.push_str("# Ключ не получен: запись могла начаться после рукопожатия.\n");
+    }
+    (text, selected.len())
+}
+
+/// Импортировать переносимый файл ключей, не перезаписывая остальные записи.
+pub fn import_file(path: &Path) -> Result<usize, String> {
+    let text = fs::read_to_string(path)
+        .map_err(|e| format!("не удалось прочитать {}: {}", path.display(), e))?;
+    let imported = parse(&text);
+    if imported.is_empty() {
+        return Err(format!("в {} не найдено корректных ключей", path.display()));
+    }
+    let count = imported.len();
+    for key in &imported {
+        save(key)?;
+    }
+    Ok(count)
+}
+
 fn parse(text: &str) -> Vec<CachedKey> {
     text.lines()
         .filter_map(|line| {

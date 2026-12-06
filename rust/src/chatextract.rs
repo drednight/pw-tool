@@ -2,7 +2,12 @@
 //
 // Разбор тел пакетов живёт в `chatwire`; здесь — превращение найденных
 // реплик в CSV того же формата, который читает просмотрщик `chat.rs`:
-//   время;тип;канал;id;автор;текст;смещение
+//   время;тип;канал;набор;id;автор;текст;смещение
+//
+// «набор» — номер набора смайлов (`emotion`), а не канал. Это то же число,
+// что в маркере `<set:index>` и в имени файла `Emotions<set>.txt`.
+// Старые CSV из 7 колонок (где «канал» на самом деле был набором) ещё
+// читаются просмотрщиком.
 //
 // Время берётся из карты смещение→секунды (`s2c_time.csv`), если она есть.
 // Без карты колонка времени остаётся пустой: выдумывать время нельзя.
@@ -18,7 +23,16 @@ use crate::chatwire::{self, Line};
 pub const FILE_NAME: &str = "чат_весь.csv";
 
 /// Заголовок CSV: он же используется просмотрщиком.
-pub const HEADER: [&str; 7] = ["время", "тип", "канал", "id", "автор", "текст", "смещение"];
+pub const HEADER: [&str; 8] = [
+    "время",
+    "тип",
+    "канал",
+    "набор",
+    "id",
+    "автор",
+    "текст",
+    "смещение",
+];
 
 /// Вид реплики по типу пакета.
 fn kind_name(kind: u32) -> &'static str {
@@ -100,6 +114,7 @@ pub fn to_csv(lines: &[Line], time_map: &[(usize, f64)]) -> String {
                 csv_field(&time),
                 csv_field(kind_name(l.kind)),
                 csv_field(&l.channel.to_string()),
+                csv_field(&l.emotion.to_string()),
                 csv_field(""),
                 csv_field(&l.author),
                 csv_field(&l.text),
@@ -143,7 +158,10 @@ mod tests {
     #[test]
     fn csv_has_expected_header() {
         let out = to_csv(&[], &[]);
-        assert_eq!(out.trim_end(), "время;тип;канал;id;автор;текст;смещение");
+        assert_eq!(
+            out.trim_end(),
+            "время;тип;канал;набор;id;автор;текст;смещение"
+        );
     }
 
     #[test]
@@ -152,6 +170,7 @@ mod tests {
             kind: chatwire::T_PLAYER,
             offset: 1234,
             channel: 3,
+            emotion: 1,
             author: "Sonker".into(),
             text: "Продам Император".into(),
         };
@@ -159,13 +178,14 @@ mod tests {
         let out = to_csv(&[line], &map);
         let row = out.lines().nth(1).expect("должна быть строка");
         let f: Vec<&str> = row.split(';').collect();
-        assert_eq!(f.len(), 7);
+        assert_eq!(f.len(), 8);
         assert_eq!(f[0], "1.500");
         assert_eq!(f[1], "реплика игрока");
         assert_eq!(f[2], "3");
-        assert_eq!(f[4], "Sonker");
-        assert_eq!(f[5], "Продам Император");
-        assert_eq!(f[6], "1234");
+        assert_eq!(f[3], "1");
+        assert_eq!(f[5], "Sonker");
+        assert_eq!(f[6], "Продам Император");
+        assert_eq!(f[7], "1234");
     }
 
     /// Разметка клиента сохраняется: её показывает просмотрщик.
@@ -175,6 +195,7 @@ mod tests {
             kind: chatwire::T_SHORT,
             offset: 7,
             channel: 0,
+            emotion: 3,
             author: String::new(),
             text: "\u{e000}<0><3:39>на кх +7".into(),
         };
@@ -192,6 +213,7 @@ mod tests {
             kind: chatwire::T_SYSTEM,
             offset: 1,
             channel: 0,
+            emotion: 0,
             author: String::new(),
             text: "а;б".into(),
         };

@@ -12,13 +12,18 @@
 // поэтому значение берётся из следующего байта.
 //
 // Вёрстка подтверждена на всех пакетах записи:
-//   133 (подтип 1): [6]=cuint длины ника, ник UTF-16LE,
+//   133 (канал 1):  [1]=набор смайлов, [6]=cuint длины ника, ник UTF-16LE,
 //                    затем cuint длины текста, текст UTF-16LE.
-//   4803:            [6]=cuint длины текста, текст UTF-16LE.
-//   80:              [6]=cuint длины текста, текст UTF-16LE.
+//   4803:            [1]=набор смайлов, [6]=cuint длины текста, текст UTF-16LE.
+//   80:              [1]=набор смайлов, [6]=cuint длины текста, текст UTF-16LE.
 //
-// ВАЖНО: смысл полей не додумывается. Канал и автор выводятся только там,
-// где вёрстка это доказывает; где доказать нельзя — остаётся пусто.
+// ВАЖНО: [1] — это НЕ канал чата, а набор смайлов (`emotion`). В записи
+// 2026-12-03_16-18-06 все 135 маркеров `<set:index>` совпали с [1] и ни
+// разу не совпали с [0]. Поэтому `channel` и `emotion` хранятся отдельно:
+// путать их — значит показывать набор смайлов как канал.
+//
+// Смысл остальных полей не додумывается. Канал и автор выводятся только
+// там, где вёрстка это доказывает; где доказать нельзя — остаётся пусто.
 // Никаких «названий каналов по догадке»: коды каналов остаются числами.
 
 use crate::gnet;
@@ -30,9 +35,6 @@ pub const T_SHORT: u32 = 4803;
 /// Тип пакета: системное сообщение (подсказка, реплика NPC, анонс).
 pub const T_SYSTEM: u32 = 80;
 
-/// Подтип типа 133: реплика игрока (есть ник).
-const SUB_PLAYER: u8 = 1;
-
 /// Одна распознанная реплика.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
@@ -40,8 +42,13 @@ pub struct Line {
     pub kind: u32,
     /// Смещение начала пакета в потоке.
     pub offset: usize,
-    /// Код канала (из заголовка пакета). Число, без придуманного названия.
+    /// Поле `channel` из тела пакета. Число, без придуманного названия.
     pub channel: u32,
+    /// Набор смайлов (`emotion`), к которому относится реплика.
+    ///
+    /// Это тот же номер, что в клиентском маркере `<set:index>` и в
+    /// `Surfaces\InGame\Emotions<set>.txt`. Не канал чата.
+    pub emotion: u32,
     /// Ник автора, если вёрстка его подтверждает.
     pub author: String,
     /// Текст реплики.
@@ -102,12 +109,13 @@ fn string_at(body: &[u8], at: usize) -> Option<(String, usize)> {
 /// в потоке (для отчёта о происхождении).
 pub fn parse_body(kind: u32, body: &[u8], offset: usize) -> Option<Line> {
     match kind {
-        // Сообщение игрока: заголовок, ник, затем текст.
+        // Сообщение игрока: канал, набор смайлов, roleid, ник, затем текст.
         T_PLAYER => {
-            if body.first() != Some(&SUB_PLAYER) || body.len() < 8 {
+            if body.len() < 8 {
                 return None;
             }
-            let channel = body[1] as u32;
+            let channel = body[0] as u32;
+            let emotion = body[1] as u32;
             let (author, after) = string_at(body, 6)?;
             if author.trim().is_empty() {
                 return None;
@@ -120,17 +128,19 @@ pub fn parse_body(kind: u32, body: &[u8], offset: usize) -> Option<Line> {
                 kind,
                 offset,
                 channel,
+                emotion,
                 author,
                 text,
             })
         }
-        // Короткая реплика: [6]=cuint длины текста, текст UTF-16LE.
-        // Код канала — в [1], как у типа 133.
+        // Короткая реплика: [0]=канал, [1]=набор смайлов, [6]=cuint длины
+        // текста, текст UTF-16LE.
         T_SHORT => {
             if body.len() < 8 {
                 return None;
             }
-            let channel = body[1] as u32;
+            let channel = body[0] as u32;
+            let emotion = body[1] as u32;
             let (text, _) = string_at(body, 6)?;
             if text.trim().is_empty() {
                 return None;
@@ -139,6 +149,7 @@ pub fn parse_body(kind: u32, body: &[u8], offset: usize) -> Option<Line> {
                 kind,
                 offset,
                 channel,
+                emotion,
                 author: String::new(),
                 text,
             })
@@ -148,6 +159,8 @@ pub fn parse_body(kind: u32, body: &[u8], offset: usize) -> Option<Line> {
             if body.len() < 8 {
                 return None;
             }
+            let channel = body[0] as u32;
+            let emotion = body[1] as u32;
             let (text, _) = string_at(body, 6)?;
             if text.trim().is_empty() {
                 return None;
@@ -155,7 +168,8 @@ pub fn parse_body(kind: u32, body: &[u8], offset: usize) -> Option<Line> {
             Some(Line {
                 kind,
                 offset,
-                channel: 0,
+                channel,
+                emotion,
                 author: String::new(),
                 text,
             })
@@ -200,9 +214,9 @@ pub fn covered_bytes(s2c: &[u8]) -> usize {
 mod tests {
     use super::*;
 
-    /// Собрать тело пакета типа 133: заголовок, ник, текст.
-    fn player_body(channel: u8, author: &str, text: &str) -> Vec<u8> {
-        let mut b = vec![1u8, channel, 0, 0, 0, 0, 0];
+    /// Собрать тело пакета типа 133: канал, набор смайлов, ник, текст.
+    fn player_body(channel: u8, emotion: u8, author: &str, text: &str) -> Vec<u8> {
+        let mut b = vec![channel, emotion, 0, 0, 0, 0, 0];
         b[6] = (author.chars().count() * 2) as u8;
         b.extend(utf16_bytes(author));
         b.push((text.chars().count() * 2) as u8);
@@ -212,13 +226,14 @@ mod tests {
 
     #[test]
     fn player_message_has_author_and_text() {
-        let body = player_body(0, "Sonker", "Продам Император");
+        let body = player_body(1, 0, "Sonker", "Продам Император");
         let line = parse_body(T_PLAYER, &body, 100).expect("реплика должна разобраться");
         assert_eq!(line.kind, T_PLAYER);
         assert_eq!(line.offset, 100);
         assert_eq!(line.author, "Sonker");
         assert_eq!(line.text, "Продам Император");
-        assert_eq!(line.channel, 0);
+        assert_eq!(line.channel, 1);
+        assert_eq!(line.emotion, 0);
     }
 
     /// Длина строки больше 127 байт кодируется 2-байтовым cuint:
@@ -236,6 +251,8 @@ mod tests {
         let line = parse_body(T_PLAYER, &body, 0).expect("2-байтовая длина должна разбираться");
         assert_eq!(line.author, "A");
         assert_eq!(line.text, text);
+        assert_eq!(line.channel, 1);
+        assert_eq!(line.emotion, 0);
     }
 
     #[test]
@@ -246,6 +263,8 @@ mod tests {
         body.extend(utf16_bytes(text));
         let line = parse_body(T_SHORT, &body, 0).expect("короткая реплика должна разобраться");
         assert_eq!(line.text, "капец вы");
+        assert_eq!(line.channel, 0);
+        assert_eq!(line.emotion, 3);
         assert!(line.author.is_empty());
     }
 
@@ -258,6 +277,8 @@ mod tests {
         body.extend_from_slice(&[0, 0, 0, 0, 0]);
         let line = parse_body(T_SYSTEM, &body, 0).expect("системное сообщение должно разобраться");
         assert_eq!(line.text, text);
+        assert_eq!(line.channel, 0);
+        assert_eq!(line.emotion, 0);
     }
 
     #[test]
@@ -267,16 +288,17 @@ mod tests {
         // Длина больше тела.
         assert!(parse_body(T_SHORT, &[0, 0, 0, 0, 0, 0, 200, 0], 0).is_none());
         assert!(parse_body(T_SYSTEM, &[0, 0], 0).is_none());
-        // Подтип 8 типа 133 — не чат (это пакеты присутствия игроков).
+        // Пустая длина ника — не чат (это пакеты присутствия игроков).
         assert!(parse_body(T_PLAYER, &[8, 0, 0, 0, 0, 0, 0, 0], 0).is_none());
     }
 
-    /// Код канала из `body[1]` должен совпадать с кодом в разметке `<N:...>`.
+    /// Набор смайлов из `body[1]` должен совпадать с `<set:index>`.
     ///
-    /// Это независимая проверка: разметку ставит клиент, а канал лежит в
-    /// пакете. Если бы `body[1]` был чем-то другим, совпадений не было бы.
+    /// Это независимая проверка: разметку ставит клиент, а номер набора
+    /// лежит в пакете. В записи 2026-12-03_16-18-06 таких маркеров 135,
+    /// и все они совпали с `emotion`.
     #[test]
-    fn channel_code_matches_client_markup() {
+    fn emotion_set_matches_client_markup() {
         let path = crate::workspace::project_root()
             .join("PWtool")
             .join("Записи")
@@ -296,7 +318,7 @@ mod tests {
                     continue;
                 };
                 checked += 1;
-                if code != line.channel {
+                if code != line.emotion {
                     mismatched += 1;
                 }
             }
@@ -304,7 +326,7 @@ mod tests {
         assert!(checked >= 50, "мало проверенных разметок: {}", checked);
         assert_eq!(
             mismatched, 0,
-            "код канала разошёлся с разметкой клиента (проверено {})",
+            "набор смайлов разошёлся с разметкой клиента (проверено {})",
             checked
         );
     }
