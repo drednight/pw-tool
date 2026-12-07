@@ -1731,13 +1731,18 @@ fn chat_author_observations(
         .collect()
 }
 
-fn inferred_clan_name(clan_path: &Path, guild_paths: &[PathBuf]) -> String {
+/// Название и ID гильдии, к которой относится состав клана.
+///
+/// Гильдия определяется по мастеру: в составе ровно один «Мастер», и в
+/// `guilds.csv` у гильдии тот же мастер. Если совпадение неоднозначно,
+/// возвращаются пустые значения — лучше не угадывать.
+fn inferred_clan(clan_path: &Path, guild_paths: &[PathBuf]) -> (String, Option<u32>) {
     let Ok((clan_header, clan_rows)) = read_csv(clan_path) else {
-        return String::new();
+        return (String::new(), None);
     };
     let clan_col = |name: &str| clan_header.iter().position(|h| h.trim() == name);
     let (Some(id_col), Some(post_col)) = (clan_col("id"), clan_col("Должность")) else {
-        return String::new();
+        return (String::new(), None);
     };
     let masters: BTreeSet<u32> = clan_rows
         .iter()
@@ -1745,16 +1750,17 @@ fn inferred_clan_name(clan_path: &Path, guild_paths: &[PathBuf]) -> String {
         .filter_map(|row| row.get(id_col)?.trim().parse::<u32>().ok())
         .collect();
     if masters.len() != 1 {
-        return String::new();
+        return (String::new(), None);
     }
     let master_id = masters.iter().next().copied().unwrap_or_default();
-    let mut guild_names = BTreeSet::new();
+    let mut guilds = BTreeSet::new();
     for path in guild_paths {
         let Ok((header, rows)) = read_csv(path) else {
             continue;
         };
         let col = |name: &str| header.iter().position(|h| h.trim() == name);
-        let (Some(name_col), Some(master_col)) = (col("Название"), col("Мастер"))
+        let (Some(id_col), Some(name_col), Some(master_col)) =
+            (col("ID"), col("Название"), col("Мастер"))
         else {
             continue;
         };
@@ -1764,18 +1770,22 @@ fn inferred_clan_name(clan_path: &Path, guild_paths: &[PathBuf]) -> String {
                 .and_then(|value| value.trim().parse::<u32>().ok())
                 == Some(master_id)
             {
-                if let Some(name) = row.get(name_col).map(|value| value.trim()) {
-                    if !name.is_empty() {
-                        guild_names.insert(name.to_string());
-                    }
+                let name = row.get(name_col).map(|v| v.trim()).unwrap_or("");
+                let id = row
+                    .get(id_col)
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .unwrap_or(0);
+                if !name.is_empty() && id > 0 {
+                    guilds.insert((name.to_string(), id));
                 }
             }
         }
     }
-    if guild_names.len() == 1 {
-        guild_names.into_iter().next().unwrap_or_default()
+    if guilds.len() == 1 {
+        let (name, id) = guilds.into_iter().next().unwrap_or_default();
+        (name, Some(id))
     } else {
-        String::new()
+        (String::new(), None)
     }
 }
 
@@ -2026,7 +2036,7 @@ fn absorb_inner(
                 continue;
             }
             let (obs, roster_now, links) = if name == "clan" {
-                let inferred_clan = inferred_clan_name(&csv, &guild_paths);
+                let (inferred_clan, inferred_guild) = inferred_clan(&csv, &guild_paths);
                 let roster = characters_from_clan(&csv, &inferred_clan);
                 let has_clan_column = read_csv(&csv)
                     .ok()
@@ -2041,13 +2051,15 @@ fn absorb_inner(
                 for character in &roster {
                     if !excluded.contains(&character.id) {
                         db.characters.add(character);
-                        if !has_clan_column && !inferred_clan.is_empty() {
+                        // Гильдия состава: название и ID, найденные по мастеру.
+                        // Пишем как наблюдения — тогда в базе видна и история.
+                        let mut inferred = |field: &str, value: String| {
                             observations.push(crate::base::Observation {
                                 parser: "tables.guilds.master_match".into(),
                                 entity: "character".into(),
                                 entity_key: character.id.to_string(),
-                                field: "Клан".into(),
-                                value: inferred_clan.clone(),
+                                field: field.into(),
+                                value,
                                 num: None,
                                 unit: String::new(),
                                 stream: "s2c".into(),
@@ -2061,6 +2073,12 @@ fn absorb_inner(
                                 target: None,
                                 direction: None,
                             });
+                        };
+                        if !has_clan_column && !inferred_clan.is_empty() {
+                            inferred("Клан", inferred_clan.clone());
+                        }
+                        if let Some(guild_id) = inferred_guild {
+                            inferred("Гильдия ID", guild_id.to_string());
                         }
                     }
                 }
@@ -3288,11 +3306,14 @@ mod tests {
         .unwrap();
         fs::write(&guilds, "ID;Название;Мастер\n88;Клан-А;7\n").unwrap();
         assert_eq!(
-            inferred_clan_name(&clan, std::slice::from_ref(&guilds)),
-            "Клан-А"
+            inferred_clan(&clan, std::slice::from_ref(&guilds)),
+            ("Клан-А".to_string(), Some(88))
         );
         fs::write(&guilds, "ID;Название;Мастер\n88;Клан-А;7\n89;Клан-Б;7\n").unwrap();
-        assert!(inferred_clan_name(&clan, std::slice::from_ref(&guilds)).is_empty());
+        assert_eq!(
+            inferred_clan(&clan, std::slice::from_ref(&guilds)),
+            (String::new(), None)
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -1404,6 +1404,29 @@ impl Base {
             .collect())
     }
 
+    /// История полей гильдий: ID, поле и значения по времени записи.
+    ///
+    /// Нужна, чтобы в базе было видно не только текущее название гильдии,
+    /// но и прежние: гильдии переименовываются.
+    pub fn guild_field_values(&self) -> Result<Vec<(u32, String, String)>, String> {
+        let rows = self.conn.query(
+            "select o.entity_key, o.field, o.value
+             from observations o
+             join sessions s on s.id = o.session_id
+             where o.entity = 'guild'
+               and trim(o.value) <> ''
+             order by s.name, o.id",
+            &[],
+        )?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| {
+                let guild_id = row[0].as_text().parse::<u32>().ok()?;
+                (guild_id > 0).then(|| (guild_id, row[1].as_text(), row[2].as_text()))
+            })
+            .collect())
+    }
+
     /// Сохранённые значения доблести с именем записи для недельной агрегации.
     pub fn merit_observations(&self) -> Result<Vec<MeritObservation>, String> {
         let rows = self.conn.query(

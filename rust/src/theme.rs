@@ -12,50 +12,50 @@ use eframe::egui::{self, Color32, FontId, Stroke, Vec2};
 // ── Поверхности ────────────────────────────────────────────────
 // От самой глубокой (фон окна) к самой светлой (наведение курсора).
 /// Чем выше уровень, тем ближе к пользователю.
-pub const BG: Color32 = Color32::from_rgb(12, 17, 30);
-pub const NAV: Color32 = Color32::from_rgb(16, 24, 42);
-pub const CARD: Color32 = Color32::from_rgb(22, 31, 51);
-pub const TILE: Color32 = Color32::from_rgb(30, 43, 68);
-pub const TILE_HOVER: Color32 = Color32::from_rgb(43, 59, 88);
-pub const CARD_BORDER: Color32 = Color32::from_rgb(57, 76, 109);
-pub const BORDER_STRONG: Color32 = Color32::from_rgb(83, 108, 148);
+pub const BG: Color32 = Color32::from_rgb(20, 22, 26);
+pub const NAV: Color32 = Color32::from_rgb(27, 30, 35);
+pub const CARD: Color32 = Color32::from_rgb(34, 38, 44);
+pub const TILE: Color32 = Color32::from_rgb(43, 47, 54);
+pub const TILE_HOVER: Color32 = Color32::from_rgb(54, 59, 67);
+pub const CARD_BORDER: Color32 = Color32::from_rgb(58, 63, 71);
+pub const BORDER_STRONG: Color32 = Color32::from_rgb(82, 88, 97);
 
 // ── Акцент и смысловые цвета ───────────────────────────────────
 /// Основной акцент: кнопки, активный раздел, ссылки.
-pub const ACCENT: Color32 = Color32::from_rgb(119, 181, 255);
+pub const ACCENT: Color32 = Color32::from_rgb(106, 160, 240);
 /// Второй акцент: разборы, отчёты, «умные» блоки.
-pub const ACCENT_2: Color32 = Color32::from_rgb(105, 222, 212);
+pub const ACCENT_2: Color32 = Color32::from_rgb(96, 190, 180);
 /// Успех: разобрано, работает, найдено.
-pub const GOOD: Color32 = Color32::from_rgb(91, 208, 157);
+pub const GOOD: Color32 = Color32::from_rgb(92, 200, 150);
 /// Внимание: не полностью, не хватает ключа.
-pub const WARN: Color32 = Color32::from_rgb(255, 193, 101);
-/// Ошибка: не разобрано, сломано.
-pub const BAD: Color32 = Color32::from_rgb(255, 117, 124);
+pub const WARN: Color32 = Color32::from_rgb(240, 186, 98);
+/// Ошибка: не разобрано, сломано, идёт запись.
+pub const BAD: Color32 = Color32::from_rgb(240, 90, 96);
 /// Справка: нейтральная подсказка.
-pub const INFO: Color32 = Color32::from_rgb(133, 205, 255);
+pub const INFO: Color32 = Color32::from_rgb(130, 190, 235);
 
 // ── Таблицы ────────────────────────────────────────────────────
 /// Фон сетки таблицы.
-pub const GRID_BG: Color32 = Color32::from_rgb(15, 22, 38);
+pub const GRID_BG: Color32 = Color32::from_rgb(24, 27, 31);
 /// Строка заголовка таблицы.
-pub const GRID_HEAD: Color32 = Color32::from_rgb(35, 51, 79);
+pub const GRID_HEAD: Color32 = Color32::from_rgb(45, 50, 58);
 /// Чередующаяся строка — чуть темнее фона.
-pub const GRID_ZEBRA: Color32 = Color32::from_rgb(22, 31, 51);
+pub const GRID_ZEBRA: Color32 = Color32::from_rgb(31, 35, 40);
 /// Выделенная строка.
 ///
 /// В egui 0.37 `from_rgba_unmultiplied` — обычная функция, а не const,
 /// поэтому для констант есть отдельный вариант `_const`.
-pub const GRID_SELECTED: Color32 = Color32::from_rgba_unmultiplied_const(75, 145, 235, 112);
+pub const GRID_SELECTED: Color32 = Color32::from_rgba_unmultiplied_const(80, 130, 200, 110);
 
 // ── Текст ──────────────────────────────────────────────────────
 /// Заголовки и важные значения.
-pub const HEADING: Color32 = Color32::from_rgb(242, 246, 255);
+pub const HEADING: Color32 = Color32::from_rgb(240, 242, 245);
 /// Обычный текст.
-pub const TEXT: Color32 = Color32::from_rgb(223, 232, 246);
+pub const TEXT: Color32 = Color32::from_rgb(214, 219, 226);
 /// Пояснения и подписи.
-pub const MUTED: Color32 = Color32::from_rgb(181, 195, 218);
+pub const MUTED: Color32 = Color32::from_rgb(158, 166, 176);
 /// Едва заметный текст: подписи колонок, счётчики.
-pub const FAINT: Color32 = Color32::from_rgb(145, 164, 193);
+pub const FAINT: Color32 = Color32::from_rgb(120, 128, 138);
 
 // ── Текст на цветной подложке ──────────────────────────────────
 // Кнопка залита смысловым цветом — текст на ней должен быть тёмным.

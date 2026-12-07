@@ -46,6 +46,13 @@ def pick_font() -> str | None:
     return None
 
 
+def fmt_num(value: float) -> str:
+    """Число для подписи: целое с пробелами между тысячами, иначе одно десятичное."""
+    if abs(value - round(value)) < 1e-9:
+        return f"{int(round(value)):,}".replace(",", " ")
+    return f"{value:.1f}"
+
+
 class Writer:
     def __init__(self, fontfile: str | None) -> None:
         self.doc = fitz.open()
@@ -126,6 +133,42 @@ class Writer:
             )
             self.y += 2.0
 
+    def chart(self, title: str, items: list[tuple[str, float]]) -> None:
+        """Горизонтальные полосы: подпись, дорожка и значение.
+
+        Так в PDF попадает блок `:::chart` из Markdown-разбора.
+        """
+        if not items:
+            return
+        self.heading(title, 3)
+        label_w = 160.0
+        value_w = 56.0
+        avail = PAGE_W - 2 * MARGIN
+        bar_w = max(80.0, avail - label_w - value_w - 10.0)
+        peak = max(v for _, v in items) or 1.0
+        for name, value in items:
+            h = 15.0
+            self.ensure(h + 2)
+            y = self.y
+            self._text(name[:34], MARGIN, y + 9, SMALL)
+            x0 = MARGIN + label_w + 6.0
+            self.page.draw_rect(
+                fitz.Rect(x0, y + 2, x0 + bar_w, y + h - 2),
+                color=(0.85, 0.85, 0.85),
+                fill=None,
+                width=0.5,
+            )
+            w = bar_w * max(0.0, value) / peak
+            if w > 0:
+                self.page.draw_rect(
+                    fitz.Rect(x0, y + 2, x0 + w, y + h - 2),
+                    color=(0.30, 0.48, 0.78),
+                    fill=(0.30, 0.48, 0.78),
+                )
+            self._text(fmt_num(value), x0 + bar_w + 6, y + 9, SMALL)
+            self.y += h
+        self.y += 4.0
+
     def table(self, rows: list[list[str]]) -> None:
         if not rows:
             return
@@ -169,6 +212,8 @@ class Writer:
 def render(md_path: Path, out_path: Path, fontfile: str | None) -> None:
     w = Writer(fontfile)
     table: list[list[str]] = []
+    chart_title: str | None = None
+    chart_items: list[tuple[str, float]] = []
 
     def flush_table() -> None:
         nonlocal table
@@ -176,8 +221,33 @@ def render(md_path: Path, out_path: Path, fontfile: str | None) -> None:
             w.table(table)
             table = []
 
+    def flush_chart() -> None:
+        nonlocal chart_title, chart_items
+        if chart_title is not None:
+            w.chart(chart_title, chart_items)
+            chart_title = None
+            chart_items = []
+
     for raw in md_path.read_text(encoding="utf-8-sig").splitlines():
         line = raw.rstrip()
+        # Блок графика: :::chart Заголовок / подпись|значение / :::
+        if chart_title is not None:
+            if line.strip() == ":::":
+                flush_chart()
+            elif "|" in line:
+                name, _, value = line.rpartition("|")
+                try:
+                    chart_items.append(
+                        (name.strip(), float(value.strip().replace(" ", "").replace(",", ".")))
+                    )
+                except ValueError:
+                    pass
+            continue
+        if line.startswith(":::chart"):
+            flush_table()
+            chart_title = line[len(":::chart"):].strip() or "График"
+            chart_items = []
+            continue
         if line.startswith("|") and line.endswith("|"):
             cells = [c.strip() for c in line.strip("|").split("|")]
             if all(set(c) <= {"-", ":", " "} for c in cells):
@@ -198,6 +268,7 @@ def render(md_path: Path, out_path: Path, fontfile: str | None) -> None:
         else:
             w.para(line.strip())
     flush_table()
+    flush_chart()
     w.save(out_path)
 
 

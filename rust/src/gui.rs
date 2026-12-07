@@ -134,6 +134,8 @@ const NAV_GROUPS: &[(&str, &[NavItem])] = &[
 /// Какой разбор открыт на универсальной странице.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AnalysisView {
+    /// Вся статистика записи на одной странице: только то, что расшифровано.
+    All,
     /// Сводка по записи: что расшифровано, какой процент разобран.
     Summary,
     /// Все файлы записи в одном окне: текст, таблицы и hex.
@@ -179,6 +181,7 @@ impl Tab {
 impl AnalysisView {
     fn title(self) -> &'static str {
         match self {
+            AnalysisView::All => "Всё",
             AnalysisView::Summary => "Сводка",
             AnalysisView::Files => "Файлы",
             AnalysisView::Tables => "Таблицы",
@@ -196,6 +199,7 @@ impl AnalysisView {
 
     fn icon(self) -> &'static str {
         match self {
+            AnalysisView::All => "⊞",
             AnalysisView::Summary => "◈",
             AnalysisView::Files => "▤",
             AnalysisView::Tables => "▦",
@@ -414,6 +418,8 @@ fn profile_other_metrics(profile: &BTreeMap<String, Vec<String>>) -> String {
         "Класс",
         "Клан",
         "Гильдия",
+        "Гильдия ID",
+        "ID гильдии",
         "Уровень",
         "Должность",
         "Доблесть",
@@ -660,6 +666,8 @@ struct App {
     pcap_file: String,
     out_dir: String,
     stop: Option<Arc<AtomicBool>>,
+    /// Когда началась текущая запись — для таймера на пульте.
+    capture_started: Option<Instant>,
     jobs: Vec<JobSlot>,
     monitor_rx: Option<Receiver<Vec<monitor::DevStats>>>,
     dev_stats: Vec<monitor::DevStats>,
@@ -724,8 +732,25 @@ struct App {
     // универсальная страница разборов
     /// Все записи, найденные в папке `Записи`.
     sessions: Vec<sessions::Session>,
+    /// Короткая статистика записей — параллельно `sessions`.
+    session_stats: Vec<sessions::Stats>,
     /// Какая запись выбрана на странице разборов.
     session_sel: Option<usize>,
+    /// Фильтр записей: часть даты, времени или пути.
+    session_filter: String,
+    /// Начало и конец периода записей (пусто — без границы).
+    session_from: String,
+    session_to: String,
+    /// Показывать только реально расшифрованные записи.
+    session_only_decoded: bool,
+    /// Записей на странице таблицы (0 — все).
+    session_page_size: usize,
+    /// Текущая страница таблицы записей.
+    session_page: usize,
+    /// Таблица записей: сортировка, ширины колонок, выделение.
+    records_grid: datagrid::DataGrid,
+    /// Подробности выбранной записи для сводной страницы «Всё».
+    session_detail: SessionDetail,
     /// Какой разбор открыт для выбранной записи.
     analysis_view: AnalysisView,
     /// Покрытие расшифровки выбранной записи.
@@ -978,6 +1003,137 @@ struct SessionSummary {
     report: PathBuf,
 }
 
+/// Сводка выбранной записи для страницы «Всё».
+///
+/// Здесь только то, что реально расшифровано и разложено по папке: таблицы,
+/// чат, бой и отчёты. Недостающие части просто не попадают в сводку — пустых
+/// разделов на странице нет.
+#[derive(Clone, Default)]
+struct SessionDetail {
+    /// Файлы таблиц: имя, строк, колонок, размер.
+    tables: Vec<(String, usize, usize, u64)>,
+    /// Заголовок чата.
+    chat_header: Vec<String>,
+    /// Все реплики чата (для показа берутся первые).
+    chat_rows: Vec<Vec<String>>,
+    /// Активность чата: счётчики по ровным интервалам времени.
+    chat_buckets: Vec<u64>,
+    /// Границы шкалы активности (секунды от начала записи).
+    chat_span: (f64, f64),
+    /// Заголовок и строки разбора боя (`dump\damage.csv`).
+    damage_header: Vec<String>,
+    damage: Vec<Vec<String>>,
+    /// Топ навыков по урону: подпись и сумма.
+    damage_top: Vec<(String, u64)>,
+    /// Отчёты: имя и размер.
+    reports: Vec<(String, u64)>,
+}
+
+impl SessionDetail {
+    /// Прочитать подробности записи. Вызывается при выборе записи, не каждый кадр.
+    fn scan(dir: &Path) -> Self {
+        let mut d = Self::default();
+        let csv_files = |dir: &Path| -> Vec<PathBuf> {
+            let mut v: Vec<PathBuf> = fs::read_dir(dir)
+                .ok()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| {
+                    p.extension()
+                        .and_then(|x| x.to_str())
+                        .map(|x| x.eq_ignore_ascii_case("csv"))
+                        .unwrap_or(false)
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        // Таблицы: строки и колонки каждой.
+        for path in csv_files(&dir.join(sessions::TABLES_DIR)) {
+            let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            let (header, rows) = actions::read_csv(&path).unwrap_or_default();
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            d.tables.push((name, rows.len(), header.len(), size));
+        }
+        // Чат: в корне записи или в папке таблиц.
+        let chat = [dir.join(crate::chatextract::FILE_NAME), dir.join(sessions::TABLES_DIR).join(crate::chatextract::FILE_NAME)]
+            .into_iter()
+            .find(|p| p.is_file());
+        if let Some(chat) = chat {
+            if let Ok((header, rows)) = actions::read_csv(&chat) {
+                // Активность по времени: ровные интервалы между первой и последней репликой.
+                if let Some(k) = header.iter().position(|h| h == "время") {
+                    let times: Vec<f64> = rows
+                        .iter()
+                        .filter_map(|r| r.get(k)?.trim().parse::<f64>().ok())
+                        .collect();
+                    if let (Some(first), Some(last)) =
+                        (times.first().copied(), times.last().copied())
+                    {
+                        let span = (last - first).max(1.0);
+                        let bins = 24;
+                        let mut buckets = vec![0u64; bins];
+                        for t in &times {
+                            let idx =
+                                (((t - first) / span * bins as f64) as usize).min(bins - 1);
+                            buckets[idx] += 1;
+                        }
+                        d.chat_buckets = buckets;
+                        d.chat_span = (first, last);
+                    }
+                }
+                d.chat_header = header;
+                d.chat_rows = rows;
+            }
+        }
+        // Бой: сводка по навыкам из полного дампа.
+        if let Ok((header, rows)) =
+            actions::read_csv(&dir.join(sessions::DUMP_DIR).join("damage.csv"))
+        {
+            // Топ навыков по урону.
+            if let (Some(name), Some(total)) = (
+                header.iter().position(|h| h == "name"),
+                header.iter().position(|h| h == "total"),
+            ) {
+                let mut sums: HashMap<String, u64> = HashMap::new();
+                for row in &rows {
+                    let key = row.get(name).cloned().unwrap_or_default();
+                    let value = row
+                        .get(total)
+                        .and_then(|v| v.trim().parse::<u64>().ok())
+                        .unwrap_or(0);
+                    *sums.entry(key).or_insert(0) += value;
+                }
+                let mut top: Vec<(String, u64)> = sums.into_iter().collect();
+                top.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+                top.truncate(8);
+                d.damage_top = top;
+            }
+            d.damage_header = header;
+            d.damage = rows;
+        }
+        // Отчёты.
+        if let Ok(rd) = fs::read_dir(dir.join(sessions::REPORTS_DIR)) {
+            let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
+            files.sort();
+            for p in files {
+                let size = fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                d.reports.push((
+                    p.file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    size,
+                ));
+            }
+        }
+        d
+    }
+}
+
 impl App {
     fn new() -> Self {
         let (devices, log) = match actions::device_list() {
@@ -997,6 +1153,13 @@ impl App {
         let first_dir = saved.first().map(|s| s.dir.clone());
         let reports = reports::discover();
         let report_sel = if reports.is_empty() { None } else { Some(0) };
+        // Записи и их статистика: список и числа считаются с диска один раз,
+        // а страница разборов только показывает их.
+        let sessions = sessions::list();
+        let session_stats = sessions
+            .iter()
+            .map(|s| sessions::Stats::scan(&s.dir))
+            .collect();
         let mut app = Self {
             tab: Tab::Overview,
             devices,
@@ -1009,6 +1172,7 @@ impl App {
             pcap_file: String::new(),
             out_dir: workspace::planned_session().to_string_lossy().into_owned(),
             stop: None,
+            capture_started: None,
             jobs: Vec::new(),
             monitor_rx: None,
             dev_stats: Vec::new(),
@@ -1047,9 +1211,24 @@ impl App {
             session_summary: None,
             dmg_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
             dmg_view: DmgView::Skills,
-            sessions: sessions::list(),
+            sessions,
+            session_stats,
             session_sel: None,
-            analysis_view: AnalysisView::Summary,
+            session_filter: String::new(),
+            session_from: String::new(),
+            session_to: String::new(),
+            session_only_decoded: true,
+            session_page_size: 20,
+            session_page: 0,
+            records_grid: {
+                // Таблица записей выше сводки: хватит нескольких строк,
+                // а остальная высота нужна разбору выбранной записи.
+                let mut grid = datagrid::DataGrid::new(Vec::new(), Vec::new());
+                grid.prefs.height = 320.0;
+                grid
+            },
+            session_detail: SessionDetail::default(),
+            analysis_view: AnalysisView::All,
             coverage: None,
             session_reports: Vec::new(),
             session_tables: Vec::new(),
@@ -1309,6 +1488,7 @@ impl App {
             Tab::Capture => "capture_ui",
             Tab::Analyze => "analyze_ui",
             Tab::Analysis => match self.analysis_view {
+                AnalysisView::All => "analysis_all",
                 AnalysisView::Summary => "analysis_summary",
                 AnalysisView::Files => "analysis_files",
                 AnalysisView::Tables => "analysis_tables",
@@ -1575,6 +1755,12 @@ impl App {
             .filter(|s| !s.done)
             .filter_map(|s| s.stop.clone())
             .next();
+        // Таймер пульта живёт, пока идёт запись; после неё сбрасывается.
+        if self.stop.is_none() {
+            self.capture_started = None;
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
     }
 
     fn handle_job(&mut self, job: Job) {
@@ -2166,6 +2352,7 @@ impl App {
         let stop = flag.clone();
         let (jobtx, jobrx) = mpsc::channel::<Job>();
         self.stop = Some(flag);
+        self.capture_started = Some(Instant::now());
         self.jobs.push(JobSlot {
             rx: jobrx,
             stop: Some(stop.clone()),
@@ -2826,6 +3013,11 @@ impl App {
     /// Перечитать список записей с диска.
     fn reload_sessions(&mut self) {
         self.sessions = sessions::list();
+        self.session_stats = self
+            .sessions
+            .iter()
+            .map(|s| sessions::Stats::scan(&s.dir))
+            .collect();
         if self.session_sel.is_some_and(|i| i >= self.sessions.len()) {
             self.session_sel = None;
         }
@@ -2875,6 +3067,8 @@ impl App {
         };
         // Покрытие считаем по этой записи.
         self.coverage = sessions::coverage_in(&session.dir);
+        // Подробности для сводной страницы «Всё» — только по выбранной записи.
+        self.session_detail = SessionDetail::scan(&session.dir);
         // Таблица для просмотра — первая из найденных.
         if let Some(first) = self.session_tables.first().cloned() {
             self.table_files = self.session_tables.clone();
@@ -3273,6 +3467,37 @@ impl eframe::App for App {
                     );
                 }
 
+                // Запись видна с любой страницы: точка, таймер и остановка.
+                ui.add_space(14.0);
+                if self.stop.is_some() {
+                    let (dot, _) =
+                        ui.allocate_exact_size(Vec2::splat(9.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 4.0, BAD);
+                    ui.label(
+                        RichText::new(Self::clock(self.capture_seconds()))
+                            .monospace()
+                            .strong()
+                            .color(HEADING),
+                    );
+                    if ui
+                        .small_button("■ стоп")
+                        .on_hover_text("Остановить запись и запустить разбор")
+                        .clicked()
+                    {
+                        if let Some(f) = &self.stop {
+                            f.store(false, Ordering::SeqCst);
+                        }
+                        self.say("остановка записи ... разбор запустится автоматически");
+                    }
+                } else if ui
+                    .button(RichText::new("●  Запись").strong())
+                    .on_hover_text("Начать запись трафика порта 29000")
+                    .clicked()
+                    && !self.busy
+                {
+                    self.start_capture();
+                }
+
                 // В right_to_left виджеты появляются справа налево в порядке
                 // добавления. Поэтому перечисляем их от правого края к
                 // левому: точка, масштаб, ссылки.
@@ -3465,25 +3690,31 @@ impl eframe::App for App {
                     .inner_margin(egui::Margin::symmetric(14, 3)),
             )
             .show(ui, |ui| {
-                ui.vertical(|ui| {
+                // Одна строка, как в пульте: подсказка слева, состояние справа.
+                ui.horizontal(|ui| {
                     let last = self
                         .log
                         .last()
                         .map(String::as_str)
                         .unwrap_or("готов к работе");
-                    ui.horizontal(|ui| {
-                        let (dot, _) =
-                            ui.allocate_exact_size(Vec2::new(9.0, 9.0), egui::Sense::hover());
-                        ui.painter().circle_filled(
-                            dot.center(),
-                            4.0,
+                    let (dot, _) =
+                        ui.allocate_exact_size(Vec2::new(9.0, 9.0), egui::Sense::hover());
+                    ui.painter().circle_filled(
+                        dot.center(),
+                        4.0,
+                        if self.busy { WARN } else { GOOD },
+                    );
+                    ui.add(
+                        egui::Label::new(RichText::new(last).small().color(MUTED)).truncate(),
+                    )
+                    .on_hover_text(last);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        Self::pill(
+                            ui,
+                            if self.busy { "работает" } else { "готов" },
                             if self.busy { WARN } else { GOOD },
                         );
-                        ui.add(egui::Label::new(RichText::new(last).color(HEADING)).wrap())
-                            .on_hover_text(last);
-                    });
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(8.0);
                         ui.label(
                             RichText::new(format!(
                                 "{} записей · {} персонажей",
@@ -3492,24 +3723,6 @@ impl eframe::App for App {
                             ))
                             .small()
                             .color(FAINT),
-                        );
-                        ui.add_space(10.0);
-                        if let Some(rec) = self.sessions.last().map(|s| s.title()) {
-                            ui.label(
-                                RichText::new(format!("Запись: {}", rec))
-                                    .small()
-                                    .color(MUTED),
-                            );
-                            ui.add_space(10.0);
-                        }
-                        Self::pill(
-                            ui,
-                            if self.busy {
-                                "работает"
-                            } else {
-                                "готов"
-                            },
-                            if self.busy { WARN } else { GOOD },
                         );
                     });
                 });
@@ -3553,21 +3766,27 @@ impl App {
     fn screen_header(ui: &mut egui::Ui, icon: &str, title: &str, subtitle: &str) {
         ui.horizontal(|ui| {
             egui::Frame::new()
-                .fill(tint(ACCENT, 26))
-                .corner_radius(R_CTRL + 1.0)
-                .inner_margin(egui::Margin::symmetric(9, 7))
+                .fill(TILE)
+                .corner_radius(R_CTRL)
+                .inner_margin(egui::Margin::symmetric(8, 5))
+                .stroke(Stroke::new(1.0, CARD_BORDER))
                 .show(ui, |ui| {
-                    ui.label(RichText::new(icon).size(FS_VALUE).color(ACCENT));
+                    ui.label(RichText::new(icon).size(FS_ICON + 2.0).color(ACCENT));
                 });
             ui.add_space(3.0);
             ui.vertical(|ui| {
-                ui.label(RichText::new(title).size(FS_TITLE).strong().color(HEADING));
+                ui.label(
+                    RichText::new(title)
+                        .size(FS_VALUE)
+                        .strong()
+                        .color(HEADING),
+                );
                 // Подзаголовок переносится: в узком окне длинная строка
                 // вылезала за край.
-                ui.add(egui::Label::new(RichText::new(subtitle).color(MUTED)).wrap());
+                ui.add(egui::Label::new(RichText::new(subtitle).small().color(MUTED)).wrap());
             });
         });
-        ui.add_space(9.0);
+        ui.add_space(7.0);
         ui.separator();
         ui.add_space(4.0);
     }
@@ -3668,9 +3887,13 @@ impl App {
         height: f32,
         color: Color32,
     ) -> bool {
+        // Цвет пункта больше не красит меню: в стиле пульта все разделы
+        // одного цвета, а активный выделяется акцентом. Параметр оставлен,
+        // чтобы не менять общий список NAV_GROUPS.
+        let _ = color;
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, height), egui::Sense::click());
         let fill = if active {
-            tint(color, 40)
+            TILE
         } else if resp.hovered() {
             TILE_HOVER
         } else {
@@ -3679,12 +3902,12 @@ impl App {
         ui.painter().rect_filled(rect, R_CTRL, fill);
         if active {
             let bar = egui::Rect::from_min_size(
-                rect.min + Vec2::new(0.0, 7.0),
-                Vec2::new(3.0, (height - 14.0).max(4.0)),
+                rect.min + Vec2::new(0.0, 6.0),
+                Vec2::new(3.0, (height - 12.0).max(4.0)),
             );
-            ui.painter().rect_filled(bar, 2.0, color);
+            ui.painter().rect_filled(bar, 2.0, ACCENT);
         }
-        let icon_color = if active { color } else { MUTED };
+        let icon_color = if active { ACCENT } else { FAINT };
         let title_color = if active { HEADING } else { TEXT };
         // on_hover_text забирает Response целиком, поэтому клик считаем
         // заранее: после подсказки response уже не использовать.
@@ -3783,40 +4006,42 @@ impl App {
     /// Раньше вкладки жили внутри карточки «Вид разбора» и выглядели
     /// как обычные кнопки — не было видно, какой разбор открыт.
     fn tab_bar(ui: &mut egui::Ui, views: &[AnalysisView], current: &mut AnalysisView) {
-        egui::Frame::new()
-            .fill(CARD)
-            .corner_radius(R_CARD)
-            .inner_margin(egui::Margin::symmetric(8, 5))
-            .stroke(Stroke::new(1.0, CARD_BORDER))
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for view in views {
-                        let active = *current == *view;
-                        let b = egui::Button::new(
-                            RichText::new(format!("{}  {}", view.icon(), view.title()))
-                                .strong()
-                                .color(if active { ACCENT } else { MUTED }),
-                        )
-                        .fill(if active {
-                            tint(ACCENT, 38)
-                        } else {
-                            Color32::TRANSPARENT
-                        })
-                        .stroke(Stroke::new(
-                            1.0,
-                            if active {
-                                tint(ACCENT, 130)
-                            } else {
-                                Color32::TRANSPARENT
-                            },
-                        ))
-                        .corner_radius(R_CTRL);
-                        if ui.add(b).clicked() {
-                            *current = *view;
-                        }
-                    }
-                });
-            });
+        // Вкладки как в пульте: плоские подписи, активная — светлее и с
+        // подчёркиванием. Рамка вокруг полосы больше не нужна.
+        ui.horizontal_wrapped(|ui| {
+            for view in views {
+                let active = *current == *view;
+                let b = egui::Button::new(
+                    RichText::new(format!("{}  {}", view.icon(), view.title()))
+                        .strong()
+                        .color(if active { HEADING } else { MUTED }),
+                )
+                .fill(if active {
+                    TILE
+                } else {
+                    Color32::TRANSPARENT
+                })
+                .stroke(Stroke::NONE)
+                .corner_radius(R_CTRL);
+                let r = ui.add(b);
+                if active {
+                    let rect = r.rect;
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_max(
+                            egui::pos2(rect.left() + 6.0, rect.bottom() - 2.0),
+                            egui::pos2(rect.right() - 6.0, rect.bottom()),
+                        ),
+                        1.0,
+                        ACCENT,
+                    );
+                }
+                if r.clicked() {
+                    *current = *view;
+                }
+            }
+        });
+        ui.add_space(2.0);
+        ui.separator();
     }
 
     /// Подпись группы в боковой панели.
@@ -3902,11 +4127,13 @@ impl App {
             .inner_margin(PAD)
             .stroke(Stroke::new(1.0, CARD_BORDER))
             .show(ui, |ui| {
+                // Заголовок карточки: маленькая точка акцента и название.
+                // Раньше слева была яркая полоса, и страницы пестрели.
                 ui.horizontal(|ui| {
-                    let (bar, _) =
-                        ui.allocate_exact_size(Vec2::new(3.0, 17.0), egui::Sense::hover());
-                    ui.painter().rect_filled(bar, 2.0, ACCENT);
-                    ui.add_space(9.0);
+                    let (dot, _) =
+                        ui.allocate_exact_size(Vec2::splat(6.0), egui::Sense::hover());
+                    ui.painter().circle_filled(dot.center(), 2.5, ACCENT);
+                    ui.add_space(5.0);
                     ui.label(
                         RichText::new(title)
                             .size(FS_CARD_TITLE)
@@ -3914,9 +4141,9 @@ impl App {
                             .color(HEADING),
                     );
                 });
-                ui.add_space(7.0);
+                ui.add_space(6.0);
                 ui.separator();
-                ui.add_space(9.0);
+                ui.add_space(8.0);
                 body(ui)
             })
             .inner;
@@ -3958,6 +4185,311 @@ impl App {
             });
             ui.add_space(6.0);
         }
+    }
+
+    /// Время как на пульте записи: `00:00:00`.
+    fn clock(seconds: u64) -> String {
+        format!(
+            "{:02}:{:02}:{:02}",
+            seconds / 3600,
+            seconds % 3600 / 60,
+            seconds % 60
+        )
+    }
+
+    /// Круглая кнопка записи: красное кольцо, внутри точка (запись) или
+    /// квадрат (остановка). Возвращает true, если нажали.
+    fn rec_button(ui: &mut egui::Ui, running: bool, diameter: f32) -> bool {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::splat(diameter), egui::Sense::click());
+        let center = rect.center();
+        let red = if resp.hovered() {
+            mix(BAD, Color32::WHITE, 0.18)
+        } else {
+            BAD
+        };
+        ui.painter()
+            .circle_stroke(center, diameter / 2.0 - 1.5, Stroke::new(2.0, tint(BAD, 200)));
+        if running {
+            let r = egui::Rect::from_center_size(center, Vec2::splat(diameter * 0.34));
+            ui.painter().rect_filled(r, 2.0, red);
+        } else {
+            ui.painter().circle_filled(center, diameter * 0.28, red);
+        }
+        resp.on_hover_text(if running {
+            "Остановить запись"
+        } else {
+            "Начать запись"
+        })
+        .clicked()
+    }
+
+    /// Плитка действия в духе домашнего экрана пульта: значок, название,
+    /// короткое пояснение. Возвращает true, если нажали.
+    fn action_tile(ui: &mut egui::Ui, icon: &str, title: &str, desc: &str) -> bool {
+        let (rect, resp) = ui.allocate_exact_size(
+            Vec2::new(ui.available_width(), 84.0),
+            egui::Sense::click(),
+        );
+        let fill = if resp.hovered() { TILE_HOVER } else { TILE };
+        ui.painter().rect_filled(rect, R_CARD, fill);
+        ui.painter().rect_stroke(
+            rect,
+            R_CARD,
+            Stroke::new(
+                1.0,
+                if resp.hovered() {
+                    tint(ACCENT, 140)
+                } else {
+                    CARD_BORDER
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
+        let inner = rect.shrink2(Vec2::new(12.0, 9.0));
+        ui.scope_builder(
+            egui::UiBuilder::new()
+                .max_rect(inner)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+            |ui| {
+                ui.label(
+                    RichText::new(icon)
+                        .size(FS_TITLE + 3.0)
+                        .color(if resp.hovered() { ACCENT } else { MUTED }),
+                );
+                ui.add_space(1.0);
+                ui.label(RichText::new(title).strong().color(HEADING));
+                ui.add(
+                    egui::Label::new(RichText::new(desc).size(FS_TINY).color(MUTED))
+                        .wrap()
+                        .truncate(),
+                );
+            },
+        );
+        resp.on_hover_text(desc).clicked()
+    }
+
+    /// Горизонтальные полосы: подпись, значение и доля от максимума.
+    /// Простая инфографика для чисел, которые уже посчитаны.
+    fn bar_chart(ui: &mut egui::Ui, title: &str, items: &[(String, u64)], color: Color32) {
+        if items.is_empty() {
+            return;
+        }
+        ui.label(RichText::new(title).small().strong().color(MUTED));
+        ui.add_space(3.0);
+        let max = items.iter().map(|(_, v)| *v).max().unwrap_or(1).max(1);
+        let font = FontId::proportional(FS_SMALL);
+        for (name, value) in items {
+            let (rect, _) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 18.0), egui::Sense::hover());
+            let label_w = (rect.width() * 0.34).clamp(80.0, 190.0);
+            let value_w = 58.0;
+            let bar = egui::Rect::from_min_max(
+                egui::pos2(rect.left() + label_w + 6.0, rect.top() + 5.0),
+                egui::pos2(rect.right() - value_w, rect.bottom() - 5.0),
+            );
+            let name = Self::ellipsize(ui, name, font.clone(), label_w - 4.0);
+            ui.painter().text(
+                egui::pos2(rect.left(), rect.center().y),
+                Align2::LEFT_CENTER,
+                name,
+                font.clone(),
+                TEXT,
+            );
+            ui.painter().rect_filled(bar, 2.0, TILE);
+            let w = bar.width() * (*value as f32 / max as f32);
+            ui.painter().rect_filled(
+                egui::Rect::from_min_size(bar.min, Vec2::new(w.max(2.0), bar.height())),
+                2.0,
+                color,
+            );
+            ui.painter().text(
+                egui::pos2(rect.right(), rect.center().y),
+                Align2::RIGHT_CENTER,
+                fmt::num(*value),
+                font.clone(),
+                MUTED,
+            );
+        }
+    }
+
+    /// Кольцевая диаграмма: доли и подпись в центре.
+    fn donut_chart(ui: &mut egui::Ui, parts: &[(String, f64, Color32)], center: &str) {
+        let size = 132.0;
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+        let mid = rect.center();
+        let radius = size * 0.36;
+        let thickness = size * 0.13;
+        let total: f64 = parts.iter().map(|(_, value, _)| *value).sum::<f64>().max(1e-9);
+        let mut angle = -std::f64::consts::FRAC_PI_2;
+        for (_, value, color) in parts {
+            let next = angle + std::f64::consts::TAU * (*value / total);
+            let steps = (((next - angle) / 0.09).ceil() as usize).max(1);
+            for k in 0..steps {
+                let a0 = angle + (next - angle) * k as f64 / steps as f64;
+                let a1 = angle + (next - angle) * (k + 1) as f64 / steps as f64;
+                let p = |a: f64| {
+                    mid + Vec2::new(
+                        (a.cos() * radius as f64) as f32,
+                        (a.sin() * radius as f64) as f32,
+                    )
+                };
+                ui.painter().line_segment([p(a0), p(a1)], Stroke::new(thickness, *color));
+            }
+            angle = next;
+        }
+        ui.painter().text(
+            mid,
+            Align2::CENTER_CENTER,
+            center,
+            FontId::proportional(FS_VALUE),
+            HEADING,
+        );
+    }
+
+    /// Столбики активности по времени: ровные интервалы между началом и концом.
+    fn histogram(
+        ui: &mut egui::Ui,
+        title: &str,
+        buckets: &[u64],
+        span: (f64, f64),
+        color: Color32,
+    ) {
+        if buckets.is_empty() {
+            return;
+        }
+        ui.label(RichText::new(title).small().strong().color(MUTED));
+        ui.add_space(3.0);
+        let height = 96.0;
+        let (rect, _) =
+            ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::hover());
+        ui.painter().rect_filled(rect, R_CTRL, TILE);
+        let plot = rect.shrink2(Vec2::new(8.0, 10.0));
+        let max = buckets.iter().copied().max().unwrap_or(1).max(1) as f32;
+        let step = plot.width() / buckets.len() as f32;
+        for (i, value) in buckets.iter().enumerate() {
+            let h = plot.height() * (*value as f32 / max);
+            let bar = egui::Rect::from_min_max(
+                egui::pos2(plot.left() + step * i as f32 + 1.0, plot.bottom() - h),
+                egui::pos2(plot.left() + step * (i + 1) as f32 - 1.0, plot.bottom()),
+            );
+            ui.painter().rect_filled(bar, 1.0, color);
+        }
+        // Подписи начала и конца шкалы.
+        let label = |sec: f64| {
+            let sec = sec.max(0.0) as u64;
+            format!("{:02}:{:02}", sec / 60, sec % 60)
+        };
+        ui.painter().text(
+            plot.left_bottom() + Vec2::new(0.0, 2.0),
+            Align2::LEFT_TOP,
+            label(span.0),
+            FontId::proportional(FS_TINY),
+            FAINT,
+        );
+        ui.painter().text(
+            plot.right_bottom() + Vec2::new(0.0, 2.0),
+            Align2::RIGHT_TOP,
+            label(span.1),
+            FontId::proportional(FS_TINY),
+            FAINT,
+        );
+    }
+
+    /// Длительность текущей записи в секундах.
+    fn capture_seconds(&self) -> u64 {
+        self.capture_started
+            .map(|t| t.elapsed().as_secs())
+            .unwrap_or(0)
+    }
+
+    /// Размер файла текущей записи на диске.
+    fn capture_bytes(&self) -> u64 {
+        if self.capture_file.is_empty() {
+            return 0;
+        }
+        fs::metadata(&self.capture_file)
+            .map(|m| m.len())
+            .unwrap_or(0)
+    }
+
+    /// Большой пульт записи: состояние, таймер, объём и кнопка REC/STOP.
+    /// Один и тот же на «Обзоре» и «Захвате» — состояние видно везде.
+    fn record_console(&mut self, ui: &mut egui::Ui) {
+        let running = self.stop.is_some();
+        let seconds = self.capture_seconds();
+        let bytes = self.capture_bytes();
+        let packets: u64 = self.dev_stats.iter().map(|s| s.total).sum();
+        let gnet: u64 = self.dev_stats.iter().map(|s| s.gnet).sum();
+        let syn: u64 = self.dev_stats.iter().map(|s| s.syn).sum();
+        let dir = if self.out_dir.is_empty() {
+            workspace::planned_session().to_string_lossy().into_owned()
+        } else {
+            self.out_dir.clone()
+        };
+        egui::Frame::new()
+            .fill(NAV)
+            .corner_radius(R_CARD)
+            .inner_margin(egui::Margin::symmetric(18, 14))
+            .stroke(Stroke::new(1.0, CARD_BORDER))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if Self::rec_button(ui, running, 62.0) {
+                        if running {
+                            if let Some(f) = &self.stop {
+                                f.store(false, Ordering::SeqCst);
+                            }
+                            self.say("остановка записи ... разбор запустится автоматически");
+                        } else if !self.busy {
+                            self.start_capture();
+                        }
+                    }
+                    ui.add_space(14.0);
+                    ui.vertical(|ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new(Self::clock(seconds))
+                                    .size(34.0)
+                                    .monospace()
+                                    .strong()
+                                    .color(if running { HEADING } else { FAINT }),
+                            );
+                            ui.add_space(10.0);
+                            Self::pill(
+                                ui,
+                                if running { "идёт запись" } else { "не записывает" },
+                                if running { BAD } else { MUTED },
+                            );
+                        });
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new(if running {
+                                format!(
+                                    "записано {} · пакетов {} · GNET {} · SYN {}",
+                                    fmt::bytes(bytes),
+                                    packets,
+                                    gnet,
+                                    syn
+                                )
+                            } else {
+                                "Нажмите красную кнопку, чтобы начать запись трафика порта 29000."
+                                    .to_string()
+                            })
+                            .small()
+                            .color(MUTED),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!("папка: {}", dir))
+                                    .size(FS_TINY)
+                                    .color(FAINT),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(dir.clone());
+                    });
+                });
+            });
+        ui.add_space(GAP);
     }
 
     /// Панель настройки таблицы: колонки, порядок, ширина, шрифт и высота.
@@ -4168,18 +4700,19 @@ impl App {
         Self::screen_header(
             ui,
             "◈",
-            "PWtool — все возможности в одном окне",
-            "От захвата трафика до таблиц, истории гильдии, разбора боя и чата. Выберите задачу или пройдите шаги по порядку.",
+            "Обзор",
+            "Пульт PWtool: запись, разборы и база — всё с одного экрана.",
         );
 
-        // ── Готовность: сразу видно, можно ли начинать захват ─────────
-        Self::card(ui, "Готовность к работе", |ui| {
-            let admin = self.pcap.admin;
-            let adapters = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
-            let keys = crate::keys::path().exists();
-            // Состояние правила брандмауэра берём один раз: оно общее для
-            // плашки и для пояснения под ней.
-            let fw = crate::actions::firewall_state();
+        // ── Пульт записи: состояние видно сразу ────────────────────────
+        self.record_console(ui);
+
+        // ── Готовность: можно ли начинать захват ──────────────────────
+        let admin = self.pcap.admin;
+        let adapters = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
+        let keys = crate::keys::path().exists();
+        let fw = crate::actions::firewall_state();
+        Self::card(ui, "Готовность", |ui| {
             ui.horizontal_wrapped(|ui| {
                 Self::badge(
                     ui,
@@ -4200,11 +4733,10 @@ impl App {
                     if keys {
                         "ключи сеансов сохранены"
                     } else {
-                        "ключей пока нет — нужен первый захват"
+                        "ключей пока нет"
                     },
                     if keys { GOOD } else { INFO },
                 );
-                // Правило брандмауэра: без него входящие кадры не доходят.
                 Self::badge(
                     ui,
                     &format!("брандмауэр: {}", fw.short()),
@@ -4215,7 +4747,6 @@ impl App {
                     },
                 );
             });
-            // Причина, если правило не создалось: одной подсказки мало.
             if let pwcap::capture::Firewall::Failed(e) = &fw {
                 ui.add(
                     egui::Label::new(
@@ -4226,116 +4757,203 @@ impl App {
                     .wrap(),
                 );
             }
-            ui.add_space(12.0);
-            ui.label(RichText::new("Порядок работы").strong().color(HEADING));
-            ui.add_space(2.0);
+            ui.add_space(6.0);
             ui.add(
                 egui::Label::new(
                     RichText::new(
                         "Первый раз начните запись ДО входа в игру — тогда поймается \
-                         рукопожатие и сохранится ключ. Дальше ключ берётся из кэша, \
-                         перезаходить не нужно.",
+                         рукопожатие и сохранится ключ. Дальше ключ берётся из кэша.",
                     )
+                    .small()
                     .color(MUTED),
                 )
                 .wrap(),
             );
-            ui.add_space(10.0);
-            ui.horizontal_wrapped(|ui| {
-                for (n, title, hint, tab) in [
-                    (1, "◉  Захват", "писать трафик 29000", Tab::Capture),
-                    (2, "✧  Расшифровка", "разобрать готовый файл", Tab::Analyze),
-                    (3, "▧  Разборы", "таблицы, бой, чат, отчёты", Tab::Analysis),
-                    (
-                        4,
-                        "▤  Логи клиента",
-                        "журналы игры и FightStat",
-                        Tab::ClientLogs,
-                    ),
-                    (5, "◈  База", "накопленное и его происхождение", Tab::Base),
-                ] {
-                    let b = egui::Button::new(RichText::new(title).strong())
-                        .min_size(Vec2::new(132.0, 30.0))
-                        .fill(mix(CARD, ACCENT, 0.16))
-                        .stroke(Stroke::new(1.0, CARD_BORDER))
-                        .corner_radius(R_CTRL);
-                    if ui.add(b).on_hover_text(hint).clicked() {
-                        self.tab = tab;
+        });
+
+        // ── Разделы плитками, как на домашнем экране пульта ───────────
+        Self::card(ui, "Разделы", |ui| {
+            let actions: [(&str, &str, &str, Tab); 7] = [
+                (
+                    "◉",
+                    "Захват",
+                    "писать трафик и сразу расшифровывать",
+                    Tab::Capture,
+                ),
+                (
+                    "✧",
+                    "Расшифровка",
+                    "разобрать готовый pcap/pcapng",
+                    Tab::Analyze,
+                ),
+                (
+                    "▧",
+                    "Разборы",
+                    "таблицы, бой, чат, отчёты",
+                    Tab::Analysis,
+                ),
+                (
+                    "◈",
+                    "База",
+                    "накопленное и происхождение значений",
+                    Tab::Base,
+                ),
+                (
+                    "▤",
+                    "Логи клиента",
+                    "журналы игры и бои FightStat",
+                    Tab::ClientLogs,
+                ),
+                (
+                    "▦",
+                    "Игровые ресурсы",
+                    "атласы иконок и справочники",
+                    Tab::GameAssets,
+                ),
+                ("⚙", "Настройки", "трей, вид окна, масштаб", Tab::Settings),
+            ];
+            let cols = if ui.available_width() >= 900.0 {
+                4
+            } else if ui.available_width() >= 560.0 {
+                3
+            } else {
+                2
+            };
+            for chunk in actions.chunks(cols) {
+                ui.columns(chunk.len(), |columns| {
+                    for (col, (icon, title, desc, tab)) in columns.iter_mut().zip(chunk.iter()) {
+                        if Self::action_tile(col, icon, title, desc) {
+                            self.tab = *tab;
+                        }
                     }
-                    if n < 5 {
-                        ui.label(RichText::new("→").color(FAINT));
-                    }
+                });
+                ui.add_space(6.0);
+            }
+            ui.add_space(2.0);
+            if ui
+                .button("↗  Сборщик для участников")
+                .on_hover_text("Простое окно записи и выдачи файлов участнику")
+                .clicked()
+            {
+                self.open_recorder();
+            }
+        });
+
+        // ── Продолжить: последние записи ───────────────────────────────
+        if !self.sessions.is_empty() {
+            Self::card(ui, "Последние записи", |ui| {
+                let mut open: Option<usize> = None;
+                for (i, s) in self.sessions.iter().enumerate().take(5) {
+                    let st = self.session_stats.get(i).cloned().unwrap_or_default();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(s.title()).strong().color(HEADING));
+                        Self::badge(
+                            ui,
+                            s.contents.state(),
+                            if s.contents.is_decoded() {
+                                GOOD
+                            } else if s.contents.pcap {
+                                WARN
+                            } else {
+                                MUTED
+                            },
+                        );
+                        ui.label(
+                            RichText::new(format!(
+                                "{} · пакетов {}",
+                                fmt::bytes(s.size),
+                                st.packets
+                            ))
+                            .small()
+                            .color(MUTED),
+                        );
+                        ui.with_layout(
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                if ui.small_button("открыть →").clicked() {
+                                    open = Some(i);
+                                }
+                            },
+                        );
+                    });
+                    ui.separator();
+                }
+                if ui.button("все записи").clicked() {
+                    self.tab = Tab::Analysis;
+                }
+                if let Some(i) = open {
+                    self.select_session(i);
+                    self.tab = Tab::Analysis;
                 }
             });
-        });
+        }
 
         // ── Мастер первой настройки ────────────────────────────────────
         self.refresh_setup(false);
         let wizard = self.wizard.clone();
-        Self::card(ui, "Мастер первой настройки", |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(wizard.headline())
-                        .strong()
-                        .color(if wizard.is_complete() { GOOD } else { WARN }),
-                );
-                ui.add_space(10.0);
-                if !wizard.is_complete() {
+        // Готовый мастер не занимает место: подсказки уже не нужны.
+        if !wizard.is_complete() {
+            Self::card(ui, "Мастер первой настройки", |ui| {
+                ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(
-                            "Пройдите шаги по порядку — и запись будет расшифровываться.",
-                        )
-                        .small()
-                        .color(MUTED),
+                        RichText::new(wizard.headline())
+                            .strong()
+                            .color(if wizard.is_complete() { GOOD } else { WARN }),
                     );
+                    ui.add_space(10.0);
+                    if !wizard.is_complete() {
+                        ui.label(
+                            RichText::new(
+                                "Пройдите шаги по порядку — и запись будет расшифровываться.",
+                            )
+                            .small()
+                            .color(MUTED),
+                        );
+                    }
+                });
+                ui.add_space(8.0);
+                if let Some(next) = wizard.next_step() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new("Следующий шаг")
+                                .small()
+                                .strong()
+                                .color(ACCENT),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(&next.title).strong().color(HEADING));
+                        ui.add_space(10.0);
+                        ui.label(RichText::new(&next.action).small().color(MUTED));
+                    });
+                    ui.add_space(6.0);
+                }
+                for step in &wizard.steps {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            RichText::new(if step.done { "✓" } else { "○" })
+                                .size(FS_CARD_TITLE)
+                                .color(if step.done { GOOD } else { FAINT }),
+                        );
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(&step.title).strong().color(if step.done {
+                            TEXT
+                        } else {
+                            HEADING
+                        }));
+                        ui.add_space(10.0);
+                        ui.label(RichText::new(&step.note).small().color(MUTED));
+                    });
+                    if !step.done {
+                        ui.label(
+                            RichText::new(format!("   → {}", step.action))
+                                .small()
+                                .color(ACCENT),
+                        );
+                    }
+                    ui.add_space(4.0);
                 }
             });
-            ui.add_space(10.0);
-            // Следующий шаг — тот, который надо сделать сейчас. Без этой
-            // строки список шагов приходилось просматривать целиком.
-            if let Some(next) = wizard.next_step() {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new("Следующий шаг")
-                            .small()
-                            .strong()
-                            .color(ACCENT),
-                    );
-                    ui.add_space(8.0);
-                    ui.label(RichText::new(&next.title).strong().color(HEADING));
-                    ui.add_space(10.0);
-                    ui.label(RichText::new(&next.action).small().color(MUTED));
-                });
-                ui.add_space(6.0);
-            }
-            for step in &wizard.steps {
-                // Подпись шага может быть длинной: перенос по словам, иначе
-                // она вылезает за край карточки.
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(if step.done { "✓" } else { "○" })
-                            .size(FS_CARD_TITLE)
-                            .color(if step.done { GOOD } else { FAINT }),
-                    );
-                    ui.add_space(8.0);
-                    ui.label(RichText::new(&step.title).strong().color(if step.done {
-                        TEXT
-                    } else {
-                        HEADING
-                    }));
-                    ui.add_space(10.0);
-                    ui.label(RichText::new(&step.note).small().color(MUTED));
-                });
-                if !step.done {
-                    ui.label(
-                        RichText::new(format!("   → {}", step.action))
-                            .small()
-                            .color(ACCENT),
-                    );
-                }
-                ui.add_space(4.0);
-            }
-        });
+        }
 
         // ── Что нового ─────────────────────────────────────────────────
         let digest = self.digest.clone();
@@ -4354,7 +4972,7 @@ impl App {
                     MUTED,
                 );
             });
-            ui.add_space(10.0);
+            ui.add_space(8.0);
             for note in &digest.notes {
                 ui.label(RichText::new(note).small().color(MUTED));
             }
@@ -4368,145 +4986,8 @@ impl App {
             }
         });
 
-        Self::card(ui, "Возможности", |ui| {
-            ui.label(
-                RichText::new("Нажмите на название раздела — подпись ниже говорит, для чего он.")
-                    .small()
-                    .color(MUTED),
-            );
-            ui.add_space(6.0);
-            let features: [(&str, &str, &str, Tab, Option<AnalysisView>); 14] = [
-                (
-                    "▤",
-                    "Все файлы",
-                    "Просмотр s2c.bin, таблиц, отчётов и дампа в одном окне — без обрезания по высоте.",
-                    Tab::Analysis,
-                    Some(AnalysisView::Files),
-                ),
-                (
-                    "≋",
-                    "Live-захват",
-                    "Пишет запись трафика и сразу расшифровывает: рукопожатия, ключи, live.log.",
-                    Tab::Capture,
-                    None,
-                ),
-                (
-                    "◉",
-                    "Перехват",
-                    "Запись порта 29000 с выбранного адаптера, затем разбор офлайн.",
-                    Tab::Capture,
-                    None,
-                ),
-                (
-                    "✧",
-                    "Расшифровка",
-                    "Свой pwcap: TCP-сборка, RC4/MPPC, .pcap и .pcapng, s2c.bin/c2s.bin.",
-                    Tab::Analyze,
-                    None,
-                ),
-                (
-                    "⚿",
-                    "Ключи",
-                    "keys.txt для каждого соединения/сервера; новые сеансы без повторного логина.",
-                    Tab::Analyze,
-                    None,
-                ),
-                (
-                    "▦",
-                    "Таблицы",
-                    "Готовые и свои таблицы по tables.ini: поиск, сортировка, экспорт.",
-                    Tab::Analysis,
-                    Some(AnalysisView::Tables),
-                ),
-                (
-                    "♜",
-                    "История",
-                    "Выгрузка FactionHistoryData из файлов и поиск истории прямо в s2c.bin.",
-                    Tab::Analysis,
-                    Some(AnalysisView::History),
-                ),
-                (
-                    "⚔",
-                    "Разбор боя",
-                    "Урон, навыки, цели и попадания по расшифрованному потоку.",
-                    Tab::Analysis,
-                    Some(AnalysisView::Damage),
-                ),
-                (
-                    "☷",
-                    "Чат",
-                    "Лента из разбора: каналы, поиск, действия персонажа и честные ID.",
-                    Tab::Analysis,
-                    Some(AnalysisView::Chat),
-                ),
-                (
-                    "◈",
-                    "Сводка записи",
-                    "После остановки захвата открывает таблицы, сводку боя и полный дамп.",
-                    Tab::Analysis,
-                    Some(AnalysisView::Summary),
-                ),
-                (
-                    "▧",
-                    "Все разборы",
-                    "Один список всех MD/CSV/PDF: каждый открывается без поиска по папкам.",
-                    Tab::Analysis,
-                    Some(AnalysisView::Reports),
-                ),
-                (
-                    "▤",
-                    "Полный дамп",
-                    "gnet_packets.csv, типы пакетов, строки, сырьё — неизвестное не выбрасывается.",
-                    Tab::Analysis,
-                    Some(AnalysisView::Summary),
-                ),
-                (
-                    "◫",
-                    "Навыки",
-                    "skills.db из configs.pck: названия и иконки .sgc, 282 записи.",
-                    Tab::Analyze,
-                    None,
-                ),
-                (
-                    "⌁",
-                    "Папки",
-                    "Записи, База, История гильдии, Снимки — всё в PWtool\\.",
-                    Tab::Capture,
-                    None,
-                ),
-            ];
-            let available = ui.available_width();
-            let cols = if available < 720.0 {
-                2
-            } else if available > 1050.0 {
-                4
-            } else {
-                3
-            };
-            for chunk in features.chunks(cols) {
-                ui.columns(chunk.len(), |columns| {
-                    for (col, (icon, title, desc, tab, view)) in
-                        columns.iter_mut().zip(chunk.iter())
-                    {
-                        col.vertical(|ui| {
-                            Self::feature_card(
-                                ui,
-                                icon,
-                                title,
-                                desc,
-                                *tab,
-                                *view,
-                                &mut self.tab,
-                                &mut self.analysis_view,
-                            );
-                        });
-                    }
-                });
-                ui.add_space(6.0);
-            }
-        });
-
-        Self::card(ui, "Папки и состояние", |ui| {
+        // ── Папки ─────────────────────────────────────────────────────
+        Self::card(ui, "Папки", |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui.button("PWtool").clicked() {
                     match actions::open_folder(&workspace::ensure_root()) {
@@ -4527,22 +5008,6 @@ impl App {
                     self.pcap = actions::pcap_status();
                     self.say("проверка окружения обновлена");
                 }
-                ui.separator();
-                Self::pill(
-                    ui,
-                    if self.pcap.admin {
-                        "администратор: есть"
-                    } else {
-                        "нужны права администратора"
-                    },
-                    if self.pcap.admin { GOOD } else { WARN },
-                );
-                let adapters = self.pcap.devices.as_ref().map(|d| d.len()).unwrap_or(0);
-                Self::pill(
-                    ui,
-                    &format!("адаптеров: {}", adapters),
-                    if adapters > 0 { GOOD } else { WARN },
-                );
             });
             ui.add_space(4.0);
             ui.label(RichText::new(workspace::root_text()).small().color(MUTED));
@@ -4681,50 +5146,11 @@ impl App {
              лягут в папку этой записи.",
         );
 
-        // ── Запуск и остановка ───────────────────────────────────────────
-        Self::card(ui, "Запись", |ui| {
-            let running = self.stop.is_some();
-            ui.horizontal(|ui| {
-                if !running {
-                    let b = egui::Button::new(
-                        RichText::new("●  Начать запись")
-                            .strong()
-                            .color(theme::ON_COLOR_GREEN),
-                    )
-                    .fill(GOOD)
-                    .stroke(Stroke::new(0.0, GOOD))
-                    .corner_radius(R_CTRL);
-                    let r = ui.add_enabled(!self.busy, b).on_hover_text(
-                        "Начните запись до входа в игру — так поймается рукопожатие и ключ сохранится в keys.txt",
-                    );
-                    if r.clicked() {
-                        self.start_capture();
-                    }
-                } else {
-                    let b = egui::Button::new(
-                        RichText::new("■  Остановить")
-                            .strong()
-                            .color(theme::ON_COLOR_RED),
-                    )
-                    .fill(BAD)
-                    .stroke(Stroke::new(0.0, BAD))
-                    .corner_radius(R_CTRL);
-                    if ui.add(b).clicked() {
-                        if let Some(f) = &self.stop {
-                            f.store(false, Ordering::SeqCst);
-                        }
-                        self.say("остановка записи ... разбор запустится автоматически");
-                    }
-                }
-                if running && self.busy {
-                    ui.label(
-                        RichText::new("идёт разбор записи…")
-                            .small()
-                            .color(WARN),
-                    );
-                }
-            });
-            ui.add_space(6.0);
+        // ── Пульт записи ────────────────────────────────────────────────
+        self.record_console(ui);
+
+        // ── Как это работает ─────────────────────────────────────────────
+        Self::card(ui, "Как это работает", |ui| {
             ui.add(
                 egui::Label::new(
                     RichText::new(
@@ -4740,13 +5166,17 @@ impl App {
             if !self.capture_file.is_empty() {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("файл записи").color(MUTED));
-                    ui.label(
-                        RichText::new(self.capture_file.clone())
-                            .small()
-                            .monospace()
-                            .color(ACCENT),
-                    );
+                    ui.label(RichText::new("файл записи").small().color(MUTED));
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(self.capture_file.clone())
+                                .small()
+                                .monospace()
+                                .color(ACCENT),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(self.capture_file.clone());
                 });
             }
         });
@@ -5124,8 +5554,8 @@ impl App {
             ui,
             "▧",
             "Разборы",
-            "Выберите запись — и откройте любой её разбор: сводку, таблицы, бой, чат, \
-             отчёты или покрытие расшифровки.",
+            "Фильтры и таблица записей: видно только то, что реально расшифровано, \
+             а по каждой записи — вся статистика в таблицах на одной странице.",
         );
 
         // ── Список записей ──────────────────────────────────────────────
@@ -5152,6 +5582,9 @@ impl App {
                         .selected_text(current)
                         .show_ui(ui, |ui| {
                             for (i, s) in self.sessions.iter().enumerate() {
+                                if self.session_only_decoded && !s.contents.is_decoded() {
+                                    continue;
+                                }
                                 let text = format!("{} · {}", s.title(), s.contents.state());
                                 if ui
                                     .selectable_label(self.session_sel == Some(i), text)
@@ -5161,6 +5594,7 @@ impl App {
                                 }
                             }
                         });
+                    ui.checkbox(&mut self.session_only_decoded, "только расшифрованные");
                     if ui.button("обновить").clicked() {
                         self.reload_sessions();
                         self.say("список записей обновлён");
@@ -5190,159 +5624,9 @@ impl App {
                 self.select_session(i);
             }
         } else {
-            Self::card(ui, "Записи", |ui| {
-                ui.label(
-                    RichText::new("Нажмите карточку — откроется сводка записи. Дата и время указаны в заголовке.")
-                        .small()
-                        .color(MUTED),
-                );
-                if self.sessions.is_empty() {
-                    Self::empty_state(
-                        ui,
-                        "◉",
-                        "Записей пока нет",
-                        "Сделайте запись на вкладке «Захват» — папка создастся сама, \
-                     и всё разложится по ней. Можно и сразу разобрать готовый .pcap \
-                     на вкладке «Расшифровка».",
-                    );
-                } else {
-                    let cards: Vec<(usize, String, String, String, String, String, bool, bool)> =
-                        self.sessions
-                            .iter()
-                            .enumerate()
-                            .map(|(i, s)| {
-                                let title = s.title();
-                                let (date, time) = title.split_once(' ').unwrap_or((&title, ""));
-                                (
-                                    i,
-                                    date.to_owned(),
-                                    time.to_owned(),
-                                    s.contents.state().to_string(),
-                                    fmt::bytes(s.size),
-                                    s.dir.display().to_string(),
-                                    s.contents.is_decoded(),
-                                    s.contents.pcap,
-                                )
-                            })
-                            .collect();
-                    let mut selected_card = None;
-                    egui::ScrollArea::vertical()
-                        .id_salt("analysis_session_cards")
-                        .max_height(420.0)
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            let columns = if ui.available_width() >= 960.0 {
-                                3
-                            } else if ui.available_width() >= 620.0 {
-                                2
-                            } else {
-                                1
-                            };
-                            for chunk in cards.chunks(columns) {
-                                ui.columns(chunk.len(), |columns| {
-                                    for (column, card) in columns.iter_mut().zip(chunk) {
-                                        let (
-                                            index,
-                                            date,
-                                            time,
-                                            state,
-                                            size,
-                                            dir,
-                                            decoded,
-                                            has_pcap,
-                                        ) = card;
-                                        let active = self.session_sel == Some(*index);
-                                        let state_color = if *decoded {
-                                            GOOD
-                                        } else if *has_pcap {
-                                            WARN
-                                        } else {
-                                            MUTED
-                                        };
-                                        let (rect, response) = column.allocate_exact_size(
-                                            Vec2::new(column.available_width(), 128.0),
-                                            egui::Sense::click(),
-                                        );
-                                        let fill = if active {
-                                            mix(TILE, ACCENT, 0.13)
-                                        } else if response.hovered() {
-                                            TILE_HOVER
-                                        } else {
-                                            TILE
-                                        };
-                                        let border = if active {
-                                            ACCENT
-                                        } else if response.hovered() {
-                                            tint(ACCENT, 110)
-                                        } else {
-                                            CARD_BORDER
-                                        };
-                                        column.painter().rect_filled(rect, R_CARD, fill);
-                                        column.painter().rect_stroke(
-                                            rect,
-                                            R_CARD,
-                                            Stroke::new(1.0, border),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                        if active {
-                                            let rail = egui::Rect::from_min_size(
-                                                rect.min + Vec2::new(0.0, 10.0),
-                                                Vec2::new(3.0, rect.height() - 20.0),
-                                            );
-                                            column.painter().rect_filled(rail, 1.5, ACCENT);
-                                        }
-                                        column.scope_builder(
-                                            egui::UiBuilder::new()
-                                                .max_rect(rect.shrink(12.0))
-                                                .layout(egui::Layout::top_down(egui::Align::Min)),
-                                            |card_ui| {
-                                                card_ui.horizontal(|ui| {
-                                                    ui.label(
-                                                        RichText::new(date)
-                                                            .size(FS_CARD_TITLE)
-                                                            .strong()
-                                                            .color(HEADING),
-                                                    );
-                                                    ui.label(
-                                                        RichText::new(time)
-                                                            .size(FS_VALUE)
-                                                            .strong()
-                                                            .color(ACCENT),
-                                                    );
-                                                });
-                                                card_ui.add_space(4.0);
-                                                card_ui.horizontal_wrapped(|ui| {
-                                                    Self::pill(ui, state, state_color);
-                                                    ui.label(
-                                                        RichText::new(size).small().color(MUTED),
-                                                    );
-                                                });
-                                                card_ui.add_space(4.0);
-                                                card_ui
-                                                    .add(
-                                                        egui::Label::new(
-                                                            RichText::new(dir).small().color(FAINT),
-                                                        )
-                                                        .truncate(),
-                                                    )
-                                                    .on_hover_text(dir);
-                                            },
-                                        );
-                                        if response.clicked() {
-                                            selected_card = Some(*index);
-                                        }
-                                        response.on_hover_text(format!("Открыть сводку\n{}", dir));
-                                    }
-                                });
-                                ui.add_space(8.0);
-                            }
-                        });
-                    if let Some(index) = selected_card {
-                        self.select_session(index);
-                        self.analysis_view = AnalysisView::Summary;
-                    }
-                }
-                ui.add_space(8.0);
+            self.session_filters_ui(ui);
+            self.session_table_ui(ui);
+            Self::card(ui, "Действия", |ui| {
                 ui.horizontal(|ui| {
                     if ui.button("обновить список").clicked() {
                         self.reload_sessions();
@@ -5430,12 +5714,13 @@ impl App {
         let selected = self.session_sel.and_then(|i| self.sessions.get(i)).cloned();
         let Some(session) = selected else {
             Self::card(ui, "Что дальше", |ui| {
-                ui.label("Выберите запись в списке выше — здесь появятся её разборы.");
+                ui.label("Выберите запись в таблице выше — откроется её сводка «Всё».");
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new(
-                        "Запись без расшифровки тоже полезна: её исходный трафик сохранён, \
-                         а покрытие покажет, чего не хватило (обычно нужен ключ из keys.txt).",
+                        "По умолчанию показаны только расшифрованные записи. Снимите фильтр \
+                         «только расшифрованные», чтобы увидеть и исходные записи трафика: \
+                         их можно расшифровать позже, когда появится ключ.",
                     )
                     .small()
                     .color(MUTED),
@@ -5451,6 +5736,7 @@ impl App {
         Self::tab_bar(
             ui,
             &[
+                AnalysisView::All,
                 AnalysisView::Summary,
                 AnalysisView::Files,
                 AnalysisView::Tables,
@@ -5481,6 +5767,7 @@ impl App {
 
         // ── Содержимое выбранного разбора ───────────────────────────────
         match self.analysis_view {
+            AnalysisView::All => self.analysis_all(ui, &session),
             AnalysisView::Summary => self.analysis_summary(ui, &session),
             AnalysisView::Files => self.analysis_files(ui, &session),
             AnalysisView::Tables => self.analysis_tables(ui, &session),
@@ -5499,6 +5786,763 @@ impl App {
         if self.analysis_view != AnalysisView::Files {
             self.log_ui(ui);
         }
+    }
+
+    /// Фильтры списка записей: поиск, период, «только расшифрованные», страница.
+    fn session_filters_ui(&mut self, ui: &mut egui::Ui) {
+        Self::card(ui, "Фильтры", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Поиск").small().color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.session_filter)
+                        .hint_text("дата, время или путь")
+                        .desired_width(180.0),
+                );
+                ui.add_space(4.0);
+                ui.label(RichText::new("с").small().color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.session_from)
+                        .hint_text("2026-12-01")
+                        .desired_width(88.0),
+                );
+                ui.label(RichText::new("по").small().color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.session_to)
+                        .hint_text("2026-12-31")
+                        .desired_width(88.0),
+                );
+                ui.add_space(4.0);
+                ui.checkbox(&mut self.session_only_decoded, "только расшифрованные")
+                    .on_hover_text(
+                        "Показывать только записи, где реально есть расшифрованные потоки",
+                    );
+                ui.add_space(4.0);
+                ui.label(RichText::new("на странице").small().color(MUTED));
+                egui::ComboBox::from_id_salt("session_page_size")
+                    .selected_text(if self.session_page_size == 0 {
+                        "все".to_string()
+                    } else {
+                        self.session_page_size.to_string()
+                    })
+                    .show_ui(ui, |ui| {
+                        for size in [10usize, 20, 50, 0] {
+                            let label = if size == 0 {
+                                "все".to_string()
+                            } else {
+                                size.to_string()
+                            };
+                            if ui
+                                .selectable_label(self.session_page_size == size, label)
+                                .clicked()
+                            {
+                                self.session_page_size = size;
+                                self.session_page = 0;
+                            }
+                        }
+                    });
+                if ui.button("сбросить").clicked() {
+                    self.session_filter.clear();
+                    self.session_from.clear();
+                    self.session_to.clear();
+                    self.session_only_decoded = true;
+                    self.session_page = 0;
+                }
+                if ui.button("обновить").clicked() {
+                    self.reload_sessions();
+                    self.say("список записей обновлён");
+                }
+                if ui.button("папка записей").clicked() {
+                    match actions::open_folder(&workspace::ensure_dir(&workspace::recordings())) {
+                        Ok(()) => self.say("открыта папка с записями"),
+                        Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                    }
+                }
+            });
+            ui.add_space(2.0);
+            ui.label(
+                RichText::new(if self.session_only_decoded {
+                    "Показано только то, что реально расшифровано: записи без расшифрованных \
+                     потоков скрыты, а в таблице — лишь разобранные данные."
+                } else {
+                    "Показаны все записи. У нерасшифрованных числовые колонки пустые — \
+                     разбирать пока нечего."
+                })
+                .small()
+                .color(MUTED),
+            );
+        });
+    }
+
+    /// Таблица записей: одна строка на запись, с числами только по расшифрованному.
+    fn session_table_ui(&mut self, ui: &mut egui::Ui) {
+        // Какие записи проходят фильтр.
+        let query = self.session_filter.trim().to_lowercase();
+        let from = self.session_from.trim().to_string();
+        let to = self.session_to.trim().to_string();
+        let visible: Vec<usize> = self
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                if self.session_only_decoded && !s.contents.is_decoded() {
+                    return false;
+                }
+                let day = s.name.get(..10).unwrap_or("");
+                if !from.is_empty() && day < from.as_str() {
+                    return false;
+                }
+                if !to.is_empty() && day > to.as_str() {
+                    return false;
+                }
+                query.is_empty()
+                    || format!("{} {}", s.title(), s.dir.display())
+                        .to_lowercase()
+                        .contains(&query)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        // Страницы.
+        let size = self.session_page_size;
+        let pages = if size == 0 || visible.is_empty() {
+            1
+        } else {
+            visible.len().div_ceil(size)
+        };
+        if self.session_page >= pages {
+            self.session_page = pages - 1;
+        }
+        let page = self.session_page;
+        let slice: Vec<usize> = if size == 0 {
+            visible.clone()
+        } else {
+            visible
+                .iter()
+                .copied()
+                .skip(page * size)
+                .take(size)
+                .collect()
+        };
+
+        Self::card(ui, "Записи", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let first = if slice.is_empty() { 0 } else { page * size + 1 };
+                let last = if size == 0 { visible.len() } else { (page * size + slice.len()).min(visible.len()) };
+                ui.label(
+                    RichText::new(if visible.is_empty() {
+                        "найдено 0".to_string()
+                    } else {
+                        format!("найдено {} · показано {}–{}", visible.len(), first, last)
+                    })
+                    .small()
+                    .color(MUTED),
+                );
+                if pages > 1 {
+                    if ui
+                        .add_enabled(page > 0, egui::Button::new("‹"))
+                        .on_hover_text("предыдущая страница")
+                        .clicked()
+                    {
+                        self.session_page = page - 1;
+                    }
+                    ui.label(
+                        RichText::new(format!("{} / {}", page + 1, pages))
+                            .small()
+                            .color(TEXT),
+                    );
+                    if ui
+                        .add_enabled(page + 1 < pages, egui::Button::new("›"))
+                        .on_hover_text("следующая страница")
+                        .clicked()
+                    {
+                        self.session_page = page + 1;
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            if slice.is_empty() {
+                Self::empty_state(
+                    ui,
+                    "◉",
+                    "Записей нет",
+                    if self.session_only_decoded {
+                        "Среди расшифрованных записей ничего не найдено. Снимите фильтр \
+                         «только расшифрованные» или обновите список."
+                    } else {
+                        "Сделайте запись на вкладке «Захват» или разберите готовый .pcap \
+                         на вкладке «Расшифровка»."
+                    },
+                );
+                return;
+            }
+            let header: Vec<String> = [
+                "Дата и время",
+                "Состояние",
+                "Размер",
+                "Поток",
+                "Пакеты",
+                "Покрытие",
+                "Таблиц",
+                "Чат",
+                "Бой",
+                "Отчёты",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+            let rows: Vec<Vec<String>> = slice
+                .iter()
+                .map(|&i| {
+                    let s = &self.sessions[i];
+                    let st = self.session_stats.get(i).cloned().unwrap_or_default();
+                    let decoded = s.contents.is_decoded();
+                    let num = |v: u64| {
+                        if decoded && v > 0 {
+                            v.to_string()
+                        } else {
+                            "—".to_string()
+                        }
+                    };
+                    vec![
+                        s.title(),
+                        s.contents.state().to_string(),
+                        fmt::bytes(s.size),
+                        if decoded {
+                            fmt::bytes(st.stream_bytes())
+                        } else {
+                            "—".to_string()
+                        },
+                        num(st.packets),
+                        st.coverage_percent
+                            .map(|p| format!("{:.1}%", p))
+                            .unwrap_or_else(|| "—".to_string()),
+                        num(st.tables as u64),
+                        num(st.chat_lines as u64),
+                        num(st.damage_hits),
+                        num(st.reports as u64),
+                    ]
+                })
+                .collect();
+            self.records_grid.set_rows(header.clone(), rows.clone());
+            self.records_grid.selected = slice
+                .iter()
+                .position(|&i| Some(i) == self.session_sel);
+            Self::show_grid(ui, &mut self.records_grid, "records_grid");
+            // Щелчок по строке открывает запись: таблица и разборы ниже.
+            if let Some(pos) = self.records_grid.selected {
+                if let Some(&idx) = slice.get(pos) {
+                    if Some(idx) != self.session_sel {
+                        self.select_session(idx);
+                    }
+                }
+            }
+            ui.add_space(4.0);
+            self.export_row(
+                ui,
+                &workspace::reports_dir(),
+                "записи",
+                "Список записей PWtool",
+                "Записи, видимые в таблице: состояние, размер, поток, покрытие и найденные данные.",
+                &header,
+                &rows,
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Щелчок по строке открывает запись · щелчок по заголовку сортирует · \
+                     границы колонок можно перетаскивать.",
+                )
+                .small()
+                .color(FAINT),
+            );
+        });
+    }
+
+    /// Кнопки выгрузки таблицы: PDF с описанием, Excel (XLSX) и CSV.
+    ///
+    /// Файлы ложатся в `dir` с меткой времени и не затирают прошлые.
+    fn export_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        dir: &Path,
+        label: &str,
+        title: &str,
+        description: &str,
+        header: &[String],
+        rows: &[Vec<String>],
+    ) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("выгрузить").size(FS_TINY).color(FAINT));
+            if ui
+                .small_button("PDF")
+                .on_hover_text("Разбор с текстовым описанием и таблицей")
+                .clicked()
+            {
+                match export::export_table_pdf(dir, label, title, description, header, rows) {
+                    Ok(p) => self.say(format!("PDF: {}", p.display())),
+                    Err(e) => self.say(format!("PDF: {}", e)),
+                }
+            }
+            if ui
+                .small_button("Excel")
+                .on_hover_text("XLSX для Excel и Google Таблиц")
+                .clicked()
+            {
+                match export::export_table_xlsx(dir, label, header, rows) {
+                    Ok(p) => self.say(format!("Excel: {}", p.display())),
+                    Err(e) => self.say(format!("Excel: {}", e)),
+                }
+            }
+            if ui
+                .small_button("CSV")
+                .on_hover_text("CSV для Google Таблиц и Excel")
+                .clicked()
+            {
+                match export::export_table_csv(dir, label, header, rows) {
+                    Ok(p) => self.say(format!("CSV: {}", p.display())),
+                    Err(e) => self.say(format!("CSV: {}", e)),
+                }
+            }
+        });
+    }
+
+    /// Сводный PDF по записи: статистика и всё, что реально расшифровано.
+    fn export_record_pdf(&mut self, session: &sessions::Session) {
+        let index = self.session_sel.unwrap_or(usize::MAX);
+        let st = self.session_stats.get(index).cloned().unwrap_or_default();
+        let detail = self.session_detail.clone();
+        let mut lines = vec![
+            format!("Запись: {} ({})", session.title(), session.contents.state()),
+            format!("Папка: {}", session.dir.display()),
+            format!("Размер папки: {}", fmt::bytes(session.size)),
+            format!(
+                "Поток: {} (s2c {}, c2s {})",
+                fmt::bytes(st.stream_bytes()),
+                fmt::bytes(st.s2c),
+                fmt::bytes(st.c2s)
+            ),
+            format!(
+                "Пакетов: {} · соединений: {}",
+                st.packets, st.connections
+            ),
+        ];
+        if let Some(p) = st.coverage_percent {
+            lines.push(format!("Покрытие: {:.1}%", p));
+        }
+        if !detail.tables.is_empty() {
+            let names: Vec<String> = detail
+                .tables
+                .iter()
+                .map(|(n, r, c, _)| format!("{} ({} строк, {} колонок)", n, r, c))
+                .collect();
+            lines.push(format!("Таблицы: {}", names.join("; ")));
+        }
+        if st.chat_lines > 0 {
+            lines.push(format!("Чат: {} реплик", st.chat_lines));
+        }
+        if st.damage_hits > 0 {
+            lines.push(format!("Бой: {} ударов", st.damage_hits));
+        }
+        if !detail.reports.is_empty() {
+            let names: Vec<String> = detail.reports.iter().map(|(n, _)| n.clone()).collect();
+            lines.push(format!("Отчёты: {}", names.join("; ")));
+        }
+        match export::export_text_pdf(
+            &session.reports_dir(),
+            "сводка_по_записи",
+            &format!("Сводка по записи {}", session.title()),
+            "Краткий разбор записи PWtool: только расшифрованные данные.",
+            &lines,
+        ) {
+            Ok(p) => self.say(format!("PDF: {}", p.display())),
+            Err(e) => self.say(format!("PDF: {}", e)),
+        }
+    }
+
+    /// Вся статистика записи на одной странице: только расшифрованные части.
+    fn analysis_all(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
+        let index = self.session_sel.unwrap_or(usize::MAX);
+        let st = self.session_stats.get(index).cloned().unwrap_or_default();
+        let detail = self.session_detail.clone();
+        let mut jump: Option<AnalysisView> = None;
+
+        Self::card(ui, "Статистика записи", |ui| {
+            let mut tiles: Vec<(String, &str, Color32)> = Vec::new();
+            tiles.push((fmt::bytes(st.stream_bytes()), "поток", WARN));
+            if st.packets > 0 {
+                tiles.push((st.packets.to_string(), "пакетов", ACCENT));
+            }
+            if let Some(p) = st.coverage_percent {
+                tiles.push((format!("{:.1}%", p), "покрытие", theme::level_color(p / 100.0)));
+            }
+            if st.connections > 0 {
+                tiles.push((st.connections.to_string(), "соединений", MUTED));
+            }
+            if st.tables > 0 {
+                tiles.push((st.tables.to_string(), "таблиц", GOOD));
+            }
+            if st.chat_lines > 0 {
+                tiles.push((st.chat_lines.to_string(), "реплик чата", C_SKY));
+            }
+            if st.damage_hits > 0 {
+                tiles.push((st.damage_hits.to_string(), "ударов", C_ORANGE));
+            }
+            if st.reports > 0 {
+                tiles.push((st.reports.to_string(), "отчётов", ACCENT_2));
+            }
+            let refs: Vec<(&str, &str, Color32)> = tiles
+                .iter()
+                .map(|(value, caption, color)| (value.as_str(), *caption, *color))
+                .collect();
+            Self::tiles_row(ui, &refs);
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(format!(
+                    "{} · {} · папка {}",
+                    session.title(),
+                    session.contents.state(),
+                    fmt::bytes(session.size)
+                ))
+                .small()
+                .color(MUTED),
+            );
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                if !detail.tables.is_empty() && ui.button("▦  Таблицы").clicked() {
+                    jump = Some(AnalysisView::Tables);
+                }
+                if st.chat_lines > 0 && ui.button("☷  Чат").clicked() {
+                    jump = Some(AnalysisView::Chat);
+                }
+                if !detail.damage.is_empty() && ui.button("⚔  Бой").clicked() {
+                    jump = Some(AnalysisView::Damage);
+                }
+                if self.coverage.is_some() && ui.button("◐  Покрытие").clicked() {
+                    jump = Some(AnalysisView::Coverage);
+                }
+                if !detail.reports.is_empty() && ui.button("▧  Отчёты").clicked() {
+                    jump = Some(AnalysisView::Reports);
+                }
+                if ui.button("▤  Все файлы").clicked() {
+                    jump = Some(AnalysisView::Files);
+                }
+            });
+            ui.add_space(6.0);
+            if ui
+                .button("⤓  PDF по записи")
+                .on_hover_text("Сводка с текстовым описанием и всеми расшифрованными данными")
+                .clicked()
+            {
+                self.export_record_pdf(session);
+            }
+        });
+
+        if let Some(c) = self.coverage.clone() {
+            Self::card(ui, "Покрытие потока", |ui| {
+                let rows = vec![
+                    vec![
+                        "известный тип".to_string(),
+                        c.known.to_string(),
+                        format!("{:.1}%", c.known_percent()),
+                        c.known_packets.to_string(),
+                    ],
+                    vec![
+                        "неизвестный тип".to_string(),
+                        c.unknown.to_string(),
+                        format!("{:.1}%", c.unknown_percent()),
+                        c.unknown_packets.to_string(),
+                    ],
+                    vec![
+                        "потеряно".to_string(),
+                        c.lost.to_string(),
+                        format!("{:.1}%", c.lost_percent()),
+                        c.lost_spots.to_string(),
+                    ],
+                    vec![
+                        "всего".to_string(),
+                        c.total.to_string(),
+                        "100%".to_string(),
+                        c.packets.to_string(),
+                    ],
+                ];
+                Self::mini_table(
+                    ui,
+                    "all_coverage",
+                    &["показатель", "байты", "процент", "пакетов"],
+                    &rows,
+                );
+                ui.add_space(6.0);
+                // Доли видны сразу: сколько разобрано, сколько потеряно.
+                let parts = vec![
+                    ("известные".to_string(), c.known as f64, GOOD),
+                    ("неизвестные".to_string(), c.unknown as f64, INFO),
+                    ("потеряно".to_string(), c.lost as f64, BAD),
+                ];
+                ui.horizontal_wrapped(|ui| {
+                    Self::donut_chart(
+                        ui,
+                        &parts,
+                        &format!("{:.0}%", c.parsed_percent()),
+                    );
+                    ui.vertical(|ui| {
+                        for (name, value, color) in &parts {
+                            ui.horizontal(|ui| {
+                                let (dot, _) = ui.allocate_exact_size(
+                                    Vec2::splat(8.0),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter().circle_filled(dot.center(), 4.0, *color);
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} · {}",
+                                        name,
+                                        fmt::bytes(*value as u64)
+                                    ))
+                                    .small()
+                                    .color(TEXT),
+                                );
+                            });
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!(
+                        "Разобрано {:.1}% байт · разных типов пакетов: {}",
+                        c.parsed_percent(),
+                        c.types
+                    ))
+                    .small()
+                    .color(MUTED),
+                );
+                ui.add_space(4.0);
+                let coverage_header = vec![
+                    "показатель".to_string(),
+                    "байты".to_string(),
+                    "процент".to_string(),
+                    "пакетов".to_string(),
+                ];
+                self.export_row(
+                    ui,
+                    &session.reports_dir(),
+                    "покрытие",
+                    "Покрытие расшифровки",
+                    &format!(
+                        "Что разобрано в потоках записи {}: известные и неизвестные типы пакетов, потери при разборе.",
+                        session.title()
+                    ),
+                    &coverage_header,
+                    &rows,
+                );
+                if ui
+                    .small_button("PDF с графиком")
+                    .on_hover_text("Разбор покрытия с полосами по категориям")
+                    .clicked()
+                {
+                    let chart: Vec<(String, u64)> = parts
+                        .iter()
+                        .map(|(name, value, _)| (name.clone(), *value as u64))
+                        .collect();
+                    match export::export_table_pdf_chart(
+                        &session.reports_dir(),
+                        "покрытие_график",
+                        "Покрытие расшифровки",
+                        &format!("Что разобрано в потоках записи {}.", session.title()),
+                        Some(("Байты по категориям", &chart)),
+                        &coverage_header,
+                        &rows,
+                    ) {
+                        Ok(p) => self.say(format!("PDF: {}", p.display())),
+                        Err(e) => self.say(format!("PDF: {}", e)),
+                    }
+                }
+            });
+        }
+
+        if !detail.tables.is_empty() {
+            Self::card(ui, "Таблицы", |ui| {
+                let rows: Vec<Vec<String>> = detail
+                    .tables
+                    .iter()
+                    .map(|(name, rows, cols, size)| {
+                        vec![
+                            name.clone(),
+                            rows.to_string(),
+                            cols.to_string(),
+                            fmt::bytes(*size),
+                        ]
+                    })
+                    .collect();
+                Self::mini_table(
+                    ui,
+                    "all_tables",
+                    &["файл", "строк", "колонок", "размер"],
+                    &rows,
+                );
+                ui.add_space(6.0);
+                let chart: Vec<(String, u64)> = detail
+                    .tables
+                    .iter()
+                    .map(|(name, rows, _, _)| (name.clone(), *rows as u64))
+                    .collect();
+                Self::bar_chart(ui, "Строк в таблицах", &chart, ACCENT);
+                ui.add_space(6.0);
+                self.export_row(
+                    ui,
+                    &session.reports_dir(),
+                    "таблицы",
+                    "Таблицы записи",
+                    &format!(
+                        "Собранные таблицы записи {}: строки, колонки и размер каждого файла.",
+                        session.title()
+                    ),
+                    &[
+                        "файл".to_string(),
+                        "строк".to_string(),
+                        "колонок".to_string(),
+                        "размер".to_string(),
+                    ],
+                    &rows,
+                );
+            });
+        }
+
+        if st.chat_lines > 0 {
+            Self::card(ui, "Чат", |ui| {
+                let pick = |row: &Vec<String>, name: &str| {
+                    detail
+                        .chat_header
+                        .iter()
+                        .position(|h| h == name)
+                        .and_then(|k| row.get(k))
+                        .cloned()
+                        .unwrap_or_default()
+                };
+                let rows: Vec<Vec<String>> = detail
+                    .chat_rows
+                    .iter()
+                    .take(8)
+                    .map(|row| {
+                        let mut text = pick(row, "текст");
+                        if text.chars().count() > 90 {
+                            text = text.chars().take(90).collect::<String>() + "…";
+                        }
+                        vec![pick(row, "время"), pick(row, "автор"), text]
+                    })
+                    .collect();
+                Self::mini_table(ui, "all_chat", &["время", "автор", "текст"], &rows);
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!(
+                        "всего реплик: {} · показаны первые {}",
+                        st.chat_lines,
+                        rows.len()
+                    ))
+                    .small()
+                    .color(MUTED),
+                );
+                ui.add_space(6.0);
+                Self::histogram(
+                    ui,
+                    "Активность чата по времени",
+                    &detail.chat_buckets,
+                    detail.chat_span,
+                    C_SKY,
+                );
+                ui.add_space(4.0);
+                self.export_row(
+                    ui,
+                    &session.reports_dir(),
+                    "чат",
+                    "Чат записи",
+                    &format!("Все реплики чата из записи {}.", session.title()),
+                    &detail.chat_header,
+                    &detail.chat_rows,
+                );
+            });
+        }
+
+        if !detail.damage.is_empty() {
+            Self::card(ui, "Бой", |ui| {
+                let cell = |row: &Vec<String>, k: usize| row.get(k).cloned().unwrap_or_default();
+                let rows: Vec<Vec<String>> = detail
+                    .damage
+                    .iter()
+                    .take(12)
+                    .map(|row| {
+                        vec![
+                            cell(row, 0),
+                            cell(row, 1),
+                            cell(row, 3),
+                            cell(row, 6),
+                        ]
+                    })
+                    .collect();
+                Self::mini_table(
+                    ui,
+                    "all_damage",
+                    &["навык", "название", "ударов", "урон"],
+                    &rows,
+                );
+                ui.add_space(6.0);
+                Self::bar_chart(ui, "Урон по навыкам", &detail.damage_top, C_ORANGE);
+                ui.add_space(6.0);
+                self.export_row(
+                    ui,
+                    &session.reports_dir(),
+                    "бой",
+                    "Разбор боя",
+                    &format!("Урон по навыкам из записи {}.", session.title()),
+                    &detail.damage_header,
+                    &detail.damage,
+                );
+            });
+        }
+
+        if !detail.reports.is_empty() {
+            Self::card(ui, "Отчёты", |ui| {
+                let rows: Vec<Vec<String>> = detail
+                    .reports
+                    .iter()
+                    .map(|(name, size)| vec![name.clone(), fmt::bytes(*size)])
+                    .collect();
+                Self::mini_table(ui, "all_reports", &["файл", "размер"], &rows);
+                ui.add_space(4.0);
+                self.export_row(
+                    ui,
+                    &session.reports_dir(),
+                    "отчёты",
+                    "Отчёты записи",
+                    &format!("Файлы разборов, сохранённые в записи {}.", session.title()),
+                    &["файл".to_string(), "размер".to_string()],
+                    &rows,
+                );
+            });
+        }
+
+        if let Some(view) = jump {
+            self.analysis_view = view;
+        }
+    }
+
+    /// Небольшая таблица внутри карточки: заголовок и строки.
+    fn mini_table(ui: &mut egui::Ui, id: &str, header: &[&str], rows: &[Vec<String>]) {
+        egui::Grid::new(id)
+            .striped(true)
+            .num_columns(header.len())
+            .spacing([14.0, 4.0])
+            .show(ui, |ui| {
+                for h in header {
+                    ui.label(RichText::new(*h).small().strong().color(MUTED));
+                }
+                ui.end_row();
+                for row in rows {
+                    for (k, cell) in row.iter().enumerate() {
+                        let text = RichText::new(cell).small();
+                        ui.label(if k == 0 { text.color(ACCENT) } else { text });
+                    }
+                    ui.end_row();
+                }
+            });
     }
 
     /// Сводка по выбранной записи: что получилось и что осталось.
@@ -5855,6 +6899,29 @@ impl App {
                     match actions::open_folder(&session.dir) {
                         Ok(()) => self.say("открыта папка записи"),
                         Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                    }
+                }
+                // Отдельный файл: можно забрать наружу или открыть системной программой.
+                if let Some(path) = self.file_sel.clone().filter(|p| p.is_file()) {
+                    if ui.button("сохранить файл как ...").clicked() {
+                        let name = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "файл".to_string());
+                        if let Some(target) =
+                            rfd::FileDialog::new().set_file_name(&name).save_file()
+                        {
+                            match fs::copy(&path, &target) {
+                                Ok(_) => self.say(format!("сохранено: {}", target.display())),
+                                Err(e) => self.say(format!("ошибка сохранения: {}", e)),
+                            }
+                        }
+                    }
+                    if ui.button("открыть файл").clicked() {
+                        match reports::open_external(&path) {
+                            Ok(()) => self.say(format!("открыт: {}", path.display())),
+                            Err(e) => self.say(format!("не удалось открыть: {}", e)),
+                        }
                     }
                 }
             });
@@ -6257,6 +7324,47 @@ impl App {
                             Ok(_) => self.say(format!("сохранено: {}", path.display())),
                             Err(e) => self.say(format!("ошибка сохранения: {}", e)),
                         }
+                    }
+                }
+                // PDF с описанием и Excel для той же таблицы.
+                let table_name = self
+                    .table_path
+                    .as_ref()
+                    .and_then(|p| p.file_stem())
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "таблица".to_string());
+                let description = table_description(self.table_path.as_deref())
+                    .unwrap_or("Таблица, собранная из расшифрованной записи.");
+                if ui
+                    .button("PDF")
+                    .on_hover_text("Разбор с текстовым описанием и таблицей")
+                    .clicked()
+                {
+                    match export::export_table_pdf(
+                        &session.reports_dir(),
+                        &table_name,
+                        &format!("Таблица {}", table_name),
+                        description,
+                        &self.header,
+                        &self.rows,
+                    ) {
+                        Ok(p) => self.say(format!("PDF: {}", p.display())),
+                        Err(e) => self.say(format!("PDF: {}", e)),
+                    }
+                }
+                if ui
+                    .button("Excel")
+                    .on_hover_text("XLSX для Excel и Google Таблиц")
+                    .clicked()
+                {
+                    match export::export_table_xlsx(
+                        &session.reports_dir(),
+                        &table_name,
+                        &self.header,
+                        &self.rows,
+                    ) {
+                        Ok(p) => self.say(format!("Excel: {}", p.display())),
+                        Err(e) => self.say(format!("Excel: {}", e)),
                     }
                 }
             });
@@ -7712,6 +8820,18 @@ impl App {
                             }
                         }
                     }
+                    // Та же история в PDF с описанием и в Excel.
+                    let hist_header = self.hist_grid.header.clone();
+                    let hist_rows = self.hist_grid.rows.clone();
+                    self.export_row(
+                        ui,
+                        &workspace::history_out(),
+                        "история_гильдии",
+                        "История гильдии",
+                        "События истории гильдии из выбранной записи: что и когда происходило.",
+                        &hist_header,
+                        &hist_rows,
+                    );
                     if ui.button("сохранить снимок").clicked() {
                         let header = faction::merged_header();
                         let rows: Vec<Vec<String>> =
@@ -8042,6 +9162,18 @@ impl App {
                             }
                         }
                     }
+                    // PDF с описанием и Excel для той же таблицы боя.
+                    let dmg_header = self.dmg_grid.header.clone();
+                    let dmg_rows = self.dmg_grid.rows.clone();
+                    self.export_row(
+                        ui,
+                        &workspace::damage_out(),
+                        "бой",
+                        "Разбор боя",
+                        "Урон по навыкам и целям из расшифрованной записи.",
+                        &dmg_header,
+                        &dmg_rows,
+                    );
                     if ui.button("сохранить снимок").clicked() {
                         let header = self.dmg_grid.header.clone();
                         let rows: Vec<Vec<String>> = self
@@ -8347,6 +9479,19 @@ impl App {
                             self.export_chat(&p, false);
                         }
                     }
+                    // PDF с описанием и Excel для ленты чата.
+                    let chat_header: Vec<String> =
+                        chat::HEADER.iter().map(|s| s.to_string()).collect();
+                    let chat_rows = self.chat_grid.rows.clone();
+                    self.export_row(
+                        ui,
+                        &workspace::damage_out(),
+                        "чат",
+                        "Чат",
+                        "Лента чата из выбранной записи: каналы, авторы и реплики.",
+                        &chat_header,
+                        &chat_rows,
+                    );
                 });
                 ui.add_space(6.0);
                 // Разбор чата уже загружен выше; на всякий случай — без
@@ -9225,6 +10370,18 @@ impl App {
                 .unwrap_or_default();
             let mut character_filter = self.base_character_filter.clone();
             let mut selected_character = self.base_character;
+            // Выгрузка текущего вида базы: PDF с описанием, Excel и CSV.
+            let base_header = self.base_grid.header.clone();
+            let base_rows = self.base_grid.rows.clone();
+            self.export_row(
+                ui,
+                &workspace::reports_dir(),
+                "база",
+                "База PWtool",
+                "Наблюдения базы: значения, источники и происхождение.",
+                &base_header,
+                &base_rows,
+            );
             let App {
                 base_grid,
                 base_store,
@@ -9242,6 +10399,20 @@ impl App {
                     );
                 });
                 ui.vertical(|ui| {
+                    // Один фильтр на любую таблицу базы: ищет по всем колонкам —
+                    // ID персонажа, ник, ID гильдии, название, значения полей.
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("поиск").small().color(MUTED));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut base_grid.filter)
+                                .hint_text("ID, ник, гильдия, значение…")
+                                .desired_width(300.0),
+                        );
+                        if !base_grid.filter.is_empty() && ui.small_button("×").clicked() {
+                            base_grid.filter.clear();
+                        }
+                    });
+                    ui.add_space(6.0);
                     Self::show_grid(ui, base_grid, "base_grid");
                     // График месяца: рейтинг единства выбранной гильдии.
                     if month_mode {
@@ -9586,12 +10757,14 @@ impl App {
                     "никнейм".into(),
                     "класс".into(),
                     "клан".into(),
+                    "гильдия ID".into(),
                     "уровень".into(),
                     "должность".into(),
                     "доблесть".into(),
                     "история никнеймов".into(),
                     "история класса".into(),
                     "история клана".into(),
+                    "история гильдии ID".into(),
                     "HP".into(),
                     "макс. HP".into(),
                     "защита".into(),
@@ -9617,6 +10790,9 @@ impl App {
                     let clan = profile_latest(profile, &["Клан"])
                         .filter(|value| !value.is_empty())
                         .unwrap_or_else(|| character.clan.clone());
+                    let guild_id = profile_latest(profile, &["Гильдия ID", "ID гильдии"])
+                        .filter(|value| !value.is_empty())
+                        .unwrap_or_default();
                     let level = profile_latest(profile, &["Уровень"])
                         .filter(|value| !value.is_empty())
                         .unwrap_or_else(|| character.level.clone());
@@ -9639,12 +10815,14 @@ impl App {
                         nickname.clone(),
                         class.clone(),
                         clan.clone(),
+                        if guild_id.is_empty() { "—".into() } else { guild_id.clone() },
                         level,
                         post,
                         merit,
                         nicknames,
                         profile_history(profile, &["Класс"], &class),
                         profile_history(profile, &["Клан"], &clan),
+                        profile_history(profile, &["Гильдия ID", "ID гильдии"], &guild_id),
                         profile_metric(profile, &["HP", "Здоровье"]),
                         profile_metric(profile, &["Макс. HP", "Макс HP"]),
                         profile_metric(profile, &["Защита", "Физ. защита", "Физическая защита"]),
@@ -9666,6 +10844,8 @@ impl App {
                     data.push(vec![
                         "не установлен".into(),
                         name.clone(),
+                        "—".into(),
+                        "—".into(),
                         "—".into(),
                         "—".into(),
                         "—".into(),
@@ -9845,9 +11025,21 @@ impl App {
                 for observation in observations {
                     unity_ratings.insert(observation.guild_id, observation.value);
                 }
+                // История названий: гильдия могла переименоваться.
+                let mut name_history: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+                for (guild_id, field, value) in store.guild_field_values()? {
+                    if field != "Название" {
+                        continue;
+                    }
+                    let list = name_history.entry(guild_id).or_default();
+                    if list.last() != Some(&value) {
+                        list.push(value);
+                    }
+                }
                 let header = vec![
                     "id".into(),
                     "название".into(),
+                    "история названий".into(),
                     "участников".into(),
                     "рейтинг единства (последняя запись)".into(),
                     "записей".into(),
@@ -9855,9 +11047,21 @@ impl App {
                 let data = map
                     .values()
                     .map(|g| {
+                        let old_names = name_history
+                            .get(&g.id)
+                            .map(|values| {
+                                values
+                                    .iter()
+                                    .filter(|value| *value != &g.name)
+                                    .cloned()
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            })
+                            .unwrap_or_default();
                         vec![
                             g.id.to_string(),
                             g.name.clone(),
+                            old_names,
                             g.members.clone(),
                             unity_ratings
                                 .get(&g.id)

@@ -88,6 +88,8 @@ pub const REPORTS_DIR: &str = "разборы";
 pub const DUMP_DIR: &str = "dump";
 /// Имя файла со сводкой покрытия расшифровки.
 pub const COVERAGE_MD: &str = "покрытие.md";
+/// Имя файла с покрытием в виде таблицы.
+pub const COVERAGE_CSV: &str = "покрытие.csv";
 
 /// Что лежит в папке записи. Используется для описания и миграции.
 #[derive(Clone, Debug, Default)]
@@ -197,6 +199,174 @@ impl Session {
     pub fn dump_dir(&self) -> PathBuf {
         self.dir.join(DUMP_DIR)
     }
+}
+
+/// Короткая статистика записи для таблицы записей.
+///
+/// Считается один раз при обновлении списка записей: в таблицу выводятся
+/// только числа, а тяжёлые файлы (потоки, чат) повторно не читаются.
+#[derive(Clone, Debug, Default)]
+pub struct Stats {
+    /// Байт от сервера к клиенту.
+    pub s2c: u64,
+    /// Байт от клиента к серверу.
+    pub c2s: u64,
+    /// Расшифрованных соединений (подпапок в `connections`).
+    pub connections: usize,
+    /// Пакетов в расшифрованных потоках.
+    pub packets: u64,
+    /// Разобрано байт, % (100 минус потерянное).
+    pub coverage_percent: Option<f32>,
+    /// Файлов таблиц.
+    pub tables: usize,
+    /// Файлов отчётов.
+    pub reports: usize,
+    /// Реплик чата.
+    pub chat_lines: usize,
+    /// Ударов в разборе боя.
+    pub damage_hits: u64,
+}
+
+impl Stats {
+    /// Всего байт расшифрованного потока.
+    pub fn stream_bytes(&self) -> u64 {
+        self.s2c + self.c2s
+    }
+
+    /// Посчитать статистику по папке записи.
+    pub fn scan(dir: &Path) -> Self {
+        let file_size = |p: PathBuf| fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+        let mut st = Stats {
+            s2c: file_size(dir.join(S2C)),
+            c2s: file_size(dir.join(C2S)),
+            connections: fs::read_dir(dir.join("connections"))
+                .map(|rd| rd.flatten().filter(|e| e.path().is_dir()).count())
+                .unwrap_or(0),
+            tables: count_ext(&dir.join(TABLES_DIR), "csv"),
+            reports: fs::read_dir(dir.join(REPORTS_DIR))
+                .map(|rd| rd.flatten().filter(|e| e.path().is_file()).count())
+                .unwrap_or(0),
+            chat_lines: find_chat(dir)
+                .and_then(|p| fs::read_to_string(p).ok())
+                .map(|t| t.lines().count().saturating_sub(1))
+                .unwrap_or(0),
+            damage_hits: damage_hits(&dir.join(DUMP_DIR).join("damage.csv")),
+            ..Default::default()
+        };
+        // Покрытие: готовая таблица записи, иначе сводка полного дампа.
+        if let Ok(text) = fs::read_to_string(dir.join(COVERAGE_CSV)) {
+            let (percent, packets) = coverage_csv(&text);
+            st.coverage_percent = percent;
+            st.packets = packets;
+        }
+        if st.packets == 0 {
+            let (percent, packets) = dump_coverage(&dir.join(DUMP_DIR).join("coverage.csv"));
+            st.coverage_percent = st.coverage_percent.or(percent);
+            st.packets = packets;
+        }
+        // В старых записях потоки лежат только в соединениях.
+        if st.stream_bytes() == 0 {
+            let conns = dir.join("connections");
+            if let Ok(rd) = fs::read_dir(conns) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    st.s2c += file_size(p.join(S2C));
+                    st.c2s += file_size(p.join(C2S));
+                }
+            }
+        }
+        st
+    }
+}
+
+/// Файл чата: в корне записи или в папке таблиц (старый вид).
+fn find_chat(dir: &Path) -> Option<PathBuf> {
+    let name = crate::chatextract::FILE_NAME;
+    let root = dir.join(name);
+    if root.is_file() {
+        return Some(root);
+    }
+    let in_tables = dir.join(TABLES_DIR).join(name);
+    in_tables.is_file().then_some(in_tables)
+}
+
+/// Сколько файлов с таким расширением лежит в папке.
+fn count_ext(dir: &Path, ext: &str) -> usize {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return 0;
+    };
+    rd.flatten()
+        .filter(|e| {
+            e.path()
+                .extension()
+                .and_then(|x| x.to_str())
+                .map(|x| x.eq_ignore_ascii_case(ext))
+                .unwrap_or(false)
+        })
+        .count()
+}
+
+/// Процент разобранных байт и число пакетов из `покрытие.csv`.
+fn coverage_csv(text: &str) -> (Option<f32>, u64) {
+    let mut lost = None;
+    let mut packets = 0;
+    for line in text.lines().skip(1) {
+        let cells: Vec<&str> = line.split(';').collect();
+        if cells.len() < 4 {
+            continue;
+        }
+        match cells[0].trim() {
+            "потеряно" => lost = cells[2].trim().parse::<f32>().ok(),
+            "всего" => packets = cells[3].trim().parse().unwrap_or(0),
+            _ => {}
+        }
+    }
+    (lost.map(|l| (100.0 - l).clamp(0.0, 100.0)), packets)
+}
+
+/// Процент покрытия и пакеты из `dump\coverage.csv` (только основная сессия).
+fn dump_coverage(path: &Path) -> (Option<f32>, u64) {
+    let Ok(text) = fs::read_to_string(path) else {
+        return (None, 0);
+    };
+    let mut lines = text.lines();
+    let header: Vec<&str> = lines.next().unwrap_or("").split(';').collect();
+    let (Some(conn), Some(bytes), Some(covered), Some(packets)) = (
+        header.iter().position(|h| *h == "connection"),
+        header.iter().position(|h| *h == "bytes"),
+        header.iter().position(|h| *h == "covered"),
+        header.iter().position(|h| *h == "packets"),
+    ) else {
+        return (None, 0);
+    };
+    let (mut total, mut ok, mut n) = (0u64, 0u64, 0u64);
+    for line in lines {
+        let cells: Vec<&str> = line.split(';').collect();
+        if cells.get(conn).map(|c| *c == "main").unwrap_or(false) {
+            total += cells.get(bytes).and_then(|c| c.parse().ok()).unwrap_or(0u64);
+            ok += cells.get(covered).and_then(|c| c.parse().ok()).unwrap_or(0u64);
+            n += cells.get(packets).and_then(|c| c.parse().ok()).unwrap_or(0u64);
+        }
+    }
+    (
+        (total > 0).then(|| ok as f32 * 100.0 / total as f32),
+        n,
+    )
+}
+
+/// Сумма ударов из `dump\damage.csv`.
+fn damage_hits(path: &Path) -> u64 {
+    let Ok(text) = fs::read_to_string(path) else {
+        return 0;
+    };
+    let mut lines = text.lines();
+    let header: Vec<&str> = lines.next().unwrap_or("").split(';').collect();
+    let Some(idx) = header.iter().position(|h| *h == "hits") else {
+        return 0;
+    };
+    lines
+        .filter_map(|l| l.split(';').nth(idx)?.trim().parse::<u64>().ok())
+        .sum()
 }
 
 /// Разобрать имя папки вида `2026-11-27_18-30-00` в время (секунды с эпохи).
@@ -681,7 +851,7 @@ pub fn save_coverage(dir: &Path, c: &Coverage) -> Result<(PathBuf, PathBuf), Str
     let _ = fs::create_dir_all(dir);
     let md = dir.join(COVERAGE_MD);
     fs::write(&md, c.report()).map_err(|e| e.to_string())?;
-    let csv_path = dir.join("покрытие.csv");
+    let csv_path = dir.join(COVERAGE_CSV);
     let (header, rows) = c.csv_rows();
     crate::csv::write(&csv_path, &header, &rows)?;
     Ok((md, csv_path))
@@ -758,6 +928,60 @@ mod tests {
         assert!(!c.pcap);
         assert!(!c.is_decoded());
         assert_eq!(c.state(), "пусто");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stats_counts_only_decoded_content() {
+        let dir = std::env::temp_dir().join(format!("pwtool_stats_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(TABLES_DIR)).unwrap();
+        fs::create_dir_all(dir.join(REPORTS_DIR)).unwrap();
+        fs::create_dir_all(dir.join(DUMP_DIR)).unwrap();
+        fs::write(dir.join(S2C), vec![0u8; 100]).unwrap();
+        fs::write(dir.join(C2S), vec![0u8; 20]).unwrap();
+        fs::write(
+            dir.join(COVERAGE_CSV),
+            "показатель;байты;процент;пакеты\n\
+             известный тип пакета;90;90.00;9\n\
+             неизвестный тип пакета;5;5.00;1\n\
+             потеряно;5;5.00;1\n\
+             всего;100;100.00;10\n",
+        )
+        .unwrap();
+        fs::write(dir.join(TABLES_DIR).join("clan.csv"), "a;b\n1;2\n").unwrap();
+        fs::write(dir.join(REPORTS_DIR).join("разбор.md"), "ok").unwrap();
+        fs::write(
+            dir.join(crate::chatextract::FILE_NAME),
+            "время;автор\n1.0;ник\n2.0;ник\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join(DUMP_DIR).join("damage.csv"),
+            "skill;hits;total\n1;3;30\n2;4;40\n",
+        )
+        .unwrap();
+        let st = Stats::scan(&dir);
+        assert_eq!(st.stream_bytes(), 120);
+        assert_eq!(st.tables, 1);
+        assert_eq!(st.reports, 1);
+        assert_eq!(st.chat_lines, 2);
+        assert_eq!(st.damage_hits, 7);
+        assert_eq!(st.packets, 10);
+        assert!((st.coverage_percent.unwrap() - 95.0).abs() < 0.01);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stats_of_plain_capture_are_empty() {
+        let dir = std::env::temp_dir().join(format!("pwtool_stats_empty_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        fs::write(dir.join(RAW_PCAP), "x").unwrap();
+        let st = Stats::scan(&dir);
+        assert_eq!(st.stream_bytes(), 0);
+        assert_eq!(st.packets, 0);
+        assert!(st.coverage_percent.is_none());
+        assert_eq!(st.chat_lines, 0);
         let _ = fs::remove_dir_all(&dir);
     }
 
