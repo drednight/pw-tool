@@ -755,6 +755,8 @@ struct App {
     records_grid: datagrid::DataGrid,
     /// Подробности выбранной записи для сводной страницы «Всё».
     session_detail: SessionDetail,
+    /// Запись, ожидающая подтверждения удаления.
+    delete_pending: Option<PathBuf>,
     /// Бои Арены, найденные в выбранной записи.
     arena_fights: Vec<crate::arena::Fight>,
     /// Для какой папки посчитаны бои (чтобы не читать потоки каждый кадр).
@@ -812,6 +814,8 @@ struct App {
     skill_names: skill_names::Book,
     /// Выбранный каталог игровых атласов.
     icon_category: usize,
+    /// Выбранный набор смайлов в «Игровых ресурсах».
+    icon_smiley_set: u32,
     /// Фильтр имени из каталога атласа.
     icon_query: String,
     /// Страница результатов каталога.
@@ -1244,6 +1248,7 @@ impl App {
                 grid
             },
             session_detail: SessionDetail::default(),
+            delete_pending: None,
             arena_fights: Vec::new(),
             arena_dir: None,
             arena_query: String::new(),
@@ -1256,7 +1261,12 @@ impl App {
             session_tables: Vec::new(),
             database: db::Database::load(),
             base_store: crate::base::Base::open(&db::ensure_dir()).ok(),
-            base_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
+            base_grid: {
+                // Таблица базы шире и выше остальных: в ней много колонок.
+                let mut grid = datagrid::DataGrid::new(Vec::new(), Vec::new());
+                grid.prefs.height = 560.0;
+                grid
+            },
             base_view: BaseView::Characters,
             base_week_start_day: None,
             base_query: String::new(),
@@ -1273,6 +1283,7 @@ impl App {
             coverage_detail: false,
             skill_names: skill_names::Book::load_from_base(),
             icon_category: 0,
+            icon_smiley_set: 0,
             icon_query: String::new(),
             icon_page: 0,
             icon_textures: iconlists::DdsTextures::default(),
@@ -4866,6 +4877,7 @@ impl App {
         if !self.sessions.is_empty() {
             Self::card(ui, "Последние записи", |ui| {
                 let mut open: Option<usize> = None;
+                let mut delete: Option<usize> = None;
                 for (i, s) in self.sessions.iter().enumerate().take(5) {
                     let st = self.session_stats.get(i).cloned().unwrap_or_default();
                     ui.horizontal(|ui| {
@@ -4893,6 +4905,13 @@ impl App {
                         ui.with_layout(
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
+                                if ui
+                                    .small_button(RichText::new("удалить").color(BAD))
+                                    .on_hover_text("Удалить запись с диска")
+                                    .clicked()
+                                {
+                                    delete = Some(i);
+                                }
                                 if ui.small_button("открыть →").clicked() {
                                     open = Some(i);
                                 }
@@ -4900,6 +4919,46 @@ impl App {
                         );
                     });
                     ui.separator();
+                }
+                if let Some(i) = delete {
+                    self.delete_pending = Some(self.sessions[i].dir.clone());
+                }
+                // Подтверждение удаления: без него запись не трогается.
+                if let Some(dir) = self.delete_pending.clone() {
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "Удалить запись {} со всеми файлами? Отменить это будет нельзя.",
+                                dir.display()
+                            ))
+                            .small()
+                            .color(WARN),
+                        )
+                        .wrap(),
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button(RichText::new("Удалить").color(BAD)).clicked() {
+                            let root = workspace::recordings();
+                            if dir.starts_with(&root) && dir.is_dir() {
+                                match fs::remove_dir_all(&dir) {
+                                    Ok(()) => {
+                                        self.say(format!("запись удалена: {}", dir.display()));
+                                        self.reload_sessions();
+                                        self.session_sel = None;
+                                        self.arena_dir = None;
+                                    }
+                                    Err(e) => self.say(format!("не удалось удалить: {}", e)),
+                                }
+                            } else {
+                                self.say("это не запись из папки записей — удаление отменено");
+                            }
+                            self.delete_pending = None;
+                        }
+                        if ui.button("Отмена").clicked() {
+                            self.delete_pending = None;
+                        }
+                    });
                 }
                 if ui.button("все записи").clicked() {
                     self.tab = Tab::Analysis;
@@ -9804,7 +9863,7 @@ impl App {
                     return;
                 };
                 let mut clicked = None;
-                let dds_root = workspace::root().join("assets/smileys/База Смайликов");
+                let dds_root = workspace::project_root().join("assets/smileys/База Смайликов");
                 let animation_time = ui.ctx().input(|input| input.time);
                 let mut animated = false;
                 egui::ScrollArea::vertical()
@@ -9918,7 +9977,7 @@ impl App {
                         &self.chat_faces,
                         self.chat_show_markup,
                     );
-                    let dds_root = workspace::root().join("assets/smileys/База Смайликов");
+                    let dds_root = workspace::project_root().join("assets/smileys/База Смайликов");
                     let animation_time = ui.ctx().input(|input| input.time);
                     let mut animated = false;
                     ui.horizontal_wrapped(|ui| {
@@ -10083,7 +10142,7 @@ impl App {
             if ui.button("→").clicked() && self.icon_page + 1 < pages { self.icon_page += 1; }
         });
         ui.label(RichText::new("Порядок имён сопоставлен с координатами по индексу списка и ширине атласа. Некоторые плитки навыков показывают в подсказке непроверенные кандидаты из skills.db; это строковые совпадения имён ресурсов, не подтверждённая связь ID → UI-иконка.").small().color(MUTED));
-        let root = workspace::root();
+        let root = workspace::project_root();
         let dds = category.dds_path(&root);
         let start = self.icon_page * page_size;
         let end = (start + page_size).min(matches.len());
@@ -10121,6 +10180,85 @@ impl App {
                     if (position + 1) % 8 == 0 { ui.end_row(); }
                 }
             });
+        });
+
+        // ── Смайлики ────────────────────────────────────────────────────
+        Self::card(ui, "Смайлики", |ui| {
+            if self.chat_faces.is_empty() {
+                ui.label(RichText::new("Таблица смайлов не загружена.").small().color(MUTED));
+                return;
+            }
+            let mut sets: Vec<u32> = self.chat_faces.iter().map(|f| f.set).collect();
+            sets.sort_unstable();
+            sets.dedup();
+            if !sets.contains(&self.icon_smiley_set) {
+                self.icon_smiley_set = sets.first().copied().unwrap_or(0);
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Набор").small().color(MUTED));
+                for set in &sets {
+                    if ui
+                        .selectable_label(self.icon_smiley_set == *set, format!("набор {}", set))
+                        .clicked()
+                    {
+                        self.icon_smiley_set = *set;
+                        self.icon_textures.clear_tiles();
+                    }
+                }
+            });
+            ui.add_space(4.0);
+            let path = workspace::project_root()
+                .join("assets/smileys/База Смайликов")
+                .join(format!("emotions{}.dds", self.icon_smiley_set));
+            let faces: Vec<&chat::Face> = self
+                .chat_faces
+                .iter()
+                .filter(|f| f.set == self.icon_smiley_set)
+                .collect();
+            ui.label(
+                RichText::new(format!("{} смайлов · {}", faces.len(), path.display()))
+                    .small()
+                    .color(MUTED),
+            );
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .id_salt("smiley_atlas")
+                .max_height(420.0)
+                .show(ui, |ui| {
+                    egui::Grid::new("smiley_atlas_grid")
+                        .num_columns(8)
+                        .spacing([10.0, 8.0])
+                        .show(ui, |ui| {
+                            for (n, face) in faces.iter().enumerate() {
+                                ui.vertical(|ui| {
+                                    let frame = face.frame.parse::<usize>().unwrap_or(0);
+                                    if let Some(texture) =
+                                        self.icon_textures.tile(ui.ctx(), &path, 32, frame)
+                                    {
+                                        ui.add(
+                                            egui::Image::new((texture.id(), Vec2::splat(32.0)))
+                                                .fit_to_exact_size(Vec2::splat(32.0)),
+                                        );
+                                    } else {
+                                        ui.label(RichText::new("DDS нет").small().color(WARN));
+                                    }
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&face.name).size(FS_TINY),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(format!(
+                                        "набор {} · индекс {}\nкадров: {}\n{}",
+                                        face.set, face.index, face.frames, face.source
+                                    ));
+                                });
+                                if (n + 1) % 8 == 0 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                });
         });
     }
 
@@ -10162,6 +10300,43 @@ impl App {
         let mut open = false;
 
         Self::card(ui, "Хранилище", |ui| {
+            // Шапка: заметная иконка, название и путь к базе с размером.
+            ui.horizontal(|ui| {
+                egui::Frame::new()
+                    .fill(TILE)
+                    .corner_radius(R_CTRL)
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .stroke(Stroke::new(1.0, CARD_BORDER))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("◈").size(FS_TITLE + 4.0).color(ACCENT));
+                    });
+                ui.add_space(6.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new("Общая база PWtool")
+                            .size(FS_CARD_TITLE)
+                            .strong()
+                            .color(HEADING),
+                    );
+                    let size = fs::metadata(&path)
+                        .map(|m| fmt::bytes(m.len()))
+                        .unwrap_or_default();
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(if size.is_empty() {
+                                path.clone()
+                            } else {
+                                format!("{} · {}", path, size)
+                            })
+                            .small()
+                            .color(MUTED),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(&path);
+                });
+            });
+            ui.add_space(8.0);
             if counts.is_none() {
                 ui.label(
                     RichText::new(
@@ -10171,50 +10346,48 @@ impl App {
                     .small()
                     .color(WARN),
                 );
-                ui.add_space(6.0);
-            } else {
-                let Some((chars, guilds, facts, obs, sessions)) = counts else {
-                    return;
-                };
-                let n_char = chars.to_string();
-                let n_guild = guilds.to_string();
-                let n_facts = facts.to_string();
-                let n_obs = obs.to_string();
-                let n_sess = sessions.to_string();
-                let mut refs: Vec<(&str, &str, Color32)> = vec![
-                    (n_char.as_str(), "персонажей", ACCENT),
-                    (n_guild.as_str(), "гильдий", GOOD),
-                    (n_facts.as_str(), "фактов", WARN),
-                    (n_obs.as_str(), "наблюдений", ACCENT),
-                    (n_sess.as_str(), "записей", MUTED),
-                ];
-                let catalog_numbers =
-                    catalog_counts.map(|(skills, skill_strings, skill_names, monsters)| {
-                        [
-                            skills.to_string(),
-                            skill_strings.to_string(),
-                            skill_names.to_string(),
-                            monsters.to_string(),
-                        ]
-                    });
-                if let Some(numbers) = catalog_numbers.as_ref() {
-                    refs.extend([
-                        (numbers[0].as_str(), "умений", ACCENT),
-                        (numbers[1].as_str(), "строк локализации", MUTED),
-                        (numbers[2].as_str(), "подписей умений", WARN),
-                        (numbers[3].as_str(), "монстров", GOOD),
-                    ]);
+            } else if let Some((chars, guilds, facts, obs, sessions)) = counts {
+                let n = |v: usize| v.to_string();
+                Self::nav_group(ui, "Данные");
+                Self::tiles_row(
+                    ui,
+                    &[
+                        (&n(chars), "персонажей", ACCENT),
+                        (&n(guilds), "гильдий", GOOD),
+                        (&n(facts), "фактов", WARN),
+                        (&n(obs), "наблюдений", ACCENT),
+                        (&n(sessions), "записей", MUTED),
+                    ],
+                );
+                if let Some((skills, skill_strings, skill_names, monsters)) = catalog_counts {
+                    let numbers = [
+                        skills.to_string(),
+                        skill_strings.to_string(),
+                        skill_names.to_string(),
+                        monsters.to_string(),
+                    ];
+                    Self::nav_group(ui, "Справочники");
+                    Self::tiles_row(
+                        ui,
+                        &[
+                            (&numbers[0], "умений", ACCENT),
+                            (&numbers[1], "строк локализации", MUTED),
+                            (&numbers[2], "подписей умений", WARN),
+                            (&numbers[3], "монстров", GOOD),
+                        ],
+                    );
                 }
-                Self::tiles_row(ui, &refs);
-                ui.add_space(6.0);
             }
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(&path).small().color(MUTED));
-            });
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
+                let primary = egui::Button::new(
+                    RichText::new("⟳  пересобрать").strong().color(HEADING),
+                )
+                .fill(mix(TILE, ACCENT, 0.18))
+                .stroke(Stroke::new(1.0, tint(ACCENT, 120)))
+                .corner_radius(R_CTRL);
                 if ui
-                    .button("пересобрать")
+                    .add(primary)
                     .on_hover_text(
                         "Заново собрать сводные данные из всех сохранённых записей и снимков. \
                          Записи и каталоги не удаляются.",
@@ -10780,21 +10953,67 @@ impl App {
                                         .small()
                                         .color(MUTED),
                                 );
-                            }
-                            for r in hist.iter().take(60) {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(RichText::new(&r.observation.field).small().color(ACCENT));
-                                    ui.label(RichText::new(&r.observation.value).small());
-                                    ui.label(RichText::new(&r.session).small().color(MUTED));
-                                    ui.label(RichText::new(&r.path).small().color(FAINT));
-                                });
-                            }
-                            if hist.len() > 60 {
-                                ui.label(
-                                    RichText::new(format!("…и ещё {}", hist.len() - 60))
-                                        .small()
-                                        .color(FAINT),
-                                );
+                            } else {
+                                // История одной таблицей: все наблюдения объекта
+                                // из всех записей, с источником и файлом.
+                                egui::ScrollArea::vertical()
+                                    .id_salt("base_history")
+                                    .max_height(340.0)
+                                    .auto_shrink([false, false])
+                                    .show(ui, |ui| {
+                                        egui::Grid::new("base_history_grid")
+                                            .striped(true)
+                                            .num_columns(4)
+                                            .spacing([14.0, 3.0])
+                                            .show(ui, |ui| {
+                                                for name in ["поле", "значение", "запись", "файл"] {
+                                                    ui.label(
+                                                        RichText::new(name)
+                                                            .small()
+                                                            .strong()
+                                                            .color(MUTED),
+                                                    );
+                                                }
+                                                ui.end_row();
+                                                for r in hist.iter().take(500) {
+                                                    ui.label(
+                                                        RichText::new(&r.observation.field)
+                                                            .small()
+                                                            .strong()
+                                                            .color(ACCENT),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(&r.observation.value).small(),
+                                                    );
+                                                    ui.label(
+                                                        RichText::new(&r.session)
+                                                            .small()
+                                                            .color(MUTED),
+                                                    );
+                                                    let file = Path::new(&r.path)
+                                                        .file_name()
+                                                        .map(|n| n.to_string_lossy().into_owned())
+                                                        .unwrap_or_else(|| r.path.clone());
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            RichText::new(file)
+                                                                .small()
+                                                                .color(FAINT),
+                                                        )
+                                                        .truncate(),
+                                                    )
+                                                    .on_hover_text(&r.path);
+                                                    ui.end_row();
+                                                }
+                                            });
+                                    });
+                                if hist.len() > 500 {
+                                    ui.label(
+                                        RichText::new(format!("…и ещё {}", hist.len() - 500))
+                                            .small()
+                                            .color(FAINT),
+                                    );
+                                }
                             }
                         });
                     }
@@ -10826,7 +11045,7 @@ impl App {
             let mut shown = 0usize;
             egui::ScrollArea::vertical()
                 .id_salt("base_character_list")
-                .max_height(340.0)
+                .max_height(520.0)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     for (id, nickname) in characters {

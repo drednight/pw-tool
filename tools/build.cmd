@@ -95,7 +95,10 @@ xcopy /E /I /Y /Q "%ROOT%\tools\*" "%DIST%\tools"
 if exist "%DIST%\tools\__pycache__" rmdir /s /q "%DIST%\tools\__pycache__"
 
 if exist "%ROOT%\examples\*" xcopy /E /I /Y /Q "%ROOT%\examples\*" "%DIST%\examples"
-
+rem  Атласы иконок и смайлов нужны программе во время работы: без них
+rem  «Игровые ресурсы» и смайлики в чате остаются пустыми.
+if not exist "%DIST%\assets" mkdir "%DIST%\assets"
+if exist "%ROOT%\assets\*" xcopy /E /I /Y /Q "%ROOT%\assets\*" "%DIST%\assets"
 if exist "%ROOT%\tables.ini" copy /Y "%ROOT%\tables.ini" "%DIST%\tables.ini" >nul
 
 rem ── Проверка результата ─────────────────────────────────────────

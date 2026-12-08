@@ -47,6 +47,22 @@ _end = end
 Время = none
 Цель = none
 
+# Классы персонажей из пакета 108. Вёрстка записи:
+# magic 7b60e130 | u32 | u8(1) | u32 ID | u8 КЛАСС | u8 длина ника | ник.
+# Смысл байта класса проверен на базе: совпал у 393 из 394 известных
+# персонажей (см. docs\класс_108_итог_2026-12-08.md).
+[classes]
+source = s2c
+packet = 108
+min_rows = 1
+sort = id asc
+dedup = id
+magic = 7b60e130@0
+id = u32be@9
+Никнейм = utf16@len14
+Класс = u8@13 map(0=Воин,1=Маг,2=Шаман,3=Друид,4=Оборотень,5=Убийца,6=Лучник,7=Жрец,8=Страж,9=Мистик,10=Гост,11=Жнец,12=Стрелок,13=Паладин,14=Странник,15=Бард,16=Дух Крови)
+_end = end
+
 [guilds]
 source = s2c
 packet = 4815
@@ -1198,11 +1214,37 @@ mod tests {
         }
     }
 
+    /// Класс из пакета 108: байт @+13 раскрывается в название класса.
+    #[test]
+    fn real_capture_classes_from_108() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../PWtool/Записи/2026-12-07_19-44-32/s2c.bin");
+        if !path.exists() {
+            return;
+        }
+        let tables = write_config(DEFAULT_CONFIG);
+        let t = tables.iter().find(|t| t.name == "classes").unwrap();
+        let data = fs::read(&path).unwrap();
+        let rows = extract_cells(&data, t);
+        assert!(!rows.is_empty(), "классы должны найтись в записи");
+        for r in &rows {
+            let nick = match &r[1] {
+                Cell::Text(s) => s.clone(),
+                _ => String::new(),
+            };
+            assert!(!nick.is_empty(), "пустой ник");
+            let class = match &r[2] {
+                Cell::Text(s) => s.clone(),
+                _ => String::new(),
+            };
+            assert!(!class.is_empty(), "класс должен быть подписан");
+        }
+    }
+
     /// Эталонная запись S2: 3 персонажа из типа 92 и 38 из типа 108,
     /// 101 гильд — все с разными идентификаторами.
     #[test]
-    fn reference_capture_entities_and_guilds() {
-        let path =
+    fn reference_capture_entities_and_guilds() {        let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/session/s2c.bin");
         if !path.exists() {
             return;

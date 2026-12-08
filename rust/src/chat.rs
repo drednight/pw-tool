@@ -1044,7 +1044,10 @@ mod tests {
         assert_eq!(known.timing_markers, vec![66, 72, 78, 84]);
         let set3 = find_face(3, 0, &faces).unwrap();
         assert_eq!(set3.name, "Улыбаюсь");
-        assert_eq!(set3.timing_markers, (8..=94).step_by(6).collect::<Vec<_>>());
+        assert_eq!(
+            set3.timing_markers,
+            vec![8, 16, 24, 32, 40, 46, 52, 58, 64, 70, 76, 82, 88, 94]
+        );
         assert_eq!(set3.timing_markers.len(), 14);
         let set5 = find_face(5, 0, &faces).unwrap();
         assert_eq!(set5.timing_markers, vec![35, 43, 51, 59]);
@@ -1054,10 +1057,15 @@ mod tests {
         // 80% of the normalized cycle is past marker 66 but before marker 72.
         assert_eq!(animation_frame(known, 0.48 * 0.80), 1);
         assert_eq!(animation_frame(known, 0.48), 0);
-        let packed = find_face(3, 0, &faces).unwrap();
+        // У набора 3 метки тоже настоящие: цикл 14 кадров по 120 мс.
+        assert_eq!(animation_frame(set3, 0.0), 0);
+        assert_eq!(animation_frame(set3, 0.24), 1);
+        // Если меток нет, остаётся простой цикл 120 мс на кадр.
+        let mut packed = set3.clone();
+        packed.timing_markers.clear();
         assert!(packed.timing_markers.is_empty());
-        assert_eq!(animation_frame(packed, 0.0), 0);
-        assert_eq!(animation_frame(packed, 0.12), 1);
+        assert_eq!(animation_frame(&packed, 0.0), 0);
+        assert_eq!(animation_frame(&packed, 0.12), 1);
     }
 
     #[test]

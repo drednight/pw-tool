@@ -1163,12 +1163,74 @@ fn clan_observations(
     observations
 }
 
+/// Класс персонажа из таблицы `classes.csv` (пакет 108).
+///
+/// Возвращает наблюдения «Класс»/«Никнейм» с происхождением и карточки
+/// персонажей: новый ID из пакета сразу появляется в базе.
+fn class_data(
+    path: &Path,
+    prov: Option<&Provenance>,
+    stream: &str,
+    excluded: &BTreeSet<u32>,
+) -> (Vec<crate::base::Observation>, Vec<Character>) {
+    let Ok((header, rows)) = read_csv(path) else {
+        return (Vec::new(), Vec::new());
+    };
+    let col = |name: &str| header.iter().position(|h| h.trim() == name);
+    let (Some(c_id), Some(c_nick), Some(c_class)) = (col("id"), col("Никнейм"), col("Класс"))
+    else {
+        return (Vec::new(), Vec::new());
+    };
+    let tracked: [(&str, Option<usize>); 3] = [
+        ("id", Some(c_id)),
+        ("Никнейм", Some(c_nick)),
+        ("Класс", Some(c_class)),
+    ];
+    let mut observations = table_observations(
+        &rows,
+        prov,
+        stream,
+        "tables.classes",
+        "character",
+        c_id,
+        &tracked,
+    );
+    observations.retain(|observation| {
+        observation
+            .entity_key
+            .parse::<u32>()
+            .map(|id| !excluded.contains(&id))
+            .unwrap_or(false)
+    });
+    let characters = rows
+        .iter()
+        .filter_map(|row| {
+            let id = row.get(c_id)?.trim().parse::<u32>().ok()?;
+            if id == 0 || excluded.contains(&id) {
+                return None;
+            }
+            Some(Character {
+                id,
+                nickname: row
+                    .get(c_nick)
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or_default(),
+                class: row
+                    .get(c_class)
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or_default(),
+                ..Character::default()
+            })
+        })
+        .collect();
+    (observations, characters)
+}
+
 fn character_name_index(
     characters: &Characters,
     history: &BTreeMap<u32, Vec<String>>,
     excluded: &BTreeSet<u32>,
-) -> BTreeMap<String, BTreeSet<u32>> {
-    let mut names: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
+) -> BTreeMap<String, BTreeSet<u32>> {    let mut names: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
     for (id, character) in &characters.by_id {
         if excluded.contains(id) {
             continue;
@@ -2020,7 +2082,7 @@ fn absorb_inner(
     let mut session_roster: Option<SessionRoster> = None;
     let empty_roster = SessionRoster::default();
     let mut entity_links: Vec<EntityLink> = Vec::new();
-    for name in ["clan", "guilds", "entities"] {
+    for name in ["clan", "guilds", "entities", "classes"] {
         // Что выбрано для раздела: таблица с происхождением, её наблюдения,
         // её состав и её связи «сущность → персонаж».
         let mut chosen: Option<(
@@ -2089,6 +2151,16 @@ fn absorb_inner(
                 }
                 let prov = Provenance::load(&t.join("guilds.provenance"));
                 (guild_observations(&csv, prov.as_ref(), "s2c"), None, Vec::new())
+            } else if name == "classes" {
+                // Класс из пакета 108: точнее состава клана, поэтому пишется
+                // отдельными наблюдениями с происхождением.
+                let prov = Provenance::load(&t.join("classes.provenance"));
+                let (observations, characters) =
+                    class_data(&csv, prov.as_ref(), "s2c", &excluded);
+                for character in &characters {
+                    db.characters.add(character);
+                }
+                (observations, None, Vec::new())
             } else {
                 let prov = Provenance::load(&t.join("entities.provenance"));
                 let roster_ref = session_roster.as_ref().unwrap_or(&empty_roster);

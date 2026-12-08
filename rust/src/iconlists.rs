@@ -535,9 +535,21 @@ mod tests {
         }
     }
 
+    /// Настоящие атласы из `assets\`: DXT5 и несжатый ARGB читаются.
+    /// Это проверка декодера, а не пути поиска файлов.
     #[test]
-    fn dxt1_red_tile_is_decoded() {
-        // 4x4 DXT1 block: both endpoints red, all selector bits are zero.
+    fn real_iconlist_atlases_decode() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../assets");
+        let guild = std::fs::read(root.join("iconlist_guild.dds")).expect("атлас гильдий");
+        let tile = decode_tile(&guild, 16, 0).expect("плитка гильдии");
+        assert_eq!(tile.len(), 16 * 16 * 4);
+        let state = std::fs::read(root.join("iconlist_state.dds")).expect("атлас состояний");
+        let tile = decode_tile(&state, 16, 0).expect("плитка состояния");
+        assert_eq!(tile.len(), 16 * 16 * 4);
+    }
+
+    #[test]
+    fn dxt1_red_tile_is_decoded() {        // 4x4 DXT1 block: both endpoints red, all selector bits are zero.
         let mut dds = dds_header(4, 4, *b"DXT1", 8);
         dds.extend_from_slice(&[0x00, 0xf8, 0x00, 0xf8, 0, 0, 0, 0]);
         let rgba = decode_tile(&dds, 4, 0).unwrap();
