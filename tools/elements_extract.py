@@ -40,19 +40,29 @@ def sections(data: bytes):
         pos += length
 
 
+def _letter_run(buf: bytes, off: int) -> str:
+    out = []
+    i = off
+    while i + 1 < len(buf):
+        ch = buf[i:i+2].decode("utf-16-le", "ignore")
+        if not ch or not ch.isprintable():
+            break
+        out.append(ch); i += 2
+    return "".join(out)
+
+
 def best_utf16(buf: bytes) -> str:
+    """Самая длинная строка; при равной длине предпочитается латиница/кириллица."""
     best = ""
+    best_score = None
     for off in range(0, min(len(buf) - 1, 64), 2):
-        out = []
-        i = off
-        while i + 1 < len(buf):
-            ch = buf[i:i+2].decode("utf-16-le", "ignore")
-            if not ch or not ch.isprintable():
-                break
-            out.append(ch); i += 2
-        s = "".join(out)
-        if len(s) > len(best):
-            best = s
+        s = _letter_run(buf, off)
+        if not s:
+            continue
+        has_name = any(("a" <= c.lower() <= "z") or ("\u0400" <= c <= "\u04ff") for c in s)
+        score = (1 if has_name else 0, len(s))
+        if best_score is None or score > best_score:
+            best, best_score = s, score
     return best
 
 
@@ -97,25 +107,20 @@ def main(argv: list[str]) -> int:
             for _eid, cs in entries:
                 raws.append(blob[cur:cur+cs]); cur += cs
 
-            def quality(items):
-                good = 0
-                for raw in items:
-                    if raw is None:
-                        continue
-                    s = best_utf16(raw)
-                    if len(s) >= 3 and any(
-                        ("a" <= c.lower() <= "z") or ("\u0400" <= c <= "\u04ff") for c in s
-                    ):
-                        good += 1
-                return good / max(1, len(items))
-
-            compressed = quality(outs) >= quality(raws)
+            # типичный размер успешно распакованного куска
+            sizes = [len(o) for o in outs if o is not None]
+            common = None
+            if sizes:
+                size, times = max(((s, sizes.count(s)) for s in set(sizes)), key=lambda x: x[1])
+                if times >= 3 and times * 2 >= len(sizes):
+                    common = size
             for (eid, cs), out, raw in zip(entries, outs, raws):
-                if compressed and out is not None:
+                if common is not None and out is not None and len(out) == common:
                     w.writerow([index, "сжато", eid, cs, len(out), best_utf16(out), best_ascii(out)])
+                elif out is not None:
+                    w.writerow([index, "сжато-иной", eid, cs, len(out), best_utf16(out), best_ascii(out)])
                 else:
-                    mode = "сыро" if not compressed else "сжато-частично"
-                    w.writerow([index, mode, eid, cs, len(raw), best_utf16(raw), best_ascii(raw)])
+                    w.writerow([index, "сыро", eid, cs, len(raw), best_utf16(raw), best_ascii(raw)])
     print("готово:", argv[2])
     return 0
 
