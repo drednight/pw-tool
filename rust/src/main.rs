@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 mod actions;
+mod arena;
 mod base;
 mod batch;
 mod characters;

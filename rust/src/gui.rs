@@ -154,6 +154,8 @@ enum AnalysisView {
     History,
     /// Единая лента событий: удары и чат по времени.
     Events,
+    /// Бои Арены Авроры: команды, участники, рейтинг.
+    Arena,
     /// Что стоит посмотреть: повторы, всплески, потери.
     Anomalies,
     /// Сравнение двух записей.
@@ -191,6 +193,7 @@ impl AnalysisView {
             AnalysisView::Coverage => "Покрытие",
             AnalysisView::History => "История гильдии",
             AnalysisView::Events => "События",
+            AnalysisView::Arena => "Арена",
             AnalysisView::Anomalies => "Стоит посмотреть",
             AnalysisView::Compare => "Сравнение",
             AnalysisView::Search => "Поиск",
@@ -209,6 +212,7 @@ impl AnalysisView {
             AnalysisView::Coverage => "◐",
             AnalysisView::History => "♜",
             AnalysisView::Events => "≡",
+            AnalysisView::Arena => "⚑",
             AnalysisView::Anomalies => "!",
             AnalysisView::Compare => "⇄",
             AnalysisView::Search => "⌕",
@@ -751,6 +755,18 @@ struct App {
     records_grid: datagrid::DataGrid,
     /// Подробности выбранной записи для сводной страницы «Всё».
     session_detail: SessionDetail,
+    /// Бои Арены, найденные в выбранной записи.
+    arena_fights: Vec<crate::arena::Fight>,
+    /// Для какой папки посчитаны бои (чтобы не читать потоки каждый кадр).
+    arena_dir: Option<PathBuf>,
+    /// Фильтр по названию команды.
+    arena_query: String,
+    /// Показывать только бои с нашей командой и известными противниками.
+    arena_only_known: bool,
+    /// Выбранный бой.
+    arena_sel: Option<usize>,
+    /// Таблица боёв.
+    arena_grid: datagrid::DataGrid,
     /// Какой разбор открыт для выбранной записи.
     analysis_view: AnalysisView,
     /// Покрытие расшифровки выбранной записи.
@@ -1228,6 +1244,12 @@ impl App {
                 grid
             },
             session_detail: SessionDetail::default(),
+            arena_fights: Vec::new(),
+            arena_dir: None,
+            arena_query: String::new(),
+            arena_only_known: true,
+            arena_sel: None,
+            arena_grid: datagrid::DataGrid::new(Vec::new(), Vec::new()),
             analysis_view: AnalysisView::All,
             coverage: None,
             session_reports: Vec::new(),
@@ -1498,6 +1520,7 @@ impl App {
                 AnalysisView::Coverage => "analysis_coverage",
                 AnalysisView::History => "history_ui",
                 AnalysisView::Events => "analysis_events",
+                AnalysisView::Arena => "analysis_arena",
                 AnalysisView::Anomalies => "analysis_anomalies",
                 AnalysisView::Compare => "analysis_compare",
                 AnalysisView::Search => "analysis_search",
@@ -5743,6 +5766,7 @@ impl App {
                 AnalysisView::Damage,
                 AnalysisView::Chat,
                 AnalysisView::Events,
+                AnalysisView::Arena,
                 AnalysisView::Coverage,
                 AnalysisView::Anomalies,
                 AnalysisView::Compare,
@@ -5777,6 +5801,7 @@ impl App {
             AnalysisView::Coverage => self.analysis_coverage(ui, &session),
             AnalysisView::History => self.history_ui(ui),
             AnalysisView::Events => self.analysis_events(ui, &session),
+            AnalysisView::Arena => self.analysis_arena(ui, &session),
             AnalysisView::Anomalies => self.analysis_anomalies(ui, &session),
             AnalysisView::Compare => self.analysis_compare(ui),
             AnalysisView::Search => self.analysis_search(ui),
@@ -7909,6 +7934,285 @@ impl App {
     }
 
     /// Что стоит посмотреть: повторы, всплески, потери, неизвестные типы.
+    /// Бои Арены Авроры по выбранной записи.
+    ///
+    /// Команды находятся по названиям в пакетах результата, участники — по
+    /// WID из пакетов состава. Счёт, убийства/смерти и урон по участникам
+    /// помечены как неподтверждённые: протокол для них ещё не доказан.
+    fn analysis_arena(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
+        // Читаем потоки один раз при открытии записи, а не каждый кадр.
+        if self.arena_dir.as_deref() != Some(session.dir.as_path()) {
+            self.arena_fights = crate::arena::scan_session(&session.dir);
+            self.arena_dir = Some(session.dir.clone());
+            self.arena_sel = None;
+            self.arena_grid.selected = None;
+        }
+        Self::card(ui, "Бои Арены Авроры", |ui| {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(
+                        "Команды находятся по названиям в пакетах результата, участники — по WID \
+                         из пакетов состава. «±» рядом с командами — числовое поле из пакета: \
+                         возможно, изменение рейтинга, но протоколом это не подтверждено.",
+                    )
+                    .small()
+                    .color(MUTED),
+                )
+                .wrap(),
+            );
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("Поиск").small().color(MUTED));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.arena_query)
+                        .hint_text("команда или запись")
+                        .desired_width(180.0),
+                );
+                ui.checkbox(
+                    &mut self.arena_only_known,
+                    "только мои и известные команды",
+                )
+                .on_hover_text(format!(
+                    "{} против {}",
+                    crate::arena::OUR_TEAM,
+                    crate::arena::OPPONENTS.join(", ")
+                ));
+                if ui.button("обновить").clicked() {
+                    self.arena_fights = crate::arena::scan_session(&session.dir);
+                    self.arena_sel = None;
+                    self.arena_grid.selected = None;
+                    self.say(format!("боёв найдено: {}", self.arena_fights.len()));
+                }
+            });
+        });
+
+        if self.arena_fights.is_empty() {
+            Self::empty_state(
+                ui,
+                "⚑",
+                "Боёв не найдено",
+                "В этой записи нет пакетов Арены Авроры. Откройте запись, где был бой на арене.",
+            );
+            return;
+        }
+
+        let needle = self.arena_query.trim().to_lowercase();
+        let visible: Vec<usize> = self
+            .arena_fights
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| {
+                if self.arena_only_known {
+                    let ours = f.has_team(crate::arena::OUR_TEAM);
+                    let known = f
+                        .opponent_of(crate::arena::OUR_TEAM)
+                        .map(|o| crate::arena::OPPONENTS.iter().any(|k| crate::arena::same(k, o)))
+                        .unwrap_or(false);
+                    if !(ours && known) {
+                        return false;
+                    }
+                }
+                needle.is_empty()
+                    || format!("{} {} {}", f.team_a, f.team_b, f.session)
+                        .to_lowercase()
+                        .contains(&needle)
+            })
+            .map(|(i, _)| i)
+            .collect();
+
+        let header: Vec<String> = [
+            "команда A",
+            "команда B",
+            "± рейтинг",
+            "участников A",
+            "участников B",
+            "соединение",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let rows: Vec<Vec<String>> = visible
+            .iter()
+            .map(|&i| {
+                let f = &self.arena_fights[i];
+                vec![
+                    f.team_a.clone(),
+                    f.team_b.clone(),
+                    f.rating
+                        .map(|r| r.to_string())
+                        .unwrap_or_else(|| "—".into()),
+                    f.members_a.len().to_string(),
+                    f.members_b.len().to_string(),
+                    f.connection.clone(),
+                ]
+            })
+            .collect();
+
+        Self::card(ui, "Найденные бои", |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "боёв: {} из {}",
+                    visible.len(),
+                    self.arena_fights.len()
+                ))
+                .small()
+                .color(MUTED),
+            );
+            ui.add_space(4.0);
+            self.arena_grid.set_rows(header.clone(), rows.clone());
+            self.arena_grid.selected = self
+                .arena_sel
+                .and_then(|sel| visible.iter().position(|&i| i == sel));
+            Self::show_grid(ui, &mut self.arena_grid, "arena_grid");
+            if let Some(pos) = self.arena_grid.selected {
+                if let Some(&idx) = visible.get(pos) {
+                    self.arena_sel = Some(idx);
+                }
+            }
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new("Щёлкните строку — ниже откроется бой, состав команд и выгрузка в PDF.")
+                    .small()
+                    .color(FAINT),
+            );
+            ui.add_space(4.0);
+            self.export_row(
+                ui,
+                &session.reports_dir(),
+                "арена_бои",
+                "Бои Арены Авроры",
+                &format!("Найденные бои в записи {}.", session.title()),
+                &header,
+                &rows,
+            );
+        });
+
+        let Some(idx) = self.arena_sel else {
+            return;
+        };
+        let Some(fight) = self.arena_fights.get(idx).cloned() else {
+            return;
+        };
+        Self::card(
+            ui,
+            &format!("{}  против  {}", fight.team_a, fight.team_b),
+            |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    Self::badge(
+                        ui,
+                        &format!(
+                            "± {}",
+                            fight
+                                .rating
+                                .map(|r| r.to_string())
+                                .unwrap_or_else(|| "—".into())
+                        ),
+                        if fight.rating.unwrap_or(0) < 0 { BAD } else { GOOD },
+                    );
+                    Self::badge(ui, &format!("соединение: {}", fight.connection), MUTED);
+                    Self::badge(ui, &fight.session, ACCENT_2);
+                });
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(
+                        "«±» может быть изменением рейтинга, но это не доказано. Счёт боя, \
+                         убийства/смерти и урон по каждому участнику протоколом пока не подтверждены.",
+                    )
+                    .size(FS_TINY)
+                    .color(FAINT),
+                );
+                ui.add_space(8.0);
+                for (team, members) in [
+                    (&fight.team_a, &fight.members_a),
+                    (&fight.team_b, &fight.members_b),
+                ] {
+                    ui.label(
+                        RichText::new(format!("{} · участников: {}", team, members.len()))
+                            .strong()
+                            .color(ACCENT),
+                    );
+                    if members.is_empty() {
+                        ui.label(
+                            RichText::new("состав в этой записи не найден")
+                                .small()
+                                .color(MUTED),
+                        );
+                    } else {
+                        egui::Grid::new(format!("arena_team_{}", team))
+                            .striped(true)
+                            .spacing([14.0, 3.0])
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("WID").small().color(MUTED));
+                                ui.label(RichText::new("персонаж").small().color(MUTED));
+                                ui.end_row();
+                                for m in members {
+                                    ui.label(
+                                        RichText::new(m.wid.to_string())
+                                            .small()
+                                            .monospace()
+                                            .color(FAINT),
+                                    );
+                                    ui.label(
+                                        RichText::new(if m.name.is_empty() {
+                                            "не встретился в записи"
+                                        } else {
+                                            &m.name
+                                        })
+                                        .small(),
+                                    );
+                                    ui.end_row();
+                                }
+                            });
+                    }
+                    ui.add_space(6.0);
+                }
+                if ui.button("⤓  PDF по бою").clicked() {
+                    let mut rows: Vec<Vec<String>> = Vec::new();
+                    for (team, members) in [
+                        (&fight.team_a, &fight.members_a),
+                        (&fight.team_b, &fight.members_b),
+                    ] {
+                        for m in members {
+                            rows.push(vec![
+                                team.clone(),
+                                m.wid.to_string(),
+                                if m.name.is_empty() {
+                                    "не встретился в записи".to_string()
+                                } else {
+                                    m.name.clone()
+                                },
+                            ]);
+                        }
+                    }
+                    let header = vec![
+                        "команда".to_string(),
+                        "WID".to_string(),
+                        "персонаж".to_string(),
+                    ];
+                    match export::export_table_pdf(
+                        &session.reports_dir(),
+                        "арена_бой",
+                        &format!("{} против {}", fight.team_a, fight.team_b),
+                        &format!(
+                            "Бой Арены Авроры из записи {}. ± рейтинг: {}. \
+                             Счёт, убийства/смерти и урон по участникам протоколом не подтверждены.",
+                            fight.session,
+                            fight
+                                .rating
+                                .map(|r| r.to_string())
+                                .unwrap_or_else(|| "—".into())
+                        ),
+                        &header,
+                        &rows,
+                    ) {
+                        Ok(p) => self.say(format!("PDF: {}", p.display())),
+                        Err(e) => self.say(format!("PDF: {}", e)),
+                    }
+                }
+            },
+        );
+    }
+
     fn analysis_anomalies(&mut self, ui: &mut egui::Ui, session: &sessions::Session) {
         Self::screen_header(
             ui,
