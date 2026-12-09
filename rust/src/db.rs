@@ -1811,8 +1811,16 @@ fn chat_author_observations(
         let time_map = crate::chatextract::load_time_map(&dir.join("s2c_time.csv"));
         let mut seen = BTreeSet::new();
         for line in &lines {
-            let nickname = line.author.trim();
-            if nickname.is_empty() || !seen.insert(nickname.to_string()) {
+            // У коротких реплик (4803) ника в пакете нет — только ID автора.
+            let nickname = if !line.author.trim().is_empty() {
+                line.author.trim().to_string()
+            } else {
+                line.author_id
+                    .and_then(|id| characters.by_id.get(&id))
+                    .map(|c| c.nickname.trim().to_string())
+                    .unwrap_or_default()
+            };
+            if nickname.is_empty() || !seen.insert(nickname.clone()) {
                 continue;
             }
             let time = time_map
@@ -1821,7 +1829,7 @@ fn chat_author_observations(
                 .last()
                 .map(|(_, seconds)| *seconds);
             authors.push((
-                nickname.to_string(),
+                nickname,
                 Some(line.offset),
                 time,
                 Some(line.kind as i64),

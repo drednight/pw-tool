@@ -104,19 +104,36 @@ fn time_at(map: &[(usize, f64)], offset: usize) -> String {
 /// служебными символами: их показывает и прячет сам просмотрщик (`chat.rs`),
 /// поэтому выбрасывать их здесь — значило бы потерять данные без нужды.
 pub fn to_csv(lines: &[Line], time_map: &[(usize, f64)]) -> String {
+    to_csv_named(lines, time_map, &std::collections::BTreeMap::new())
+}
+
+/// То же, но с подстановкой ника по ID автора (для коротких реплик).
+pub fn to_csv_named(
+    lines: &[Line],
+    time_map: &[(usize, f64)],
+    names: &std::collections::BTreeMap<u32, String>,
+) -> String {
     let mut out = String::new();
     out.push_str(&HEADER.join(";"));
     out.push('\n');
     for l in lines {
         let time = time_at(time_map, l.offset);
+        let author = if !l.author.is_empty() {
+            l.author.clone()
+        } else {
+            l.author_id
+                .and_then(|id| names.get(&id).cloned())
+                .unwrap_or_default()
+        };
+        let id = l.author_id.map(|id| id.to_string()).unwrap_or_default();
         out.push_str(
             &[
                 csv_field(&time),
                 csv_field(kind_name(l.kind)),
                 csv_field(&l.channel.to_string()),
                 csv_field(&l.emotion.to_string()),
-                csv_field(""),
-                csv_field(&l.author),
+                csv_field(&id),
+                csv_field(&author),
                 csv_field(&l.text),
                 csv_field(&l.offset.to_string()),
             ]
@@ -141,9 +158,40 @@ pub fn extract_to_csv(s2c_path: &Path) -> usize {
     }
     let time_map = load_time_map(&s2c_path.with_file_name("s2c_time.csv"));
     let dir = s2c_path.parent().unwrap_or(Path::new("."));
+    let names = load_author_names(dir);
     let out = dir.join(FILE_NAME);
-    let _ = fs::write(&out, to_csv(&lines, &time_map));
+    let _ = fs::write(&out, to_csv_named(&lines, &time_map, &names));
     lines.len()
+}
+
+/// Ники авторов из таблиц этой же записи: короткие реплики несут только ID.
+pub fn load_author_names(dir: &Path) -> std::collections::BTreeMap<u32, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for name in ["entities.csv", "classes.csv", "clan.csv", "role_faction.csv"] {
+        for path in [
+            dir.join(crate::sessions::TABLES_DIR).join(name),
+            dir.join(name),
+        ] {
+            let Ok((header, rows)) = crate::actions::read_csv(&path) else {
+                continue;
+            };
+            let col = |n: &str| header.iter().position(|h| h.trim() == n);
+            let (Some(c_id), Some(c_nick)) = (col("id"), col("Никнейм")) else {
+                continue;
+            };
+            for row in rows {
+                let Some(id) = row.get(c_id).and_then(|v| v.trim().parse::<u32>().ok()) else {
+                    continue;
+                };
+                let nick = row.get(c_nick).map(|v| v.trim()).unwrap_or("");
+                if id > 0 && !nick.is_empty() {
+                    out.entry(id).or_insert_with(|| nick.to_string());
+                }
+            }
+            break;
+        }
+    }
+    out
 }
 
 /// Разобрать поток и вернуть реплики (без записи на диск).
@@ -172,6 +220,7 @@ mod tests {
             channel: 3,
             emotion: 1,
             author: "Sonker".into(),
+            author_id: Some(42),
             text: "Продам Император".into(),
         };
         let map = vec![(1000usize, 1.5f64)];
@@ -197,6 +246,7 @@ mod tests {
             channel: 0,
             emotion: 3,
             author: String::new(),
+            author_id: None,
             text: "\u{e000}<0><3:39>на кх +7".into(),
         };
         let out = to_csv(&[line], &[]);
@@ -215,6 +265,7 @@ mod tests {
             channel: 0,
             emotion: 0,
             author: String::new(),
+            author_id: None,
             text: "а;б".into(),
         };
         let out = to_csv(&[line], &[]);

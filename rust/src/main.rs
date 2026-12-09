@@ -766,7 +766,8 @@ fn console(a: &[String]) -> Result<(), String> {
                 return Ok(());
             }
             let time_map = chatextract::load_time_map(&dir.join("s2c_time.csv"));
-            let csv = chatextract::to_csv(&lines, &time_map);
+            let names = chatextract::load_author_names(&dir);
+            let csv = chatextract::to_csv_named(&lines, &time_map, &names);
             let out = match a.get(2) {
                 Some(p) => PathBuf::from(p),
                 None => dir.join(chatextract::FILE_NAME),

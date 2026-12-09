@@ -51,6 +51,8 @@ pub struct Line {
     pub emotion: u32,
     /// Ник автора, если вёрстка его подтверждает.
     pub author: String,
+    /// ID автора, если он есть в пакете (для 4803 и 133 — `[2:6]` big-endian).
+    pub author_id: Option<u32>,
     /// Текст реплики.
     pub text: String,
 }
@@ -116,6 +118,7 @@ pub fn parse_body(kind: u32, body: &[u8], offset: usize) -> Option<Line> {
             }
             let channel = body[0] as u32;
             let emotion = body[1] as u32;
+            let author_id = u32::from_be_bytes([body[2], body[3], body[4], body[5]]);
             let (author, after) = string_at(body, 6)?;
             if author.trim().is_empty() {
                 return None;
@@ -130,17 +133,20 @@ pub fn parse_body(kind: u32, body: &[u8], offset: usize) -> Option<Line> {
                 channel,
                 emotion,
                 author,
+                author_id: (author_id > 0).then_some(author_id),
                 text,
             })
         }
-        // Короткая реплика: [0]=канал, [1]=набор смайлов, [6]=cuint длины
-        // текста, текст UTF-16LE.
+        // Короткая реплика: [0]=канал, [1]=набор смайлов, [2:6]=ID автора
+        // (big-endian), [6]=cuint длины текста, текст UTF-16LE. Ника в пакете
+        // нет: клиент подставляет его по ID автора.
         T_SHORT => {
             if body.len() < 8 {
                 return None;
             }
             let channel = body[0] as u32;
             let emotion = body[1] as u32;
+            let author_id = u32::from_be_bytes([body[2], body[3], body[4], body[5]]);
             let (text, _) = string_at(body, 6)?;
             if text.trim().is_empty() {
                 return None;
@@ -151,10 +157,13 @@ pub fn parse_body(kind: u32, body: &[u8], offset: usize) -> Option<Line> {
                 channel,
                 emotion,
                 author: String::new(),
+                author_id: (author_id > 0).then_some(author_id),
                 text,
             })
         }
         // Системное сообщение: та же длина в байтах, текст UTF-16LE.
+        // Поле перед текстом у системных сообщений — не ID автора (там 0, 1
+        // или служебное число), поэтому автора у них нет.
         T_SYSTEM => {
             if body.len() < 8 {
                 return None;
@@ -171,6 +180,7 @@ pub fn parse_body(kind: u32, body: &[u8], offset: usize) -> Option<Line> {
                 channel,
                 emotion,
                 author: String::new(),
+                author_id: None,
                 text,
             })
         }

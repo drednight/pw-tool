@@ -379,6 +379,41 @@ pub fn default_aliases() -> Vec<Alias> {
         status: "подтверждено: тип пакета 133 = WorldChat".into(),
         source: "chatwire.rs / callid.hxx (PROTOCOL_WORLDCHAT)".into(),
     });
+    out.push(Alias {
+        kind: "реплика игрока".into(),
+        id: "12".into(),
+        label: "Торговля".into(),
+        status: "наблюдение: тип 133, канал 12 — торговые объявления".into(),
+        source: "запись 2026-12-06: «ги Murr примет…», «Продажа…»".into(),
+    });
+    out.push(Alias {
+        kind: "системное сообщение".into(),
+        id: "11".into(),
+        label: "Система".into(),
+        status: "тип 80, канал 11: системные сообщения, объявления и {IDICON:…}".into(),
+        source: "chatwire.rs (T_SYSTEM)".into(),
+    });
+    out.push(Alias {
+        kind: "системное сообщение".into(),
+        id: "9".into(),
+        label: "Система · событие".into(),
+        status: "тип 80, канал 9: события мира".into(),
+        source: "запись 2026-12-06: «Монстры вырываются…»".into(),
+    });
+    out.push(Alias {
+        kind: "системное сообщение".into(),
+        id: "0".into(),
+        label: "Объявление".into(),
+        status: "тип 80, канал 0: короткие объявления".into(),
+        source: "запись 2026-12-06".into(),
+    });
+    out.push(Alias {
+        kind: "короткая реплика".into(),
+        id: "0".into(),
+        label: "Короткая реплика".into(),
+        status: "тип 4803: в пакете только ID автора, ник подставляется по ID".into(),
+        source: "chatwire.rs (T_SHORT)".into(),
+    });
     // Старый формат отчёта: тип числом (1 — обычный чат, 8 — прочие).
     for id in ["0", "1", "2", "3", "4", "5", "10"] {
         out.push(Alias {
