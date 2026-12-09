@@ -1,0 +1,37 @@
+# offset_hex	offset	string
+s2c	0x8e	142	J310
+s2c	0x3d20	15648	^ffffff
+s2c	0x3efa	16122	^ffffff
+s2c	0x40c3	16579	^ffffff
+s2c	0x42d2	17106	^ffffff
+s2c	0x4473	17523	17173
+s2c	0x4b08	19208	17173
+s2c	0x53f9	21497	17173
+s2c	0x5808	22536	^ffffff
+s2c	0x59cf	22991	^ffffff
+s2c	0x5c86	23686	^ffffff
+s2c	0x5ede	24286	17173
+s2c	0x7216	29206	2016
+s2c	0x72f7	29431	2016
+s2c	0x7301	29441	17173
+s2c	0x73de	29662	2016
+s2c	0x74bd	29885	2016
+s2c	0x759c	30108	2016
+s2c	0x7677	30327	2016
+s2c	0x7756	30550	2016
+s2c	0x7904	30980	^ffffff
+s2c	0x7b31	31537	^ffffff
+s2c	0x7cf8	31992	^ffffff
+s2c	0x7f07	32519	^ffffff
+s2c	0x80ac	32940	^ffffff
+s2c	0x8354	33620	^ffffff
+s2c	0x84d7	34007	^ffffff
+s2c	0x87ef	34799	^ffffff
+s2c	0x89ba	35258	^ffffff
+s2c	0x8ce1	36065	^ffffff
+s2c	0x8e8a	36490	^ffffff
+s2c	0x9136	37174	^ffffff
+s2c	0xb278	45688	The beast of the year appeared, participate in the battle with the beast of the year at ^00FF00Most of the Moon at the City of Feathers ^FF3600. You are waited with New Year's gifts and envelopes with money!
+s2c	0x11841	71745	The beast of the year appeared, participate in the battle with the beast of the year at ^00FF00Most of the Moon at the City of Feathers ^FF3600. You are waited with New Year's gifts and envelopes with money!
+s2c	0x1a49f	107679	The beast of the year appeared, participate in the battle with the beast of the year at ^00FF00Most of the Moon at the City of Feathers ^FF3600. You are waited with New Year's gifts and envelopes with money!
+s2c	0x212fe	135934	The beast of the year leaves the ideal world, completely satisfied. Wait until it appears next time.

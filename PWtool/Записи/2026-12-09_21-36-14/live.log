@@ -1,0 +1,22 @@
+адаптеры: 192.168.56.1, 192.168.0.19, 10.20.0.1
+ожидание рукопожатия: начните запись ДО входа в игру (на экране входа/лаунчера)
+живой лог: gnet=0 in=0 out=0 syn=0
+192.168.0.19:51732-192.168.0.195:29000: пакет входа 03 41 — рукопожатие
+живой лог: gnet=20 in=11 out=9 syn=2
+живой лог: gnet=27 in=14 out=13 syn=2
+живой лог: gnet=31 in=16 out=15 syn=2
+живой лог: gnet=31 in=16 out=15 syn=2
+живой лог: gnet=34 in=17 out=17 syn=2
+живой лог: gnet=40 in=20 out=20 syn=2
+живой лог: gnet=40 in=20 out=20 syn=2
+живой лог: gnet=67 in=33 out=34 syn=2
+живой лог: gnet=137 in=70 out=67 syn=2
+живой лог: gnet=166 in=85 out=81 syn=2
+живой лог: gnet=174 in=89 out=85 syn=2
+живой лог: gnet=180 in=92 out=88 syn=2
+живой лог: gnet=190 in=97 out=93 syn=2
+живой лог: gnet=222 in=112 out=110 syn=2
+живой лог: gnet=252 in=127 out=125 syn=2
+живой лог: gnet=264 in=133 out=131 syn=2
+живой лог: gnet=270 in=136 out=134 syn=2
+capture done packets=3535 gnet=276 in=139 out=137 syn=2 conns=2 handshakes=1 keys=9 decoded=1
