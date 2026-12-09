@@ -514,7 +514,6 @@ pub struct Guild {
 pub struct Guilds {
     pub by_id: BTreeMap<u32, Guild>,
 }
-
 impl Guilds {
     /// Прочитать базу из файла.
     pub fn load(path: &Path) -> Self {
@@ -1071,6 +1070,79 @@ pub fn guilds_from_table(path: &Path) -> Vec<Guild> {
         });
     }
     out
+}
+
+/// События гильдии из `guild_events.csv`.
+fn guild_events_from_csv(path: &Path) -> Vec<crate::base::GuildEventRow> {
+    let Ok((header, rows)) = read_csv(path) else {
+        return Vec::new();
+    };
+    let col = |name: &str| header.iter().position(|h| h.trim() == name);
+    let (Some(c_char), Some(c_guild)) = (col("Персонаж"), col("Гильдия")) else {
+        return Vec::new();
+    };
+    let c_second = col("Второй");
+    let c_event = col("Событие");
+    let c_kind = col("Тип");
+    let c_nick = col("Никнейм");
+    let num = |row: &Vec<String>, i: Option<usize>| {
+        i.and_then(|i| row.get(i))
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .unwrap_or(0)
+    };
+    rows.iter()
+        .filter_map(|row| {
+            let character_id = num(row, Some(c_char));
+            if character_id == 0 {
+                return None;
+            }
+            Some(crate::base::GuildEventRow {
+                session: String::new(),
+                character_id,
+                second_id: num(row, c_second),
+                guild_id: num(row, Some(c_guild)),
+                event: num(row, c_event),
+                kind: num(row, c_kind),
+                nickname: c_nick
+                    .and_then(|i| row.get(i))
+                    .map(|v| v.trim().to_string())
+                    .unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
+/// Дипломатия/атрибуты гильдий из `diplomacy.csv`.
+fn diplomacy_from_csv(path: &Path) -> Vec<crate::base::DiplomacyRow> {
+    let Ok((header, rows)) = read_csv(path) else {
+        return Vec::new();
+    };
+    let col = |name: &str| header.iter().position(|h| h.trim() == name);
+    let (Some(c_number), Some(c_kind), Some(c_value)) =
+        (col("номер"), col("вид"), col("значение"))
+    else {
+        return Vec::new();
+    };
+    let c_name = col("гильдия");
+    rows.iter()
+        .map(|row| {
+            let num = |i: usize| {
+                row.get(i)
+                    .and_then(|v| v.trim().parse::<u32>().ok())
+                    .unwrap_or(0)
+            };
+            crate::base::DiplomacyRow {
+                session: String::new(),
+                number: num(c_number),
+                kind: num(c_kind),
+                value: num(c_value),
+                guild_name: c_name
+                    .and_then(|i| row.get(i))
+                    .map(|v| v.trim().to_string())
+                    .unwrap_or_default(),
+            }
+        })
+        .collect()
 }
 
 /// Собрать факты боя из готового разбора.
@@ -2444,6 +2516,33 @@ fn absorb_inner(
         store.save_roster(sid, &roster_entries)?;
         store.save_entity_links(sid, &entity_links)?;
         store.link_character_candidates()?;
+    }
+    // Гильдейские события и дипломатия — отдельными таблицами.
+    let mut guild_event_rows = Vec::new();
+    let mut diplomacy_rows = Vec::new();
+    for t in &tables {
+        if guild_event_rows.is_empty() {
+            let p = t.join("guild_events.csv");
+            if p.is_file() {
+                guild_event_rows = guild_events_from_csv(&p);
+            }
+        }
+        if diplomacy_rows.is_empty() {
+            let p = t.join("diplomacy.csv");
+            if p.is_file() {
+                diplomacy_rows = diplomacy_from_csv(&p);
+            }
+        }
+    }
+    if !guild_event_rows.is_empty() || !diplomacy_rows.is_empty() {
+        let store = crate::base::Base::open(base)?;
+        let name = dir
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let sid = store.session_id(&key, dir, &name)?;
+        store.replace_guild_events(sid, &guild_event_rows)?;
+        store.replace_diplomacy(sid, &diplomacy_rows)?;
     }
     Ok(merge)
 }

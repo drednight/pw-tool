@@ -906,6 +906,10 @@ enum BaseView {
     Candidates,
     /// Канонические гильдии.
     Guilds,
+    /// События гильдий (пакет 4505).
+    GuildEvents,
+    /// Дипломатия/атрибуты гильдий (пакет 851).
+    Diplomacy,
     /// Канонические факты.
     Facts,
 }
@@ -919,6 +923,8 @@ impl BaseView {
             BaseView::WeeklyUnity => "Единство по неделям",
             BaseView::Candidates => "Имена-кандидаты",
             BaseView::Guilds => "Гильдии",
+            BaseView::GuildEvents => "События гильдий",
+            BaseView::Diplomacy => "Дипломатия",
             BaseView::Facts => "Факты",
         }
     }
@@ -10612,6 +10618,8 @@ impl App {
                     BaseView::WeeklyUnity,
                     BaseView::Candidates,
                     BaseView::Guilds,
+                    BaseView::GuildEvents,
+                    BaseView::Diplomacy,
                     BaseView::Facts,
                 ] {
                     let active = view == v;
@@ -11653,6 +11661,69 @@ impl App {
                 let keys = map
                     .values()
                     .map(|guild| ("guild".into(), guild.id.to_string()))
+                    .collect();
+                (header, data, keys)
+            }
+            BaseView::GuildEvents => {
+                let guilds = store.guilds().unwrap_or_default();
+                let rows = store.guild_events().unwrap_or_default();
+                let header = vec![
+                    "запись".into(),
+                    "персонаж".into(),
+                    "второй".into(),
+                    "гильдия".into(),
+                    "событие".into(),
+                    "тип".into(),
+                    "ник".into(),
+                ];
+                let data = rows
+                    .iter()
+                    .map(|e| {
+                        let name = guilds
+                            .get(&e.guild_id)
+                            .map(|g| g.name.clone())
+                            .unwrap_or_default();
+                        vec![
+                            e.session.clone(),
+                            e.character_id.to_string(),
+                            e.second_id.to_string(),
+                            format!("{} {}", e.guild_id, name).trim().to_string(),
+                            e.event.to_string(),
+                            e.kind.to_string(),
+                            e.nickname.clone(),
+                        ]
+                    })
+                    .collect();
+                let keys = rows
+                    .iter()
+                    .map(|e| ("character".into(), e.character_id.to_string()))
+                    .collect();
+                (header, data, keys)
+            }
+            BaseView::Diplomacy => {
+                let rows = store.diplomacy().unwrap_or_default();
+                let header = vec![
+                    "запись".into(),
+                    "номер".into(),
+                    "вид".into(),
+                    "значение".into(),
+                    "гильдия".into(),
+                ];
+                let data = rows
+                    .iter()
+                    .map(|d| {
+                        vec![
+                            d.session.clone(),
+                            d.number.to_string(),
+                            d.kind.to_string(),
+                            d.value.to_string(),
+                            d.guild_name.clone(),
+                        ]
+                    })
+                    .collect();
+                let keys = rows
+                    .iter()
+                    .map(|d| ("guild".into(), d.value.to_string()))
                     .collect();
                 (header, data, keys)
             }

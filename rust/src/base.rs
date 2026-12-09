@@ -33,7 +33,7 @@ use crate::sqlite::{Conn, Value};
 /// Имя файла базы в папке базы.
 pub const DB_FILE: &str = "pwtool.db";
 /// Текущая версия схемы.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 /// Строка каталога названий умений с уровнем достоверности и источником.
 #[derive(Clone, Debug)]
@@ -132,6 +132,28 @@ pub struct GuildUnityObservation {
     pub guild_id: u32,
     pub value: String,
     pub session: String,
+}
+
+/// Событие гильдии из пакета 4505.
+#[derive(Clone, Debug, Default)]
+pub struct GuildEventRow {
+    pub session: String,
+    pub character_id: u32,
+    pub second_id: u32,
+    pub guild_id: u32,
+    pub event: u32,
+    pub kind: u32,
+    pub nickname: String,
+}
+
+/// Запись дипломатии/атрибутов гильдии из пакета 851.
+#[derive(Clone, Debug, Default)]
+pub struct DiplomacyRow {
+    pub session: String,
+    pub number: u32,
+    pub kind: u32,
+    pub value: u32,
+    pub guild_name: String,
 }
 
 /// Как персонаж сопоставлен с сущностями из таблиц записей.
@@ -370,6 +392,24 @@ impl Base {
                 name text not null default '',
                 members text not null default '',
                 icon text not null default ''
+             );
+             create table if not exists guild_events (
+                id integer primary key autoincrement,
+                session_id integer not null,
+                character_id integer not null default 0,
+                second_id integer not null default 0,
+                guild_id integer not null default 0,
+                event integer not null default 0,
+                kind integer not null default 0,
+                nickname text not null default ''
+             );
+             create table if not exists diplomacy (
+                id integer primary key autoincrement,
+                session_id integer not null,
+                number integer not null default 0,
+                kind integer not null default 0,
+                value integer not null default 0,
+                guild_name text not null default ''
              );
              create table if not exists facts (
                 kind text not null,
@@ -1933,6 +1973,104 @@ impl Base {
                 Err(e)
             }
         }
+    }
+
+    /// Записать события гильдии этой записи (заменяет прежние строки сессии).
+    pub fn replace_guild_events(
+        &self,
+        session_id: i64,
+        rows: &[GuildEventRow],
+    ) -> Result<(), String> {
+        self.conn.query(
+            "delete from guild_events where session_id = ?",
+            &[Value::Int(session_id)],
+        )?;
+        for r in rows {
+            self.conn.query(
+                "insert into guild_events(
+                    session_id, character_id, second_id, guild_id, event, kind, nickname)
+                 values(?, ?, ?, ?, ?, ?, ?)",
+                &[
+                    Value::Int(session_id),
+                    Value::Int(r.character_id as i64),
+                    Value::Int(r.second_id as i64),
+                    Value::Int(r.guild_id as i64),
+                    Value::Int(r.event as i64),
+                    Value::Int(r.kind as i64),
+                    Value::Text(r.nickname.clone()),
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Записать дипломатию/атрибуты гильдий этой записи.
+    pub fn replace_diplomacy(
+        &self,
+        session_id: i64,
+        rows: &[DiplomacyRow],
+    ) -> Result<(), String> {
+        self.conn.query(
+            "delete from diplomacy where session_id = ?",
+            &[Value::Int(session_id)],
+        )?;
+        for r in rows {
+            self.conn.query(
+                "insert into diplomacy(session_id, number, kind, value, guild_name)
+                 values(?, ?, ?, ?, ?)",
+                &[
+                    Value::Int(session_id),
+                    Value::Int(r.number as i64),
+                    Value::Int(r.kind as i64),
+                    Value::Int(r.value as i64),
+                    Value::Text(r.guild_name.clone()),
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Все события гильдий из базы.
+    pub fn guild_events(&self) -> Result<Vec<GuildEventRow>, String> {
+        let rows = self.conn.query(
+            "select coalesce(s.name, ''), e.character_id, e.second_id, e.guild_id,
+                    e.event, e.kind, e.nickname
+             from guild_events e left join sessions s on s.id = e.session_id
+             order by e.id",
+            &[],
+        )?;
+        Ok(rows
+            .into_iter()
+            .map(|r| GuildEventRow {
+                session: r[0].as_text(),
+                character_id: r[1].as_i64().unwrap_or(0).max(0) as u32,
+                second_id: r[2].as_i64().unwrap_or(0).max(0) as u32,
+                guild_id: r[3].as_i64().unwrap_or(0).max(0) as u32,
+                event: r[4].as_i64().unwrap_or(0).max(0) as u32,
+                kind: r[5].as_i64().unwrap_or(0).max(0) as u32,
+                nickname: r[6].as_text(),
+            })
+            .collect())
+    }
+
+    /// Все записи дипломатии из базы.
+    pub fn diplomacy(&self) -> Result<Vec<DiplomacyRow>, String> {
+        let rows = self.conn.query(
+            "select coalesce(s.name, ''), d.number, d.kind, d.value, d.guild_name
+             from diplomacy d left join sessions s on s.id = d.session_id
+             order by d.id",
+            &[],
+        )?;
+        Ok(rows
+            .into_iter()
+            .map(|r| DiplomacyRow {
+                session: r[0].as_text(),
+                number: r[1].as_i64().unwrap_or(0).max(0) as u32,
+                kind: r[2].as_i64().unwrap_or(0).max(0) as u32,
+                value: r[3].as_i64().unwrap_or(0).max(0) as u32,
+                guild_name: r[4].as_text(),
+            })
+            .collect())
     }
 
     /// Удалить персонажа и его поля, полученные парсером.
