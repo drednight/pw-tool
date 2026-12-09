@@ -179,10 +179,14 @@ pub struct Session {
 }
 
 impl Session {
-    /// Короткое читаемое имя: дата и время записи.
+    /// Короткое читаемое имя: дата и время записи (уже по Москве).
     pub fn title(&self) -> String {
-        let (y, mo, d, h, mi, _) = crate::time::parts(parse_stamp(&self.name).unwrap_or(0));
-        format!("{:04}-{:02}-{:02} {:02}:{:02}", y, mo, d, h, mi)
+        match parse_stamp_parts(&self.name) {
+            Some((y, mo, d, h, mi, _)) => {
+                format!("{:04}-{:02}-{:02} {:02}:{:02}", y, mo, d, h, mi)
+            }
+            None => self.name.clone(),
+        }
     }
 
     /// Папка с таблицами этой записи.
@@ -369,8 +373,10 @@ fn damage_hits(path: &Path) -> u64 {
         .sum()
 }
 
-/// Разобрать имя папки вида `2026-11-27_18-30-00` в время (секунды с эпохи).
-fn parse_stamp(name: &str) -> Option<i64> {
+/// Разобрать имя папки вида `2026-11-27_18-30-00` в компоненты времени.
+/// Имя папки хранится уже в московском времени, поэтому смещение здесь не
+/// применяется: возвращаются ровно те числа, что записаны в имени.
+fn parse_stamp_parts(name: &str) -> Option<(i64, u32, u32, u32, u32, u32)> {
     let bytes: Vec<&str> = name.split('_').collect();
     if bytes.len() < 2 {
         return None;
@@ -404,10 +410,14 @@ fn parse_stamp(name: &str) -> Option<i64> {
     if !(1..=days_in_month).contains(&d) {
         return None;
     }
-    // Считаем время как UTC: для сортировки и подписей это не важно, а
-    // календарные вычисления без chrono делать нечем.
-    let days = crate::time::days_from_civil(y, mo as u32, d as u32);
-    Some(days * 86_400 + h * 3600 + mi * 60 + s)
+    Some((y, mo as u32, d as u32, h as u32, mi as u32, s as u32))
+}
+
+/// Разобрать имя папки вида `2026-11-27_18-30-00` в время (секунды с эпохи).
+pub(crate) fn parse_stamp(name: &str) -> Option<i64> {
+    let (y, mo, d, h, mi, s) = parse_stamp_parts(name)?;
+    let days = crate::time::days_from_civil(y, mo, d);
+    Some(days * 86_400 + h as i64 * 3600 + mi as i64 * 60 + s as i64)
 }
 
 /// Календарный день записи, не зависящий от локального часового пояса.

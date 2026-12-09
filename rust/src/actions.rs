@@ -973,7 +973,104 @@ pub fn make_tables(dir: &Path, cfg: &Path, dec: &Decoded) -> Result<Vec<String>,
             path.display()
         ));
     }
+    write_role_clan(&tdir, &tables, &dec.s2c, &mut lines);
     Ok(lines)
+}
+
+/// Свести «персонаж → клан» (4817) с названиями кланов (4815).
+///
+/// Оба пакета приходят клиенту, поэтому имя клана берётся из этой же записи,
+/// без общей базы. Если сведений о клане в записи не было, колонка названия
+/// остаётся пустой — тогда имя можно взять из базы позже.
+fn write_role_clan(tdir: &Path, tables: &[tables::Table], s2c: &[u8], lines: &mut Vec<String>) {
+    let Some(rf) = tables.iter().find(|t| t.name == "role_faction") else {
+        return;
+    };
+    let rows = tables::extract(s2c, rf);
+    if rows.is_empty() {
+        return;
+    }
+    let mut names = std::collections::BTreeMap::<String, String>::new();
+    for source in ["guilds", "guilds_local"] {
+        let Some(t) = tables.iter().find(|t| t.name == source) else {
+            continue;
+        };
+        let header = t.field_names();
+        let (Some(id_i), Some(name_i)) = (
+            header.iter().position(|h| h == "ID"),
+            header.iter().position(|h| h == "Название"),
+        ) else {
+            continue;
+        };
+        for row in tables::extract(s2c, t) {
+            if let (Some(id), Some(name)) = (row.get(id_i), row.get(name_i)) {
+                names.entry(id.text()).or_insert_with(|| name.text());
+            }
+        }
+    }
+    let header = rf.field_names();
+    let idx = |n: &str| header.iter().position(|h| h == n);
+    let (Some(i_id), Some(i_nick), Some(i_clan)) = (idx("id"), idx("Никнейм"), idx("Клан"))
+    else {
+        return;
+    };
+    let i_class = idx("Класс");
+    let i_post = idx("Должность");
+    let i_tag = idx("Тег мира");
+    let cell = |row: &[tables::CellAt], i: Option<usize>| {
+        i.and_then(|i| row.get(i))
+            .map(|c| c.text())
+            .unwrap_or_default()
+    };
+    let mut out = vec![0xef, 0xbb, 0xbf];
+    out.extend_from_slice(
+        "id;Никнейм;Клан;Название клана;Тег мира;Класс;Должность;Иконки\n".as_bytes(),
+    );
+    let mut matched = 0usize;
+    for row in &rows {
+        let clan = cell(row, Some(i_clan));
+        let name = names.get(&clan).cloned().unwrap_or_default();
+        if !name.is_empty() {
+            matched += 1;
+        }
+        let line = vec![
+            cell(row, Some(i_id)),
+            cell(row, Some(i_nick)),
+            clan.clone(),
+            name,
+            cell(row, i_tag),
+            cell(row, i_class),
+            cell(row, i_post),
+            crate::iconlists::guild_frames(clan.parse().unwrap_or(0)),
+        ];
+        out.extend_from_slice(quote_line(&line).as_bytes());
+        out.push(b'\n');
+    }
+    let path = tdir.join("role_clan.csv");
+    match fs::write(&path, out) {
+        Ok(()) => lines.push(format!(
+            "  role_clan: {} строк, названий найдено {} -> {}",
+            rows.len(),
+            matched,
+            path.display()
+        )),
+        Err(e) => lines.push(format!("  role_clan: не записан ({})", e)),
+    }
+}
+
+/// Собрать строку CSV, взяв в кавычки значения с разделителем.
+fn quote_line(cells: &[String]) -> String {
+    cells
+        .iter()
+        .map(|v| {
+            if v.contains(';') || v.contains('"') || v.contains('\n') {
+                format!("\"{}\"", v.replace('"', "\"\""))
+            } else {
+                v.clone()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(";")
 }
 
 pub fn read_csv(path: &Path) -> Result<(Vec<String>, Vec<Vec<String>>), String> {

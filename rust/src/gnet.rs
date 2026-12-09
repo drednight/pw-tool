@@ -257,23 +257,19 @@ impl Session {
         let cli_buf: Vec<u8> = cli.iter().flat_map(|(_, p)| p.iter().copied()).collect();
         let sv_buf: Vec<u8> = sv.iter().flat_map(|(_, d, _)| d.iter().copied()).collect();
         let first = &cli_buf;
-        // Логин всегда начинается с `03 41`. Без этой проверки поток,
-        // начатый с середины соединения, ошибочно принимался за логин:
-        // `l_id` брался из случайного байта, а дальше «всё сходилось».
-        if first.len() < 13 || first[0] != 0x03 || first[1] != 0x41 {
+        // Вход бывает разной длины: `03 41` (67 байт) и `03 1c` (30 байт,
+        // 1.7.6). Раньше второй байт сравнивался с `0x41`, и запись 1.7.6
+        // не расшифровывалась вовсе. `login_len` проверяет структуру, а не
+        // конкретную версию клиента.
+        let Some(total) = login_len(first) else {
             return Err(HANDSHAKE.into());
-        }
-        // `03 41 <l_ident> <ident> <l_resp> <resp> 02 04 ff ff ff ff`
-        let l_id = first[2] as usize;
-        if l_id == 0 || 3 + l_id >= first.len() {
-            return Err(HANDSHAKE.into());
-        }
-        let l1 = first[3 + l_id] as usize;
-        if l1 == 0 || 4 + l_id + l1 > first.len() {
-            return Err(HANDSHAKE.into());
-        }
-        let ident = &first[3..3 + l_id];
-        let resp = &first[4 + l_id..4 + l_id + l1];
+        };
+        // `03 <len> <l_ident> <ident> <l_resp> <resp> …`
+        let login = &first[..total];
+        let l_id = login[2] as usize;
+        let ident = &login[3..3 + l_id];
+        let l1 = login[3 + l_id] as usize;
+        let resp = &login[4 + l_id..4 + l_id + l1];
         // srand лежит в служебном сообщении `02 12 10 <srand>`: либо сразу
         // после приветствия `01 3c ...`, либо само по себе (запись началась
         // с середины соединения, приветствия в ней нет).
@@ -547,30 +543,89 @@ enum Align {
 }
 
 /// Индекс первого зашифрованного серверного чанка.
+///
+/// Второй байт приветствия — длина пакета минус два. У разных версий клиента
+/// она разная: в эталонной записи `01 3c` (62 байта), у 1.7.6 — `01 3a`
+/// (60 байт). Раньше здесь был жёстко зашит `3c`, и запись 1.7.6 не
+/// расшифровывалась вовсе. Поля `00 01 ... 00` и ASCII-соль проверяются по
+/// смыслу, а не по конкретным байтам версии.
 fn hello_len(buf: &[u8]) -> Option<usize> {
-    if buf.len() < 26 || buf[0] != 0x01 || buf[1] != 0x3c || buf[2] != 0x10 {
+    if buf.len() < 26 || buf[0] != 0x01 || buf[2] != 0x10 {
         return None;
     }
-    // 19 байт заголовка (`01 3c 10 | <4 id> | <4 нуля> | <8 random>`)
-    // и 5 байт `00 01 08 08 00`.
-    if buf[19] != 0x00 || buf[20] != 0x01 || buf[21] != 0x08 || buf[22] != 0x08 || buf[23] != 0x00 {
+    let total = buf[1] as usize + 2;
+    if total < 26 || total > buf.len() {
         return None;
     }
-    // Дальше ASCII-строка (соль сервера, начинается с `#`), потом `00 00`.
+    // Заголовок: `01 <len> 10 | <4 id> | <4 нуля> | <8 random> | 00 01 ... 00`.
+    if buf[19] != 0x00 || buf[20] != 0x01 || buf[23] != 0x00 {
+        return None;
+    }
+    // Дальше ASCII-строка (соль сервера). В эталонной записи она
+    // заканчивается двумя нулями, у 1.7.6 — одним; принимаем оба варианта.
     let mut end = 24;
-    while end < buf.len() && buf[end] >= 0x20 && buf[end] < 0x7f {
+    while end < total && buf[end] >= 0x20 && buf[end] < 0x7f {
         end += 1;
     }
-    if end < 32 || end + 2 > buf.len() || buf[end] != 0x00 || buf[end + 1] != 0x00 {
+    if end < 32 {
         return None;
     }
-    Some(end + 2)
+    let terminated = (end + 1 == total && buf[end] == 0x00)
+        || (end + 2 == total && buf[end] == 0x00 && buf[end + 1] == 0x00);
+    if !terminated {
+        return None;
+    }
+    Some(total)
+}
+
+/// Длина открытого пакета входа `03 <len> <ident> <resp> ...`.
+///
+/// Второй байт — длина пакета минус два. У эталонной записи это `03 41`
+/// (67 байт), у 1.7.6 — `03 1c` (30 байт): раньше проверка требовала именно
+/// `0x41`, из-за чего вход 1.7.6 не распознавался и ключ не выводился.
+/// Здесь проверяется структура, а не конкретная версия:
+///   `03 <len> <l_ident> <ident> <l_resp> <resp> [<служебный хвост>]`.
+fn login_len(buf: &[u8]) -> Option<usize> {
+    if buf.len() < 8 || buf[0] != 0x03 {
+        return None;
+    }
+    let total = buf[1] as usize + 2;
+    if total < 8 || total > buf.len() {
+        return None;
+    }
+    let l_id = buf[2] as usize;
+    if l_id == 0 || l_id > 64 || 3 + l_id >= total {
+        return None;
+    }
+    // Имя учётной записи — печатный ASCII.
+    let ident = &buf[3..3 + l_id];
+    if !ident.iter().all(|b| (0x20..0x7f).contains(b)) {
+        return None;
+    }
+    let lrp = 3 + l_id;
+    let l_resp = buf[lrp] as usize;
+    if l_resp == 0 || 4 + l_id + l_resp > total {
+        return None;
+    }
+    // Хвост после `resp` — служебный пакет `?? 04 ff ff ff ff`. Он есть и в
+    // эталонной записи (`02 04 …`), и в 1.7.6 (`00 04 …`); первый байт
+    // различается, остальное совпадает.
+    if total >= 6 {
+        let t = total - 6;
+        if buf[t] != 0x00 && buf[t] != 0x02 {
+            return None;
+        }
+        if buf[t + 1..total] != [0x04, 0xff, 0xff, 0xff, 0xff] {
+            return None;
+        }
+    }
+    Some(total)
 }
 
 /// Вид ОТКРЫТОЙ клиентской посылки, по которой видно, что соединение есть.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClientOpen {
-    /// Пакет входа `03 41 <ident> <resp>` — из него берётся ключ сессии.
+    /// Пакет входа `03 <len> <ident> <resp>` — из него берётся ключ сессии.
     Login,
     /// Открытый заголовок токена `84 51 <len> …` — вход на игровой сервер.
     Token,
@@ -584,7 +639,9 @@ pub fn client_open_kind(payload: &[u8]) -> Option<ClientOpen> {
     if payload.len() >= 3 && payload[0] == 0x84 && payload[1] == 0x51 {
         return Some(ClientOpen::Token);
     }
-    if payload.len() >= 3 && payload[0] == 0x03 && payload[1] == 0x41 {
+    // Первая посылка соединения. Полный разбор требует всего пакета, но в
+    // живом логе достаточно начала: `03` — это вход, а не шифротекст.
+    if payload.len() >= 3 && payload[0] == 0x03 {
         return Some(ClientOpen::Login);
     }
     None
@@ -592,29 +649,27 @@ pub fn client_open_kind(payload: &[u8]) -> Option<ClientOpen> {
 
 /// Индекс первого зашифрованного клиентского чанка.
 ///
-/// Если первая посылка открытая — её не считаем: рукопожатие `03 41...` /
-/// `02...` (login) либо токен `0x451` (игровой сервер). Если запись начата
-/// посреди соединения, первый чанк уже зашифрован → 0.
+/// Если первая посылка открытая — её не считаем: рукопожатие `03 …` / `02…`
+/// (login) либо токен `0x451` (игровой сервер). Если запись начата посреди
+/// соединения, первый чанк уже зашифрован → 0.
 fn client_plain_prefix(buf: &[u8]) -> usize {
     if buf.len() >= 3 && buf[0] == 0x84 && buf[1] == 0x51 {
         return 3 + buf[2] as usize;
     }
-    if buf.len() >= 4 && buf[0] == 0x03 && buf[1] == 0x41 {
+    if let Some(total) = login_len(buf) {
+        return total;
+    }
+    // Обрезанное рукопожатие (нет служебного хвоста): открытая часть
+    // заканчивается сразу после `resp`.
+    if buf.len() >= 4 && buf[0] == 0x03 {
         let l_id = buf[2] as usize;
-        let l_resp_at = 3 + l_id;
-        if buf.len() > l_resp_at {
-            let end = l_resp_at + 1 + buf[l_resp_at] as usize;
-            // После `resp` клиент шлёт служебный пакет `02 04 ff ff ff ff`
-            // (тип 2, длина 4) — он открытый. Проверяем его целиком: если
-            // хвоста нет, зашифрованная часть начинается сразу после `resp`.
-            if buf.len() >= end + 6
-                && buf[end] == 0x02
-                && buf[end + 1] == 0x04
-                && buf[end + 2..end + 6] == [0xff; 4]
-            {
-                return end + 6;
+        let lrp = 3 + l_id;
+        if l_id > 0 && lrp < buf.len() {
+            let l_resp = buf[lrp] as usize;
+            let end = lrp + 1 + l_resp;
+            if end <= buf.len() {
+                return end;
             }
-            return end;
         }
     }
     0
@@ -712,7 +767,14 @@ pub fn cuint(buf: &[u8], p: usize) -> Option<(u32, usize)> {
 /// байт. В потоке, расшифрованном НЕВЕРНЫМ ключом, такая последовательность
 /// не встречается ни разу (вероятность случайного попадания — 2^-32 на
 /// позицию), поэтому это главный признак «а это вообще данные или мусор».
+///
+/// У 1.7.6 эта константа другая: `00 00 04 00`. Проверяются обе.
 pub const SESSION_MAGIC: [u8; 4] = [0x09, 0x2c, 0x79, 0x81];
+pub const SESSION_MAGIC_17: [u8; 4] = [0x00, 0x00, 0x04, 0x00];
+
+pub fn is_session_magic(body: &[u8]) -> bool {
+    body.len() >= 4 && (body[..4] == SESSION_MAGIC || body[..4] == SESSION_MAGIC_17)
+}
 
 /// Сколько пакетов подряд должно идти, чтобы цепочку можно было считать настоящей.
 ///
@@ -790,7 +852,7 @@ pub fn verify(buf: &[u8]) -> Protocol {
     let magic = scan
         .packets
         .iter()
-        .filter(|p| buf.len() >= p.body + 4 && buf[p.body..p.body + 4] == SESSION_MAGIC)
+        .filter(|p| buf.len() >= p.body + 4 && is_session_magic(&buf[p.body..]))
         .count();
     Protocol {
         packets: scan.packets.len(),
@@ -1169,6 +1231,22 @@ mod tests {
     }
 
     #[test]
+    fn verify_accepts_176_session_magic() {
+        // 1.7.6: тело сессионного пакета начинается с `00 00 04 00`.
+        let mut buf = Vec::new();
+        for i in 0..40u32 {
+            let mut body = SESSION_MAGIC_17.to_vec();
+            body.extend_from_slice(&i.to_be_bytes());
+            body.extend_from_slice(&[0xAB; 24]);
+            buf.extend(packet(0x52, &body));
+        }
+        let p = verify(&buf);
+        assert_eq!(p.magic, 40);
+        assert_eq!(p.chain, 40);
+        assert!(p.is_real(), "поток 1.7.6 должен проходить проверку");
+    }
+
+    #[test]
     fn verify_rejects_random_bytes() {
         // Детерминированный шум: длинная цепочка «пакетов» может случайно
         // получиться, но сессионного пакета не будет ни одного.
@@ -1221,6 +1299,44 @@ mod tests {
         assert_eq!(hello_len(&h), Some(62));
         // Обрезанное приветствие не опознаётся.
         assert_eq!(hello_len(&h[..40]), None);
+    }
+
+    #[test]
+    fn hello_176_is_60_bytes_and_recognized() {
+        // Реальное приветствие 1.7.6: второй байт `3a` (60 байт) вместо `3c`.
+        let h = hex_bytes(
+            "013a10000000d000000000e07db0bd5255a33b0001070600223330303030313832\
+             626636333038333335333633303833376530363330383337366200",
+        );
+        assert_eq!(h.len(), 60);
+        assert_eq!(hello_len(&h), Some(60));
+        // И следом `02 12 10 <srand>` — открытая часть 80 байт.
+        let mut buf = h;
+        buf.extend_from_slice(&[0x02, 0x12, 0x10]);
+        buf.extend_from_slice(&[0x11; 16]);
+        buf.push(0x01);
+        assert_eq!(server_plain_prefix(&buf), 80);
+        assert_eq!(srand_offset(&buf), Some(60));
+    }
+
+    fn hex_bytes(s: &str) -> Vec<u8> {
+        let clean: String = s.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+        (0..clean.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&clean[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn login_176_is_30_bytes_and_recognized() {
+        // `03 1c 04 "test" 10 <resp16> 00 04 ff ff ff ff`.
+        let login = hex_bytes(
+            "031c047465737410476eda0f2d0513fb245ed93bd55349070004ffffffff",
+        );
+        assert_eq!(login.len(), 30);
+        assert_eq!(login_len(&login), Some(30));
+        assert_eq!(client_plain_prefix(&login), 30);
+        assert_eq!(client_open_kind(&login), Some(ClientOpen::Login));
     }
 
     #[test]

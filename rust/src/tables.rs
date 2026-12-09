@@ -188,6 +188,10 @@ pub struct Table {
     pub sort: Option<(String, bool)>,
     pub fields: Vec<Field>,
     magic: Option<(Expr, Vec<u8>)>,
+    /// Признак чужого варианта записи: если он найден в начале тела пакета,
+    /// пакет пропускается. Нужен, когда у одного типа пакета два разных
+    /// сервера дают разную вёрстку и один вариант помечен маркером.
+    unless_magic: Option<(Expr, Vec<u8>)>,
     end: Option<Expr>,
     /// Типы пакетов GNET, в которых искать записи.
     ///
@@ -248,6 +252,7 @@ impl Table {
             sort: None,
             fields: Vec::new(),
             magic: None,
+            unless_magic: None,
             end: None,
             variants: BTreeMap::new(),
             dedup: None,
@@ -416,6 +421,16 @@ pub fn load(path: &Path) -> Result<Vec<Table>, String> {
                 let bytes = hex_bytes(hex.trim()).ok_or_else(|| format!("плохой magic: {}", v))?;
                 let at = Expr::parse(at).ok_or_else(|| format!("плохой magic: {}", v))?;
                 t.magic = Some((at, bytes));
+            }
+            "unless_magic" => {
+                let (hex, at) = v
+                    .split_once('@')
+                    .ok_or_else(|| format!("плохой unless_magic: {}", v))?;
+                let bytes =
+                    hex_bytes(hex.trim()).ok_or_else(|| format!("плохой unless_magic: {}", v))?;
+                let at =
+                    Expr::parse(at).ok_or_else(|| format!("плохой unless_magic: {}", v))?;
+                t.unless_magic = Some((at, bytes));
             }
             "packet" => t.packet = Some(parse_kinds(v)?),
             "dedup" => t.dedup = Some(v.to_string()),
@@ -729,6 +744,13 @@ fn extract_by_packet(d: &[u8], t: &Table, kinds: &[u32]) -> Vec<Vec<CellAt>> {
         }
         let body_end = p.body + p.len;
         let body = &d[p.body..body_end];
+        if let Some((at, bytes)) = &t.unless_magic {
+            let off = at.eval(0, 0, body_end, 0);
+            let p0 = p.body + off;
+            if d.get(p0..p0 + bytes.len()) == Some(bytes.as_slice()) {
+                continue;
+            }
+        }
         let layout = t.layout_for(p.kind);
         let magic = t.magic_for(p.kind);
         let (moff, bytes) = match magic {
@@ -1077,6 +1099,49 @@ mod tests {
                 ("858997828".to_string(), "ШиморганТ".to_string()),
             ]
         );
+    }
+
+    /// Локальный сервер отдаёт 4815 без маркера, официальный — с маркером.
+    /// unless_magic пропускает официальный вариант, чтобы разборы не смешивались.
+    #[test]
+    fn unless_magic_skips_the_marked_variant() {
+        let tables = write_config(
+            "[guilds_local]\n\
+             source = s2c\n\
+             packet = 4815\n\
+             unless_magic = 7b60e130@0\n\
+             min_rows = 1\n\
+             id = u32be@12\n\
+             Название = utf16@len16\n\
+             _end = end\n",
+        );
+        let mut official = vec![0x7b, 0x60, 0xe1, 0x30];
+        official.extend_from_slice(&[0u8; 32]);
+        let mut local = Vec::new();
+        local.extend_from_slice(&1026u32.to_be_bytes());
+        local.extend_from_slice(&32u32.to_be_bytes());
+        local.extend_from_slice(&0u32.to_be_bytes());
+        local.extend_from_slice(&4u32.to_be_bytes());
+        let name: Vec<u8> = "Тест1"
+            .encode_utf16()
+            .flat_map(|c| c.to_le_bytes())
+            .collect();
+        local.push(name.len() as u8);
+        local.extend_from_slice(&name);
+        local.extend_from_slice(&[0u8; 8]);
+        let mut buf = frame4815(&official);
+        buf.extend_from_slice(&frame4815(&local));
+        let rows = extract_cells(&buf, &tables[0]);
+        assert_eq!(rows.len(), 1, "строк: {:?}", rows);
+    }
+
+    /// Пакет типа 4815: тип кодируется cuint (два байта), длина тела — тоже.
+    fn frame4815(body: &[u8]) -> Vec<u8> {
+        let kind: u32 = 4815;
+        let mut v = vec![0x80 | (kind >> 8) as u8, kind as u8];
+        v.push(body.len() as u8);
+        v.extend_from_slice(body);
+        v
     }
 
     /// Один и тот же персонаж приходит в потоке несколько раз — в таблице

@@ -292,7 +292,7 @@ fn table_description(path: Option<&Path>) -> Option<&'static str> {
             "ID — ID гильдии. Рейтинг единства — недельное значение из пакета. Мастер — ID персонажа; ник показан отдельно, если найден в базе. «Сцена» — поле пакета 4815; точное назначение пока не подтверждено.",
         ),
         "entities.csv" => Some(
-            "Время (UTC) показано как дата и время, преобразованные из Unix-секунд; в исходном CSV остаётся число. Цель — ID сущности из поля цели; 0 означает, что цель не указана или неизвестна.",
+            "Время (МСК) показано как дата и время по Москве, преобразованные из Unix-секунд; в исходном CSV остаётся число. Цель — ID сущности из поля цели; 0 означает, что цель не указана или неизвестна.",
         ),
         _ => None,
     }
@@ -325,8 +325,8 @@ fn table_hints(path: Option<&Path>, header: &[String]) -> Vec<String> {
             ("entities.csv", "id") => "Игровой ID сущности.",
             ("entities.csv", "Никнейм") => "Имя сущности, если оно есть в пакете.",
             ("entities.csv", "Пакет") => "Тип пакета GNET, из которого получена строка.",
-            ("entities.csv", "Время") | ("entities.csv", "Время (UTC)") => {
-                "Дата и время UTC, преобразованные из Unix timestamp в секундах. В исходном CSV сохраняется число."
+            ("entities.csv", "Время") | ("entities.csv", "Время (МСК)") => {
+                "Дата и время по Москве, преобразованные из Unix timestamp в секундах. В исходном CSV сохраняется число."
             }
             ("entities.csv", "Цель") => "ID сущности в поле цели; 0 — цель не указана или неизвестна.",
             _ => "",
@@ -342,13 +342,13 @@ fn format_entity_timestamps(path: &Path, header: &mut [String], rows: &mut [Vec<
     let Some(column) = header.iter().position(|name| name == "Время") else {
         return;
     };
-    header[column] = "Время (UTC)".into();
+    header[column] = "Время (МСК)".into();
     for row in rows {
         let Some(value) = row.get_mut(column) else {
             continue;
         };
         if let Ok(timestamp) = value.trim().parse::<i64>() {
-            *value = crate::time::format_datetime_utc(timestamp);
+            *value = crate::time::format_datetime(timestamp);
         }
     }
 }
@@ -356,7 +356,7 @@ fn format_entity_timestamps(path: &Path, header: &mut [String], rows: &mut [Vec<
 fn observation_display_value(observation: &crate::base::Observation) -> String {
     if observation.parser == "tables.entities" && observation.field == "Время" {
         if let Ok(timestamp) = observation.value.trim().parse::<i64>() {
-            return crate::time::format_datetime_utc(timestamp);
+            return crate::time::format_datetime(timestamp);
         }
     }
     observation.value.clone()
@@ -669,6 +669,8 @@ struct App {
     capture_file: String,
     pcap_file: String,
     out_dir: String,
+    /// Новая запись — тестовая: её данные не вносятся в общую базу.
+    skip_base_capture: bool,
     stop: Option<Arc<AtomicBool>>,
     /// Когда началась текущая запись — для таймера на пульте.
     capture_started: Option<Instant>,
@@ -1191,6 +1193,7 @@ impl App {
                 .into_owned(),
             pcap_file: String::new(),
             out_dir: workspace::planned_session().to_string_lossy().into_owned(),
+            skip_base_capture: workspace::read_setting("capture", "skip_base", false),
             stop: None,
             capture_started: None,
             jobs: Vec::new(),
@@ -2381,6 +2384,11 @@ impl App {
     fn start_capture(&mut self) {
         // Каждая запись — своя папка с датой и временем.
         let session = workspace::new_session();
+        // Тестовая запись сразу помечается: её данные не попадут в общую
+        // базу — ни при разборе после остановки, ни при пересборке.
+        if self.skip_base_capture {
+            let _ = db::set_marked_no_base(&session, true);
+        }
         let pcap = session.join(sessions::RAW_PCAP);
         let flag = Arc::new(AtomicBool::new(true));
         let stop = flag.clone();
@@ -2949,6 +2957,7 @@ impl App {
     }
 
     fn fill_chat_grid(&mut self) {
+        let start = chat::session_start(Path::new(&self.chat_path));
         let rows = if let Some(log) = &self.chat {
             let indices = self.chat_indices();
             log.rows_for(
@@ -2957,6 +2966,7 @@ impl App {
                 &self.chat_faces,
                 &self.chat_aliases,
                 self.chat_show_markup,
+                start,
             )
         } else {
             Vec::new()
@@ -2965,7 +2975,7 @@ impl App {
         self.chat_grid.set_rows(header, rows);
         self.chat_grid.set_hints(
             [
-                "чч:мм:сс.мсс — прошедшее время от первого распознанного пакета захвата; исходное значение в чат_весь.csv остаётся в секундах",
+                "дата и время сообщения по Москве (из времени старта записи и секунд пакета); в чат_весь.csv хранятся секунды",
                 "реплика игрока — с ником; короткая — без ника; системное — от сервера",
                 "поле channel из пакета; для 133 подтверждён как WorldChat",
                 "набор смайлов (emotion); он же <set:index> в тексте",
@@ -2983,6 +2993,7 @@ impl App {
     /// Экспорт того, что сейчас видно в ленте.
     /// `remember` — сохранить копию с меткой времени в общем списке разборов.
     fn export_chat(&mut self, path: &Path, remember: bool) {
+        let start = chat::session_start(Path::new(&self.chat_path));
         let rows = if let Some(log) = &self.chat {
             let indices = self.chat_indices();
             log.rows_for(
@@ -2991,6 +3002,7 @@ impl App {
                 &self.chat_faces,
                 &self.chat_aliases,
                 self.chat_show_markup,
+                start,
             )
         } else {
             return;
@@ -4460,6 +4472,7 @@ impl App {
         } else {
             self.out_dir.clone()
         };
+        let mut skip_base = self.skip_base_capture;
         egui::Frame::new()
             .fill(NAV)
             .corner_radius(R_CARD)
@@ -4520,9 +4533,26 @@ impl App {
                             .truncate(),
                         )
                         .on_hover_text(dir.clone());
+                        ui.add_space(4.0);
+                        ui.checkbox(
+                            &mut skip_base,
+                            RichText::new("не вносить в общую базу (тест)").small(),
+                        )
+                        .on_hover_text(
+                            "Данные этой записи не пополнят общую базу с официального \
+                             сервера. Отметку можно снять позже в «Сводке по записи».",
+                        );
                     });
                 });
             });
+        if skip_base != self.skip_base_capture {
+            self.skip_base_capture = skip_base;
+            let _ = workspace::write_setting("capture", "skip_base", skip_base);
+            // Если запись уже идёт — отметка ставится её папке сразу.
+            if self.stop.is_some() && !self.out_dir.is_empty() {
+                let _ = db::set_marked_no_base(Path::new(&self.out_dir), skip_base);
+            }
+        }
         ui.add_space(GAP);
     }
 
@@ -6733,6 +6763,26 @@ impl App {
                 }
             }
             ui.add_space(8.0);
+            // Тестовую запись можно исключить из общей базы: отметка лежит в
+            // папке записи и учитывается при любом разборе, включая пересборку.
+            let mut skip_base = db::marked_no_base(&session.dir);
+            if ui
+                .checkbox(&mut skip_base, "не вносить в общую базу")
+                .on_hover_text(
+                    "Тестовая запись (например, со своего сервера) не будет пополнять общую \
+                     базу — ни при автоматическом разборе, ни при пересборке.",
+                )
+                .changed()
+            {
+                match db::set_marked_no_base(&session.dir, skip_base) {
+                    Ok(()) => self.say(if skip_base {
+                        "запись помечена: в общую базу не вносится".to_string()
+                    } else {
+                        "отметка снята: запись снова пополняет общую базу".to_string()
+                    }),
+                    Err(e) => self.say(format!("не удалось изменить отметку: {}", e)),
+                }
+            }
             ui.horizontal(|ui| {
                 if ui.button("открыть папку записи").clicked() {
                     match actions::open_folder(&session.dir) {
@@ -9576,6 +9626,7 @@ impl App {
     /// Чат из готового отчёта `Разбор боя\чат_весь.csv`.
     /// Панель чата. Вызывается с универсальной страницы разборов.
     fn chat_panel(&mut self, ui: &mut egui::Ui) {
+        let chat_start = chat::session_start(Path::new(&self.chat_path));
         Self::card(ui, "Отчёт чата", |ui| {
             ui.label(
                 "Читается готовый CSV из `PWtool\\Разбор боя\\`. Время восстановлено по MPPC-блокам, точность — в пределах блока сжатия.",
@@ -9902,7 +9953,7 @@ impl App {
                             }
 
                             let row = ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new(chat::format_capture_time(&m.time)).color(ACCENT));
+                                ui.label(RichText::new(chat::format_time_msk(&m.time, chat_start)).color(ACCENT));
                                 ui.label(RichText::new("│").color(MUTED));
                                 ui.label(RichText::new(&label).color(MUTED));
                                 ui.label(RichText::new("│").color(MUTED));
@@ -9962,7 +10013,7 @@ impl App {
             if let Some(m) = self.chat.as_ref().and_then(|l| l.messages.get(i)) {
                 Self::card(ui, "Выбранное сообщение", |ui| {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(RichText::new(chat::format_capture_time(&m.time)).color(ACCENT));
+                        ui.label(RichText::new(chat::format_time_msk(&m.time, chat_start)).color(ACCENT));
                         ui.label(
                             RichText::new(chat::channel_label(&m.kind, &m.channel, &aliases))
                                 .color(MUTED),
@@ -11297,6 +11348,8 @@ impl App {
                     "другие показатели".into(),
                     "записей".into(),
                     "сопоставление ID".into(),
+                    "прошлые ники".into(),
+                    "прошлые классы".into(),
                 ];
                 let mut data = Vec::new();
                 let mut keys = Vec::new();
@@ -11315,6 +11368,7 @@ impl App {
                         .unwrap_or_else(|| character.clan.clone());
                     let guild_id = profile_latest(profile, &["Гильдия ID", "ID гильдии"])
                         .filter(|value| !value.is_empty())
+                        .or_else(|| character.guild_id.map(|id| id.to_string()))
                         .unwrap_or_default();
                     let level = profile_latest(profile, &["Уровень"])
                         .filter(|value| !value.is_empty())
@@ -11360,6 +11414,8 @@ impl App {
                         match_links.get(&character.id).map(match_link_text).unwrap_or_else(
                             || "только по составу записи".to_string(),
                         ),
+                        character.previous_nickname.clone(),
+                        character.previous_class.clone(),
                     ]);
                     keys.push(("character".into(), character.id.to_string()));
                 }
@@ -11565,7 +11621,7 @@ impl App {
                     "история названий".into(),
                     "участников".into(),
                     "рейтинг единства (последняя запись)".into(),
-                    "записей".into(),
+                    "иконка (кадр DDS)".into(),
                 ];
                 let data = map
                     .values()
@@ -11590,7 +11646,7 @@ impl App {
                                 .get(&g.id)
                                 .cloned()
                                 .unwrap_or_else(|| "—".into()),
-                            g.seen.to_string(),
+                            g.icon.clone(),
                         ]
                     })
                     .collect();
@@ -12490,8 +12546,8 @@ mod table_time_tests {
             vec!["8".into(), "".into()],
         ];
         format_entity_timestamps(Path::new("entities.csv"), &mut header, &mut rows);
-        assert_eq!(header[1], "Время (UTC)");
-        assert_eq!(rows[0][1], "2025-01-01 00:00:00 UTC");
+        assert_eq!(header[1], "Время (МСК)");
+        assert_eq!(rows[0][1], "01.01.2025 03:00:00");
         assert_eq!(rows[1][1], "");
 
         let mut other_header = vec!["Время".into()];
@@ -12511,7 +12567,7 @@ mod table_time_tests {
         };
         assert_eq!(
             observation_display_value(&observation),
-            "2025-01-01 00:00:00 UTC"
+            "01.01.2025 03:00:00"
         );
     }
 }

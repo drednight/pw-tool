@@ -269,7 +269,7 @@ pub fn check(s2c: &[u8]) -> Verdict {
     let session = scan
         .packets
         .iter()
-        .filter(|p| s2c.len() >= p.body + 4 && s2c[p.body..p.body + 4] == gnet::SESSION_MAGIC)
+        .filter(|p| s2c.len() >= p.body + 4 && gnet::is_session_magic(&s2c[p.body..]))
         .count();
     Verdict {
         total: s2c.len(),

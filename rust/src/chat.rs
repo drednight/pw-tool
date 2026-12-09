@@ -49,6 +49,30 @@ pub fn format_capture_time(value: &str) -> String {
     format!("{:02}:{:02}:{:02}.{:03}", hours, minutes, secs, ms)
 }
 
+/// Начало записи (МСК) по имени папки сессии.
+pub fn session_start(dir: &Path) -> Option<i64> {
+    let name = dir.file_name()?.to_str()?;
+    crate::sessions::parse_stamp(name)
+}
+
+/// Секунды от начала записи → дата и время по Москве.
+///
+/// Если в файле уже лежит дата (старые отчёты) или начала записи нет,
+/// значение возвращается как есть.
+pub fn format_time_msk(value: &str, start: Option<i64>) -> String {
+    let Ok(seconds) = value.trim().parse::<f64>() else {
+        return value.to_string();
+    };
+    let Some(start) = start else {
+        return format_capture_time(value);
+    };
+    if !seconds.is_finite() || seconds < 0.0 {
+        return value.to_string();
+    }
+    let unix = start + seconds.round() as i64;
+    crate::time::format_datetime(unix)
+}
+
 /// Заголовок старых отчётов, где «канал» на самом деле был набором смайлов.
 const LEGACY_HEADER: [&str; 7] = ["время", "тип", "канал", "id", "автор", "текст", "смещение"];
 
@@ -305,13 +329,14 @@ impl Log {
         faces: &[Face],
         aliases: &[Alias],
         show_markup: bool,
+        start: Option<i64>,
     ) -> Vec<Vec<String>> {
         indices
             .iter()
             .filter_map(|i| self.messages.get(*i))
             .map(|m| {
                 vec![
-                    format_capture_time(&m.time),
+                    format_time_msk(&m.time, start),
                     m.kind.clone(),
                     channel_label(&m.kind, &m.channel, aliases),
                     set_label(&m.emotion),

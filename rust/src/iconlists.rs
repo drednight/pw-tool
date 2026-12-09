@@ -58,6 +58,30 @@ pub fn categories() -> &'static [Category] {
         .as_slice()
 }
 
+/// Кадры атласа иконок гильдий для клана: имя кадра и место в сетке.
+///
+/// Имя кадра — `<вариант>_<ID клана>.dds`; вариант в трафике не приходит,
+/// поэтому перечисляются все кадры этого клана.
+pub fn guild_frames(clan: u32) -> String {
+    let Some(cat) = categories().iter().find(|c| c.key == "guild") else {
+        return String::new();
+    };
+    let suffix = format!("_{}.dds", clan);
+    let mut out = Vec::new();
+    for e in &cat.entries {
+        let compact: String = e.name.chars().filter(|c| !c.is_whitespace()).collect();
+        if compact.ends_with(&suffix) {
+            let row = e.index / cat.columns;
+            let col = e.index % cat.columns;
+            out.push(format!(
+                "{} (кадр {}: строка {}, столбец {})",
+                compact, e.index, row, col
+            ));
+        }
+    }
+    out.join("; ")
+}
+
 fn parse_category(key: &'static str, title: &'static str, source: &str) -> Option<Category> {
     let mut lines = source.lines();
     let tile = lines.next()?.trim().parse::<usize>().ok()?;

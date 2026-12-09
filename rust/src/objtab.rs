@@ -222,7 +222,7 @@ pub fn parse_object_scene(body: &[u8]) -> Option<Vec<Entry>> {
 ///     09 2c 79 81 | ID сессии | ...
 /// поэтому ID сессии лежит по смещению 4.
 pub fn session_id(body: &[u8]) -> Option<u32> {
-    if body.len() < 8 || body[0..4] != PROTOCOL_MARKER {
+    if body.len() < 8 || !gnet::is_session_magic(body) {
         return None;
     }
     Some(be32(&body[4..8]))

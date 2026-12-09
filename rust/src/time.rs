@@ -1,7 +1,6 @@
 // Время и даты: перевод unix-времени в локальное без внешних библиотек.
 // Основа — арифметика Хиннанта (days_from_civil / civil_from_days).
 
-use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Текущее время в секундах от 1970 года.
@@ -37,41 +36,14 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-#[cfg(windows)]
-fn local_wall_now() -> (i64, u32, u32, u32, u32, u32) {
-    use windows_sys::Win32::Foundation::SYSTEMTIME;
-    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
-    unsafe {
-        let mut t: SYSTEMTIME = std::mem::zeroed();
-        GetLocalTime(&mut t);
-        (
-            t.wYear as i64,
-            t.wMonth as u32,
-            t.wDay as u32,
-            t.wHour as u32,
-            t.wMinute as u32,
-            t.wSecond as u32,
-        )
-    }
-}
+/// Смещение московского времени от UTC в секундах (МСК = UTC+3, без перехода
+/// на летнее время). Приложение всегда показывает время по Москве, независимо
+/// от часового пояса системы.
+pub const MSK_OFFSET_SECONDS: i64 = 3 * 3600;
 
-/// Смещение локального времени от UTC в секундах (со знаком).
-#[cfg(windows)]
-fn compute_offset() -> i64 {
-    let (y, mo, d, h, mi, s) = local_wall_now();
-    let local = days_from_civil(y, mo, d) * 86400 + (h as i64) * 3600 + (mi as i64) * 60 + s as i64;
-    local - now_unix()
-}
-
-#[cfg(not(windows))]
-fn compute_offset() -> i64 {
-    0
-}
-
-/// Смещение локального времени от UTC в секундах. Считается один раз.
+/// Смещение времени показа от UTC в секундах. Всегда МСК.
 pub fn utc_offset_seconds() -> i64 {
-    static OFFSET: OnceLock<i64> = OnceLock::new();
-    *OFFSET.get_or_init(compute_offset)
+    MSK_OFFSET_SECONDS
 }
 
 /// Разбить unix-время на локальные (год, месяц, день, час, минута, секунда).

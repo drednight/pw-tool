@@ -78,6 +78,8 @@ pub struct Character {
     pub class: String,
     /// Название клана (гильдии), если удалось определить.
     pub clan: String,
+    /// ID клана, если известен (из 4817 или по мастеру гильдии).
+    pub guild_id: Option<u32>,
     /// Уровень.
     pub level: String,
     /// Должность в клане.
@@ -86,19 +88,50 @@ pub struct Character {
     pub merit: String,
     /// Сколько записей подтвердили этого персонажа.
     pub seen: usize,
+    /// Прошлые ники через `; `, если в новых записях ник изменился.
+    pub previous_nickname: String,
+    /// Прошлые классы через `; `, если в новых записях класс изменился.
+    pub previous_class: String,
 }
 
 impl Character {
+    /// Запомнить прежнее значение в истории через `; ` без повторов.
+    fn remember(history: &mut String, value: &str) {
+        let value = value.trim();
+        if value.is_empty() {
+            return;
+        }
+        if history.split(';').any(|x| x.trim() == value) {
+            return;
+        }
+        if !history.is_empty() {
+            history.push_str("; ");
+        }
+        history.push_str(value);
+    }
+
     /// Новое значение лучше старого, если оно не пустое.
+    ///
+    /// Если ник или класс меняется на другой, прежнее значение уходит в
+    /// историю: `previous_nickname` / `previous_class`.
     fn take(&mut self, other: &Character) {
         if !other.nickname.is_empty() {
+            if !self.nickname.is_empty() && self.nickname != other.nickname {
+                Self::remember(&mut self.previous_nickname, &self.nickname);
+            }
             self.nickname = other.nickname.clone();
         }
         if !other.class.is_empty() {
+            if !self.class.is_empty() && self.class != other.class {
+                Self::remember(&mut self.previous_class, &self.class);
+            }
             self.class = other.class.clone();
         }
         if !other.clan.is_empty() {
             self.clan = other.clan.clone();
+        }
+        if other.guild_id.is_some() {
+            self.guild_id = other.guild_id;
         }
         if !other.level.is_empty() {
             self.level = other.level.clone();
@@ -108,6 +141,13 @@ impl Character {
         }
         if !other.merit.is_empty() {
             self.merit = other.merit.clone();
+        }
+        // История, пришедшая из базы, тоже сохраняется.
+        for value in other.previous_nickname.split(';') {
+            Self::remember(&mut self.previous_nickname, value);
+        }
+        for value in other.previous_class.split(';') {
+            Self::remember(&mut self.previous_class, value);
         }
     }
 }
@@ -378,10 +418,13 @@ impl Characters {
                     nickname: get(Some(c_nick)),
                     class: get(c_class),
                     clan: get(c_clan),
+                    guild_id: None,
                     level: get(c_level),
                     post: get(c_post),
                     merit: get(c_merit),
                     seen,
+                    previous_nickname: String::new(),
+                    previous_class: String::new(),
                 },
             );
         }
@@ -462,7 +505,8 @@ pub struct Guild {
     pub id: u32,
     pub name: String,
     pub members: String,
-    pub seen: usize,
+    /// Кадры иконки клана в атласе: `3_1613.dds (кадр 12078: строка 47, столбец 46)`.
+    pub icon: String,
 }
 
 /// Дерево гильдий.
@@ -483,7 +527,7 @@ impl Guilds {
             return book;
         };
         let c_members = col("Участников");
-        let c_seen = col("Записей");
+        let c_icon = col("Иконка");
         for row in rows {
             let get = |i: Option<usize>| -> String {
                 i.and_then(|i| row.get(i))
@@ -502,7 +546,7 @@ impl Guilds {
                     id,
                     name: get(Some(c_name)),
                     members: get(c_members),
-                    seen: get(c_seen).parse::<usize>().unwrap_or(0),
+                    icon: get(c_icon),
                 },
             );
         }
@@ -511,7 +555,7 @@ impl Guilds {
 
     /// Записать базу в файл.
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        let header: Vec<String> = ["id", "Название", "Участников", "Записей"]
+        let header: Vec<String> = ["id", "Название", "Участников", "Иконка"]
             .iter()
             .map(|s| s.to_string())
             .collect();
@@ -523,7 +567,7 @@ impl Guilds {
                     g.id.to_string(),
                     g.name.clone(),
                     g.members.clone(),
-                    g.seen.to_string(),
+                    g.icon.clone(),
                 ]
             })
             .collect();
@@ -540,12 +584,13 @@ impl Guilds {
                 if !g.members.is_empty() {
                     old.members = g.members.clone();
                 }
-                old.seen += 1;
+                if !g.icon.is_empty() {
+                    old.icon = g.icon.clone();
+                }
                 false
             }
             None => {
-                let mut first = g.clone();
-                first.seen = 1;
+                let first = g.clone();
                 self.by_id.insert(g.id, first);
                 true
             }
@@ -715,11 +760,20 @@ pub struct Merge {
     pub total_observations: usize,
     /// Запись уже была поглощена ранее — ничего не изменилось.
     pub skipped: bool,
+    /// Запись помечена «не вносить в общую базу» — пропущена намеренно.
+    pub excluded: bool,
 }
 
 impl Merge {
     /// Короткая строка для журнала.
     pub fn summary(&self) -> String {
+        if self.excluded {
+            return format!(
+                "база: запись помечена «не вносить» — пропущена ({} персонажей, {} гильдий, \
+                 {} фактов, {} наблюдений)",
+                self.total_characters, self.total_guilds, self.total_facts, self.total_observations
+            );
+        }
         if self.skipped {
             return format!(
                 "база: запись уже учтена ({} персонажей, {} гильдий, {} фактов, {} наблюдений)",
@@ -885,7 +939,7 @@ impl Database {
 /// Взять персонажей из таблицы `clan.csv` записи.
 ///
 /// Колонки таблицы: id, Никнейм, Титул, Уровень, Класс, Должность, Доблесть.
-pub fn characters_from_clan(path: &Path, clan: &str) -> Vec<Character> {
+pub fn characters_from_clan(path: &Path, clan: &str, guild_id: Option<u32>) -> Vec<Character> {
     let mut out = Vec::new();
     let Ok((header, rows)) = read_csv(path) else {
         return out;
@@ -921,10 +975,63 @@ pub fn characters_from_clan(path: &Path, clan: &str) -> Vec<Character> {
             } else {
                 get(c_clan)
             },
+            guild_id,
             level: get(c_level),
             post: get(c_post),
             merit: get(c_merit),
             seen: 0,
+            previous_nickname: String::new(),
+            previous_class: String::new(),
+        });
+    }
+    out
+}
+
+/// Взять связку «персонаж → клан» из таблицы `role_faction.csv` (пакет 4817).
+///
+/// Здесь есть и ID клана, и класс, и должность — это самый полный источник
+/// сведений о встреченном персонаже.
+pub fn role_faction_data(path: &Path, excluded: &BTreeSet<u32>) -> Vec<Character> {
+    let mut out = Vec::new();
+    let Ok((header, rows)) = read_csv(path) else {
+        return out;
+    };
+    let col = |name: &str| header.iter().position(|h| h.trim() == name);
+    let (Some(c_id), Some(c_nick), Some(c_clan)) = (col("id"), col("Никнейм"), col("Клан"))
+    else {
+        return out;
+    };
+    let c_class = col("Класс");
+    let c_post = col("Должность");
+    for row in rows {
+        let get = |i: Option<usize>| -> String {
+            i.and_then(|i| row.get(i))
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default()
+        };
+        let Ok(id) = get(Some(c_id)).parse::<u32>() else {
+            continue;
+        };
+        let nickname = get(Some(c_nick));
+        if id == 0 || nickname.is_empty() || excluded.contains(&id) {
+            continue;
+        }
+        let guild_id = get(Some(c_clan))
+            .parse::<u32>()
+            .ok()
+            .filter(|id| *id > 0);
+        out.push(Character {
+            id,
+            nickname,
+            class: get(c_class),
+            clan: String::new(),
+            guild_id,
+            level: String::new(),
+            post: get(c_post),
+            merit: String::new(),
+            seen: 0,
+            previous_nickname: String::new(),
+            previous_class: String::new(),
         });
     }
     out
@@ -960,7 +1067,7 @@ pub fn guilds_from_table(path: &Path) -> Vec<Guild> {
             id,
             name,
             members: get(c_members),
-            seen: 0,
+            icon: String::new(),
         });
     }
     out
@@ -1998,6 +2105,30 @@ pub fn absorb_into(
     absorb_inner(dir, a, base, false)
 }
 
+/// Имя файла-отметки «не вносить эту запись в общую базу».
+pub const NO_BASE_FILE: &str = "не_в_базу.txt";
+
+/// Запись помечена как «не вносить в общую базу»?
+///
+/// Отметка нужна для тестовых записей (например, со своего сервера): они не
+/// должны смешиваться с базой, собранной с официального сервера.
+pub fn marked_no_base(dir: &Path) -> bool {
+    dir.join(NO_BASE_FILE).is_file()
+}
+
+/// Поставить или снять отметку «не вносить в общую базу».
+pub fn set_marked_no_base(dir: &Path, skip: bool) -> std::io::Result<()> {
+    let path = dir.join(NO_BASE_FILE);
+    if skip {
+        if !path.is_file() {
+            fs::write(&path, "Тестовая запись: не вносить в общую базу.\n")?;
+        }
+    } else if path.is_file() {
+        fs::remove_file(&path)?;
+    }
+    Ok(())
+}
+
 /// Поглотить запись; `force` игнорирует отметку «уже поглощена».
 ///
 /// Пересборка базы проходит с `force = true`: она строит базу заново, и
@@ -2008,6 +2139,24 @@ fn absorb_inner(
     base: &Path,
     force: bool,
 ) -> Result<Merge, String> {
+    // Отметка «не вносить» сильнее `force`: тестовая запись не попадает в
+    // базу ни при обычном разборе, ни при полной пересборке.
+    if marked_no_base(dir) {
+        let db = Database::load_from(base);
+        let (tc, tg, tf, to) = crate::base::Base::open(base)
+            .and_then(|b| b.counts())
+            .map(|(c, g, f, o, _)| (c, g, f, o))
+            .unwrap_or((db.characters.len(), db.guilds.len(), db.facts.len(), 0));
+        return Ok(Merge {
+            total_characters: tc,
+            total_guilds: tg,
+            total_facts: tf,
+            total_observations: to,
+            skipped: true,
+            excluded: true,
+            ..Merge::default()
+        });
+    }
     let mut db = Database::load_from(base);
     let store = crate::base::Base::open(base)?;
     let excluded = store.excluded_character_ids()?;
@@ -2055,6 +2204,7 @@ fn absorb_inner(
                 total_facts: tf,
                 total_observations: to,
                 skipped: true,
+                excluded: false,
             });
         }
     }
@@ -2074,7 +2224,11 @@ fn absorb_inner(
     let mut observations: Vec<crate::base::Observation> = Vec::new();
     let guild_paths: Vec<PathBuf> = tables
         .iter()
-        .map(|table| table.join("guilds.csv"))
+        .flat_map(|table| {
+            ["guilds.csv", "guilds_local.csv"]
+                .iter()
+                .map(move |name| table.join(name))
+        })
         .filter(|path| path.is_file())
         .collect();
     // Состав клана этой записи: он решает, кому принадлежит сущность из
@@ -2082,7 +2236,14 @@ fn absorb_inner(
     let mut session_roster: Option<SessionRoster> = None;
     let empty_roster = SessionRoster::default();
     let mut entity_links: Vec<EntityLink> = Vec::new();
-    for name in ["clan", "guilds", "entities", "classes"] {
+    for name in [
+        "clan",
+        "guilds",
+        "guilds_local",
+        "entities",
+        "classes",
+        "role_faction",
+    ] {
         // Что выбрано для раздела: таблица с происхождением, её наблюдения,
         // её состав и её связи «сущность → персонаж».
         let mut chosen: Option<(
@@ -2099,7 +2260,7 @@ fn absorb_inner(
             }
             let (obs, roster_now, links) = if name == "clan" {
                 let (inferred_clan, inferred_guild) = inferred_clan(&csv, &guild_paths);
-                let roster = characters_from_clan(&csv, &inferred_clan);
+                let roster = characters_from_clan(&csv, &inferred_clan, inferred_guild);
                 let has_clan_column = read_csv(&csv)
                     .ok()
                     .map(|(header, _)| header.iter().any(|h| h.trim() == "Клан"))
@@ -2145,12 +2306,18 @@ fn absorb_inner(
                     }
                 }
                 (observations, Some(SessionRoster::from_clan(&csv)), Vec::new())
-            } else if name == "guilds" {
+            } else if name == "guilds" || name == "guilds_local" {
                 for g in guilds_from_table(&csv) {
                     db.guilds.add(&g);
                 }
-                let prov = Provenance::load(&t.join("guilds.provenance"));
+                let prov = Provenance::load(&t.join(format!("{}.provenance", name)));
                 (guild_observations(&csv, prov.as_ref(), "s2c"), None, Vec::new())
+            } else if name == "role_faction" {
+                // 4817: персонаж, его класс, должность и ID клана.
+                for character in role_faction_data(&csv, &excluded) {
+                    db.characters.add(&character);
+                }
+                (Vec::new(), None, Vec::new())
             } else if name == "classes" {
                 // Класс из пакета 108: точнее состава клана, поэтому пишется
                 // отдельными наблюдениями с происхождением.
@@ -2182,6 +2349,19 @@ fn absorb_inner(
                 session_roster = Some(roster);
             }
             entity_links.extend(links);
+        }
+    }
+    // Названия кланов: у персонажей из 4817 есть только ID клана.
+    for character in db.characters.by_id.values_mut() {
+        if !character.clan.is_empty() {
+            continue;
+        }
+        if let Some(guild_id) = character.guild_id {
+            if let Some(guild) = db.guilds.by_id.get(&guild_id) {
+                if !guild.name.is_empty() {
+                    character.clan = guild.name.clone();
+                }
+            }
         }
     }
     observations.extend(chat_author_observations(
@@ -2222,6 +2402,7 @@ fn absorb_inner(
         total_facts: db.facts.len(),
         total_observations: observations.len(),
         skipped: false,
+        excluded: false,
     };
     db.save_to(base)?;
     // Запоминаем запись, чтобы повторный разбор её не поглощал снова.
@@ -2481,6 +2662,7 @@ pub fn rebuild_from_dirs(
         total_facts: 0,
         total_observations: 0,
         skipped: false,
+        excluded: false,
     };
     for dir in dirs {
         count += 1;
@@ -2503,6 +2685,7 @@ pub fn rebuild_from_dirs(
         total_facts: db.facts.len(),
         total_observations: total_obs,
         skipped: false,
+        excluded: false,
     };
     db.save_to(base)?;
     // Полная пересборка: список поглощённых записей тоже пересобирается,
@@ -2861,17 +3044,17 @@ mod tests {
             id: 5,
             name: "Order".into(),
             members: "200".into(),
-            seen: 0
+            icon: "3_5.dds".into()
         }));
         assert!(!g.add(&Guild {
             id: 5,
             name: "Order".into(),
             members: "201".into(),
-            seen: 0
+            icon: String::new()
         }));
         assert_eq!(g.len(), 1);
         assert_eq!(g.by_id.get(&5).unwrap().members, "201");
-        assert_eq!(g.by_id.get(&5).unwrap().seen, 2);
+        assert_eq!(g.by_id.get(&5).unwrap().icon, "3_5.dds");
     }
 
     #[test]
@@ -2913,7 +3096,7 @@ mod tests {
             ],
         )
         .unwrap();
-        let list = characters_from_clan(&path, "Клан");
+        let list = characters_from_clan(&path, "Клан", None);
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].nickname, "Вася");
         assert_eq!(list[0].clan, "Клан");
@@ -3504,6 +3687,30 @@ mod tests {
         assert!(m2.skipped);
         assert_eq!(m2.new_characters, 0);
         assert_eq!(m2.total_characters, 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Запись с отметкой «не вносить в базу» не поглощается даже при пересборке.
+    #[test]
+    fn marked_recording_never_enters_base() {
+        let root = std::env::temp_dir().join(format!("pwtool_db_nobase_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let rec = root.join("запись");
+        let base = root.join("база");
+        fs::create_dir_all(&rec).unwrap();
+        fs::create_dir_all(&base).unwrap();
+        fs::write(rec.join("s2c.bin"), "поток".as_bytes()).unwrap();
+        assert!(!marked_no_base(&rec));
+        set_marked_no_base(&rec, true).unwrap();
+        assert!(marked_no_base(&rec));
+        let m = absorb_into(&rec, None, &base).unwrap();
+        assert!(m.excluded, "отметка должна исключать запись");
+        assert_eq!(m.new_characters, 0);
+        // Снятая отметка возвращает обычное поведение.
+        set_marked_no_base(&rec, false).unwrap();
+        assert!(!marked_no_base(&rec));
+        let m2 = absorb_into(&rec, None, &base).unwrap();
+        assert!(!m2.excluded);
         let _ = fs::remove_dir_all(&root);
     }
 

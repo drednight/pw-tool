@@ -287,7 +287,7 @@ pub fn parse(kind: u32, body: &[u8], session: Option<u32>) -> Option<Content> {
             }
         }
         6314 => {
-            if body == PROTOCOL_MARKER {
+            if crate::gnet::is_session_magic(body) {
                 Some(Content::ProtocolMarker)
             } else {
                 None

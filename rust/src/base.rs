@@ -33,7 +33,7 @@ use crate::sqlite::{Conn, Value};
 /// Имя файла базы в папке базы.
 pub const DB_FILE: &str = "pwtool.db";
 /// Текущая версия схемы.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// Строка каталога названий умений с уровнем достоверности и источником.
 #[derive(Clone, Debug)]
@@ -202,10 +202,50 @@ impl Base {
         let conn = Conn::open(&path)?;
         let base = Base { conn, path };
         base.ensure_schema()?;
+        base.backfill_guild_icons()?;
+        base.backfill_guild_ids()?;
         if !existed {
             base.migrate_legacy(dir)?;
         }
         Ok(base)
+    }
+
+    /// Заполнить иконки гильдий, у которых их ещё нет (в том числе после миграции).
+    fn backfill_guild_icons(&self) -> Result<(), String> {
+        let rows = self
+            .conn
+            .query("select id from guilds where trim(icon) = ''", &[])?;
+        for row in rows {
+            let Some(id) = row[0].as_i64().filter(|v| *v > 0) else {
+                continue;
+            };
+            let icon = crate::iconlists::guild_frames(id as u32);
+            if icon.is_empty() {
+                continue;
+            }
+            self.conn.query(
+                "update guilds set icon = ? where id = ?",
+                &[Value::Text(icon), Value::Int(id)],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Заполнить ID гильдии там, где известно только название и оно однозначно.
+    fn backfill_guild_ids(&self) -> Result<(), String> {
+        for table in ["characters", "clan"] {
+            self.conn.exec(&format!(
+                "update {table}
+                 set guild_id = (
+                    select g.id from guilds g where g.name = {table}.guild_name
+                 )
+                 where (guild_id is null or guild_id = 0)
+                   and guild_name <> ''
+                   and (select count(*) from guilds g where g.name = {table}.guild_name) = 1",
+                table = table
+            ))?;
+        }
+        Ok(())
     }
 
     /// Путь к файлу базы.
@@ -213,8 +253,82 @@ impl Base {
         &self.path
     }
 
+    /// Перевести старую схему на новую без потери данных.
+    ///
+    /// Раньше `characters` означала участников клана. Теперь это `clan`,
+    /// а `characters` — все встреченные персонажи. У гильдий вместо счётчика
+    /// `seen` хранятся кадры иконки.
+    fn migrate_schema(&self) -> Result<(), String> {
+        let names = self.table_names()?;
+        let has = |n: &str| names.iter().any(|x| x == n);
+        if has("characters") && self.column_exists("characters", "clan") {
+            self.conn.exec(
+                "create table clan_new (
+                    id integer primary key,
+                    nickname text not null default '',
+                    class text not null default '',
+                    guild_id integer,
+                    guild_name text not null default '',
+                    level text not null default '',
+                    post text not null default '',
+                    merit text not null default ''
+                 );
+                 insert into clan_new(id, nickname, class, guild_id, guild_name, level, post, merit)
+                    select id, nickname, class, null, clan, level, post, merit from characters;
+                 drop table characters;
+                 alter table clan_new rename to clan;",
+            )?;
+            self.conn.exec(
+                "create table if not exists characters (
+                    id integer primary key,
+                    nickname text not null default '',
+                    class text not null default '',
+                    guild_id integer,
+                    guild_name text not null default '',
+                    previous_nickname text not null default '',
+                    previous_class text not null default '',
+                    seen integer not null default 0
+                 );
+                 insert or ignore into characters(
+                    id, nickname, class, guild_id, guild_name,
+                    previous_nickname, previous_class, seen)
+                    select id, nickname, class, guild_id, guild_name, '', '', 0 from clan;",
+            )?;
+        }
+        if has("guilds") && self.column_exists("guilds", "seen") {
+            self.conn.exec(
+                "create table guilds_new (
+                    id integer primary key,
+                    name text not null default '',
+                    members text not null default '',
+                    icon text not null default ''
+                 );
+                 insert into guilds_new(id, name, members, icon)
+                    select id, name, members, '' from guilds;
+                 drop table guilds;
+                 alter table guilds_new rename to guilds;",
+            )?;
+        }
+        Ok(())
+    }
+
+    fn table_names(&self) -> Result<Vec<String>, String> {
+        let rows = self
+            .conn
+            .query("select name from sqlite_master where type = 'table'", &[])?;
+        Ok(rows.into_iter().map(|r| r[0].as_text()).collect())
+    }
+
+    fn column_exists(&self, table: &str, column: &str) -> bool {
+        self.conn
+            .query(&format!("pragma table_info({})", table), &[])
+            .map(|rows| rows.iter().any(|r| r[1].as_text() == column))
+            .unwrap_or(false)
+    }
+
     /// Создать таблицы, если их ещё нет, и обновить версию схемы.
     fn ensure_schema(&self) -> Result<(), String> {
+        self.migrate_schema()?;
         self.conn.exec(
             "create table if not exists meta (
                 key text primary key,
@@ -227,14 +341,24 @@ impl Base {
                 name text not null default '',
                 absorbed_at text not null default ''
              );
+             create table if not exists clan (
+                id integer primary key,
+                nickname text not null default '',
+                class text not null default '',
+                guild_id integer,
+                guild_name text not null default '',
+                level text not null default '',
+                post text not null default '',
+                merit text not null default ''
+             );
              create table if not exists characters (
                 id integer primary key,
                 nickname text not null default '',
                 class text not null default '',
-                clan text not null default '',
-                level text not null default '',
-                post text not null default '',
-                merit text not null default '',
+                guild_id integer,
+                guild_name text not null default '',
+                previous_nickname text not null default '',
+                previous_class text not null default '',
                 seen integer not null default 0
              );
              create table if not exists excluded_characters (
@@ -245,7 +369,7 @@ impl Base {
                 id integer primary key,
                 name text not null default '',
                 members text not null default '',
-                seen integer not null default 0
+                icon text not null default ''
              );
              create table if not exists facts (
                 kind text not null,
@@ -476,7 +600,8 @@ impl Base {
                  delete from sessions;
                  delete from facts;
                  delete from guilds;
-                 delete from characters",
+                 delete from characters;
+                 delete from clan",
             )?;
             Ok(())
         })();
@@ -697,20 +822,20 @@ impl Base {
              from main.characters a join incoming.characters b on b.id = a.id
              where a.class <> '' and b.class <> '' and a.class <> b.class
              union all
-             select cast(a.id as text), 'Клан', a.clan, b.clan
+             select cast(a.id as text), 'Клан', a.guild_name, b.guild_name
              from main.characters a join incoming.characters b on b.id = a.id
-             where a.clan <> '' and b.clan <> '' and a.clan <> b.clan
+             where a.guild_name <> '' and b.guild_name <> '' and a.guild_name <> b.guild_name
              union all
              select cast(a.id as text), 'Уровень', a.level, b.level
-             from main.characters a join incoming.characters b on b.id = a.id
+             from main.clan a join incoming.clan b on b.id = a.id
              where a.level <> '' and b.level <> '' and a.level <> b.level
              union all
              select cast(a.id as text), 'Должность', a.post, b.post
-             from main.characters a join incoming.characters b on b.id = a.id
+             from main.clan a join incoming.clan b on b.id = a.id
              where a.post <> '' and b.post <> '' and a.post <> b.post
              union all
              select cast(a.id as text), 'Доблесть', a.merit, b.merit
-             from main.characters a join incoming.characters b on b.id = a.id
+             from main.clan a join incoming.clan b on b.id = a.id
              where a.merit <> '' and b.merit <> '' and a.merit <> b.merit",
             &[],
         )?;
@@ -795,8 +920,10 @@ impl Base {
         )?;
         self.conn.query(
             "insert or ignore into main.characters(
-                id, nickname, class, clan, level, post, merit, seen)
-             select c.id, c.nickname, c.class, c.clan, c.level, c.post, c.merit, c.seen
+                id, nickname, class, guild_id, guild_name,
+                previous_nickname, previous_class, seen)
+             select c.id, c.nickname, c.class, c.guild_id, c.guild_name,
+                    c.previous_nickname, c.previous_class, c.seen
              from incoming.characters c
              where not exists (
                  select 1 from main.excluded_characters e where e.id = c.id
@@ -811,18 +938,18 @@ impl Base {
                  class = case when class = '' then (
                      select s.class from incoming.characters s where s.id = main.characters.id
                  ) else class end,
-                 clan = case when clan = '' then (
-                     select s.clan from incoming.characters s where s.id = main.characters.id
-                 ) else clan end,
-                 level = case when level = '' then (
-                     select s.level from incoming.characters s where s.id = main.characters.id
-                 ) else level end,
-                 post = case when post = '' then (
-                     select s.post from incoming.characters s where s.id = main.characters.id
-                 ) else post end,
-                 merit = case when merit = '' then (
-                     select s.merit from incoming.characters s where s.id = main.characters.id
-                 ) else merit end,
+                 guild_id = case when guild_id is null or guild_id = 0 then (
+                     select s.guild_id from incoming.characters s where s.id = main.characters.id
+                 ) else guild_id end,
+                 guild_name = case when guild_name = '' then (
+                     select s.guild_name from incoming.characters s where s.id = main.characters.id
+                 ) else guild_name end,
+                 previous_nickname = case when previous_nickname = '' then (
+                     select s.previous_nickname from incoming.characters s where s.id = main.characters.id
+                 ) else previous_nickname end,
+                 previous_class = case when previous_class = '' then (
+                     select s.previous_class from incoming.characters s where s.id = main.characters.id
+                 ) else previous_class end,
                  seen = max(seen, (
                      select s.seen from incoming.characters s where s.id = main.characters.id
                  ))
@@ -831,8 +958,45 @@ impl Base {
             &[],
         )?;
         self.conn.query(
-            "insert or ignore into main.guilds(id, name, members, seen)
-             select id, name, members, seen from incoming.guilds",
+            "insert or ignore into main.clan(
+                id, nickname, class, guild_id, guild_name, level, post, merit)
+             select id, nickname, class, guild_id, guild_name, level, post, merit
+             from incoming.clan
+             where not exists (
+                 select 1 from main.excluded_characters e where e.id = incoming.clan.id
+             )",
+            &[],
+        )?;
+        self.conn.query(
+            "update main.clan
+             set nickname = case when nickname = '' then (
+                     select s.nickname from incoming.clan s where s.id = main.clan.id
+                 ) else nickname end,
+                 class = case when class = '' then (
+                     select s.class from incoming.clan s where s.id = main.clan.id
+                 ) else class end,
+                 guild_id = case when guild_id is null or guild_id = 0 then (
+                     select s.guild_id from incoming.clan s where s.id = main.clan.id
+                 ) else guild_id end,
+                 guild_name = case when guild_name = '' then (
+                     select s.guild_name from incoming.clan s where s.id = main.clan.id
+                 ) else guild_name end,
+                 level = case when level = '' then (
+                     select s.level from incoming.clan s where s.id = main.clan.id
+                 ) else level end,
+                 post = case when post = '' then (
+                     select s.post from incoming.clan s where s.id = main.clan.id
+                 ) else post end,
+                 merit = case when merit = '' then (
+                     select s.merit from incoming.clan s where s.id = main.clan.id
+                 ) else merit end
+             where id in (select id from incoming.clan)
+               and id not in (select id from main.excluded_characters)",
+            &[],
+        )?;
+        self.conn.query(
+            "insert or ignore into main.guilds(id, name, members, icon)
+             select id, name, members, icon from incoming.guilds",
             &[],
         )?;
         self.conn.query(
@@ -843,9 +1007,9 @@ impl Base {
                  members = case when members = '' then (
                      select s.members from incoming.guilds s where s.id = main.guilds.id
                  ) else members end,
-                 seen = max(seen, (
-                     select s.seen from incoming.guilds s where s.id = main.guilds.id
-                 ))
+                 icon = case when icon = '' then (
+                     select s.icon from incoming.guilds s where s.id = main.guilds.id
+                 ) else icon end
              where id in (select id from incoming.guilds)",
             &[],
         )?;
@@ -1245,16 +1409,13 @@ impl Base {
                and entity_key in (select cast(id as text) from main.excluded_characters);
              delete from main.characters
              where id in (select id from main.excluded_characters);
+             delete from main.clan
+             where id in (select id from main.excluded_characters);
              update main.characters
              set seen = max(seen, (
                 select count(distinct o.session_id) from main.observations o
                 where o.entity = 'character' and o.entity_key = cast(main.characters.id as text)
                   and o.field = 'Никнейм'
-             ));
-             update main.guilds
-             set seen = max(seen, (
-                select count(distinct o.session_id) from main.observations o
-                where o.entity = 'guild' and o.entity_key = cast(main.guilds.id as text)
              ))",
         )?;
 
@@ -1301,8 +1462,47 @@ impl Base {
     /// Прочитать всех персонажей.
     pub fn characters(&self) -> Result<BTreeMap<u32, crate::db::Character>, String> {
         let rows = self.conn.query(
-            "select id, nickname, class, clan, level, post, merit, seen
-             from characters
+            "select c.id, c.nickname, c.class, c.guild_id, c.guild_name,
+                    c.previous_nickname, c.previous_class, c.seen,
+                    coalesce(m.level, ''), coalesce(m.post, ''), coalesce(m.merit, '')
+             from characters c
+             left join clan m on m.id = c.id
+             where c.id not in (select id from excluded_characters)
+             order by c.id",
+            &[],
+        )?;
+        let mut out = BTreeMap::new();
+        for r in rows {
+            let id = r[0].as_i64().unwrap_or(0);
+            if id <= 0 {
+                continue;
+            }
+            let id = id as u32;
+            out.insert(
+                id,
+                crate::db::Character {
+                    id,
+                    nickname: r[1].as_text(),
+                    class: r[2].as_text(),
+                    clan: r[4].as_text(),
+                    guild_id: r[3].as_i64().filter(|v| *v > 0).map(|v| v as u32),
+                    level: r[8].as_text(),
+                    post: r[9].as_text(),
+                    merit: r[10].as_text(),
+                    seen: r[7].as_i64().unwrap_or(0).max(0) as usize,
+                    previous_nickname: r[5].as_text(),
+                    previous_class: r[6].as_text(),
+                },
+            );
+        }
+        Ok(out)
+    }
+
+    /// Прочитать участников клана (таблица `clan`).
+    pub fn clan_members(&self) -> Result<BTreeMap<u32, crate::db::Character>, String> {
+        let rows = self.conn.query(
+            "select id, nickname, class, guild_id, guild_name, level, post, merit
+             from clan
              where id not in (select id from excluded_characters)
              order by id",
             &[],
@@ -1320,11 +1520,14 @@ impl Base {
                     id,
                     nickname: r[1].as_text(),
                     class: r[2].as_text(),
-                    clan: r[3].as_text(),
-                    level: r[4].as_text(),
-                    post: r[5].as_text(),
-                    merit: r[6].as_text(),
-                    seen: r[7].as_i64().unwrap_or(0).max(0) as usize,
+                    clan: r[4].as_text(),
+                    guild_id: r[3].as_i64().filter(|v| *v > 0).map(|v| v as u32),
+                    level: r[5].as_text(),
+                    post: r[6].as_text(),
+                    merit: r[7].as_text(),
+                    seen: 0,
+                    previous_nickname: String::new(),
+                    previous_class: String::new(),
                 },
             );
         }
@@ -1670,30 +1873,66 @@ impl Base {
             .collect())
     }
 
-    /// Записать персонажей (заменяет содержимое таблицы).
+    /// Записать персонажей (заменяет содержимое таблиц `characters` и `clan`).
     pub fn save_characters(&self, map: &BTreeMap<u32, crate::db::Character>) -> Result<(), String> {
         let excluded = self.excluded_character_ids()?;
-        self.conn.exec("delete from characters")?;
-        for c in map.values() {
-            if excluded.contains(&c.id) {
-                continue;
+        self.conn.begin()?;
+        let result = (|| -> Result<(), String> {
+            self.conn.exec("delete from characters; delete from clan")?;
+            for c in map.values() {
+                if excluded.contains(&c.id) {
+                    continue;
+                }
+                self.conn.query(
+                    "insert into characters(
+                        id, nickname, class, guild_id, guild_name,
+                        previous_nickname, previous_class, seen)
+                     values(?, ?, ?, ?, ?, ?, ?, ?)",
+                    &[
+                        Value::Int(c.id as i64),
+                        Value::Text(c.nickname.clone()),
+                        Value::Text(c.class.clone()),
+                        c.guild_id
+                            .map(|id| Value::Int(id as i64))
+                            .unwrap_or(Value::Null),
+                        Value::Text(c.clan.clone()),
+                        Value::Text(c.previous_nickname.clone()),
+                        Value::Text(c.previous_class.clone()),
+                        Value::Int(c.seen as i64),
+                    ],
+                )?;
+                // Участник клана — тот, у кого есть клановые поля из 4503.
+                let member =
+                    !c.post.is_empty() || !c.level.is_empty() || !c.merit.is_empty();
+                if member {
+                    self.conn.query(
+                        "insert into clan(
+                            id, nickname, class, guild_id, guild_name, level, post, merit)
+                         values(?, ?, ?, ?, ?, ?, ?, ?)",
+                        &[
+                            Value::Int(c.id as i64),
+                            Value::Text(c.nickname.clone()),
+                            Value::Text(c.class.clone()),
+                            c.guild_id
+                                .map(|id| Value::Int(id as i64))
+                                .unwrap_or(Value::Null),
+                            Value::Text(c.clan.clone()),
+                            Value::Text(c.level.clone()),
+                            Value::Text(c.post.clone()),
+                            Value::Text(c.merit.clone()),
+                        ],
+                    )?;
+                }
             }
-            self.conn.query(
-                "insert into characters(id, nickname, class, clan, level, post, merit, seen)
-                 values(?, ?, ?, ?, ?, ?, ?, ?)",
-                &[
-                    Value::Int(c.id as i64),
-                    Value::Text(c.nickname.clone()),
-                    Value::Text(c.class.clone()),
-                    Value::Text(c.clan.clone()),
-                    Value::Text(c.level.clone()),
-                    Value::Text(c.post.clone()),
-                    Value::Text(c.merit.clone()),
-                    Value::Int(c.seen as i64),
-                ],
-            )?;
+            Ok(())
+        })();
+        match result {
+            Ok(()) => self.conn.commit(),
+            Err(e) => {
+                let _ = self.conn.rollback();
+                Err(e)
+            }
         }
-        Ok(())
     }
 
     /// Удалить персонажа и его поля, полученные парсером.
@@ -1725,6 +1964,10 @@ impl Base {
                 "delete from characters where id = ?",
                 &[Value::Int(id as i64)],
             )?;
+            self.conn.query(
+                "delete from clan where id = ?",
+                &[Value::Int(id as i64)],
+            )?;
             Ok(())
         })();
         if let Err(e) = result {
@@ -1740,7 +1983,7 @@ impl Base {
     /// Прочитать все гильдии.
     pub fn guilds(&self) -> Result<BTreeMap<u32, crate::db::Guild>, String> {
         let rows = self.conn.query(
-            "select id, name, members, seen from guilds order by id",
+            "select id, name, members, icon from guilds order by id",
             &[],
         )?;
         let mut out = BTreeMap::new();
@@ -1756,7 +1999,7 @@ impl Base {
                     id,
                     name: r[1].as_text(),
                     members: r[2].as_text(),
-                    seen: r[3].as_i64().unwrap_or(0).max(0) as usize,
+                    icon: r[3].as_text(),
                 },
             );
         }
@@ -1767,13 +2010,18 @@ impl Base {
     pub fn save_guilds(&self, map: &BTreeMap<u32, crate::db::Guild>) -> Result<(), String> {
         self.conn.exec("delete from guilds")?;
         for g in map.values() {
+            let icon = if g.icon.is_empty() {
+                crate::iconlists::guild_frames(g.id)
+            } else {
+                g.icon.clone()
+            };
             self.conn.query(
-                "insert into guilds(id, name, members, seen) values(?, ?, ?, ?)",
+                "insert into guilds(id, name, members, icon) values(?, ?, ?, ?)",
                 &[
                     Value::Int(g.id as i64),
                     Value::Text(g.name.clone()),
                     Value::Text(g.members.clone()),
-                    Value::Int(g.seen as i64),
+                    Value::Text(icon),
                 ],
             )?;
         }
@@ -2824,10 +3072,13 @@ mod tests {
                 nickname: "Вася".into(),
                 class: "Воин".into(),
                 clan: "Клан".into(),
+                guild_id: Some(1),
                 level: "50".into(),
                 post: "Мастер".into(),
                 merit: "10".into(),
                 seen: 3,
+                previous_nickname: String::new(),
+                previous_class: String::new(),
             },
         );
         base.save_characters(&map).expect("запись");
