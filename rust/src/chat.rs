@@ -875,6 +875,41 @@ pub fn display_text(raw: &str, emotes: &[Emote], faces: &[Face], show_markup: bo
             }
         }
     }
+    replace_idicons(&out)
+}
+
+/// Заменить `{IDICON:N}` названием иконки состояния из `iconlist_state`.
+///
+/// В системном чате так приходят значки эффектов (щит, перенос урона и т.п.):
+/// число — позиция в списке состояний, а не ID предмета.
+fn replace_idicons(text: &str) -> String {
+    const TAG: &str = "{IDICON:";
+    let Some(cat) = crate::iconlists::categories()
+        .iter()
+        .find(|c| c.key == "state")
+    else {
+        return text.to_string();
+    };
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find(TAG) {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + TAG.len()..];
+        let Some(end) = after.find('}') else {
+            out.push_str(&rest[start..]);
+            return out;
+        };
+        let num = after[..end].trim();
+        match num.parse::<usize>().ok().and_then(|i| cat.entries.get(i)) {
+            Some(entry) => {
+                let name = entry.name.trim_end_matches(".dds");
+                out.push_str(&format!("[{}]", name));
+            }
+            None => out.push_str(&rest[start..start + TAG.len() + end + 1]),
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
     out
 }
 
@@ -1191,6 +1226,14 @@ mod tests {
         assert!(hint.contains("2:32"));
         assert!(hint.contains("Бяка"));
         assert!(hint.contains("Emotions2.txt"));
+    }
+
+    #[test]
+    fn idicon_becomes_state_name() {
+        let out = display_text("бой {IDICON:92}", &[], &[], false);
+        assert!(out.contains("伤害转移"), "{}", out);
+        let unknown = display_text("{IDICON:99999}", &[], &[], false);
+        assert_eq!(unknown, "{IDICON:99999}");
     }
 
     #[test]
