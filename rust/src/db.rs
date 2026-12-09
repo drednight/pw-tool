@@ -2756,6 +2756,9 @@ pub fn rebuild_from_dirs(
     // остаются нетронутыми.
     let store = crate::base::Base::open(base)?;
     store.clear_rebuild_data()?;
+    // Соединение нужно закрыть до поглощения записей: иначе следующий
+    // `Base::open` ждёт освобождения базы и пересборка зависает.
+    drop(store);
 
     let mut count = 0usize;
     let mut total_obs = 0usize;
