@@ -974,7 +974,78 @@ pub fn make_tables(dir: &Path, cfg: &Path, dec: &Decoded) -> Result<Vec<String>,
         ));
     }
     write_role_clan(&tdir, &tables, &dec.s2c, &mut lines);
+    write_diplomacy(&tdir, &tables, &dec.s2c, &mut lines);
     Ok(lines)
+}
+
+/// Записи 851 (дипломатия/атрибуты гильдий) в отдельную таблицу.
+fn write_diplomacy(
+    tdir: &Path,
+    tables: &[tables::Table],
+    s2c: &[u8],
+    lines: &mut Vec<String>,
+) {
+    let scan = crate::gnet::scan(s2c);
+    let mut rows: Vec<(usize, u8, u16, u32)> = Vec::new();
+    for p in &scan.packets {
+        if p.kind != 851 {
+            continue;
+        }
+        let body = &s2c[p.body..p.body + p.len];
+        if let Some(crate::fixed::Content::Attributes { items, .. }) =
+            crate::fixed::parse(851, body, None)
+        {
+            for item in items {
+                rows.push((p.offset, item.index, item.kind, item.value));
+            }
+        }
+    }
+    if rows.is_empty() {
+        return;
+    }
+    let mut names = std::collections::BTreeMap::<u32, String>::new();
+    for source in ["guilds", "guilds_local"] {
+        let Some(t) = tables.iter().find(|t| t.name == source) else {
+            continue;
+        };
+        let header = t.field_names();
+        let (Some(id_i), Some(name_i)) = (
+            header.iter().position(|h| h == "ID"),
+            header.iter().position(|h| h == "Название"),
+        ) else {
+            continue;
+        };
+        for row in tables::extract(s2c, t) {
+            if let (Some(id), Some(name)) = (row.get(id_i), row.get(name_i)) {
+                if let Ok(id) = id.text().parse::<u32>() {
+                    names.entry(id).or_insert_with(|| name.text());
+                }
+            }
+        }
+    }
+    let mut out = vec![0xef, 0xbb, 0xbf];
+    out.extend_from_slice("смещение;номер;вид;значение;гильдия\n".as_bytes());
+    for (offset, index, kind, value) in &rows {
+        let name = names.get(value).cloned().unwrap_or_default();
+        let line = vec![
+            offset.to_string(),
+            index.to_string(),
+            kind.to_string(),
+            value.to_string(),
+            name,
+        ];
+        out.extend_from_slice(quote_line(&line).as_bytes());
+        out.push(b'\n');
+    }
+    let path = tdir.join("diplomacy.csv");
+    match fs::write(&path, out) {
+        Ok(()) => lines.push(format!(
+            "  diplomacy: {} строк -> {}",
+            rows.len(),
+            path.display()
+        )),
+        Err(e) => lines.push(format!("  diplomacy: не записан ({})", e)),
+    }
 }
 
 /// Свести «персонаж → клан» (4817) с названиями кланов (4815).
