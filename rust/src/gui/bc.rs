@@ -20,7 +20,7 @@ impl App {
             && self.analysis_view != AnalysisView::Files
             && !self.analysis_list_collapsed
         {
-            self.bc_session_panel(ui);
+            self.bc_left_panel(ui);
         }
         self.bc_status(ui);
 
@@ -273,8 +273,11 @@ impl App {
             });
     }
 
-    /// Левая панель записей на «Разборах» (как в макете B).
-    fn bc_session_panel(&mut self, ui: &mut egui::Ui) {
+    /// Левая панель на «Разборах»: у каждой страницы свой список, как в макете.
+    ///
+    /// Сводка и общие виды показывают записи, «Таблицы» — файлы таблиц,
+    /// «Чат» — каналы, «События» — виды событий.
+    fn bc_left_panel(&mut self, ui: &mut egui::Ui) {
         egui::Panel::left("analysis_who")
             .resizable(true)
             .default_size(300.0)
@@ -287,11 +290,196 @@ impl App {
                 egui::ScrollArea::vertical()
                     .id_salt("analysis_who_scroll")
                     .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        self.session_picker_ui(ui);
-                        self.session_actions_ui(ui);
+                    .show(ui, |ui| match self.analysis_view {
+                        AnalysisView::Tables => self.bc_tables_left(ui),
+                        AnalysisView::Chat => self.bc_chat_left(ui),
+                        AnalysisView::Events => self.bc_events_left(ui),
+                        _ => {
+                            self.bc_sessions_left(ui);
+                            egui::CollapsingHeader::new("Действия")
+                                .id_salt("bc_actions")
+                                .show(ui, |ui| self.session_actions_ui(ui));
+                        }
                     });
             });
+    }
+
+    /// Заголовок плоского списка в левой панели.
+    fn bc_list_header(ui: &mut egui::Ui, title: &str) {
+        ui.label(RichText::new(title).strong().color(HEADING));
+        ui.add_space(3.0);
+    }
+
+    /// Плоская строка списка (как в макете: без рамки, активная подсвечена).
+    fn bc_row(ui: &mut egui::Ui, text: &str, active: bool, height: f32) -> bool {
+        let b = egui::Button::new(
+            RichText::new(text)
+                .small()
+                .color(if active { HEADING } else { TEXT }),
+        )
+        .fill(if active {
+            mix(TILE, ACCENT, 0.22)
+        } else {
+            Color32::TRANSPARENT
+        })
+        .stroke(Stroke::NONE)
+        .corner_radius(R_CTRL);
+        ui.add_sized([ui.available_width(), height], b).clicked()
+    }
+
+    /// Слева записи: компактный список или полная таблица.
+    fn bc_sessions_left(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("Записи · {}", self.sessions.len()))
+                    .strong()
+                    .color(HEADING),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .selectable_label(self.analysis_list_table, "▤")
+                    .on_hover_text("Полная таблица")
+                    .clicked()
+                {
+                    self.analysis_list_table = true;
+                }
+                if ui
+                    .selectable_label(!self.analysis_list_table, "☰")
+                    .on_hover_text("Компактный список")
+                    .clicked()
+                {
+                    self.analysis_list_table = false;
+                }
+            });
+        });
+        ui.add_space(4.0);
+        if self.analysis_list_table {
+            self.session_filters_ui(ui);
+            self.session_table_ui(ui);
+            return;
+        }
+        ui.add(
+            egui::TextEdit::singleline(&mut self.session_filter)
+                .hint_text("дата, время или путь")
+                .desired_width(f32::INFINITY),
+        );
+        ui.checkbox(&mut self.session_only_decoded, "только расшифрованные");
+        ui.add_space(4.0);
+        let query = self.session_filter.trim().to_lowercase();
+        let from = self.session_from.trim().to_string();
+        let to = self.session_to.trim().to_string();
+        let visible: Vec<usize> = self
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                if self.session_only_decoded && !s.contents.is_decoded() {
+                    return false;
+                }
+                let day = s.name.get(..10).unwrap_or("");
+                if !from.is_empty() && day < from.as_str() {
+                    return false;
+                }
+                if !to.is_empty() && day > to.as_str() {
+                    return false;
+                }
+                query.is_empty()
+                    || format!("{} {}", s.title(), s.dir.display())
+                        .to_lowercase()
+                        .contains(&query)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let mut pick = None;
+        egui::ScrollArea::vertical()
+            .id_salt("bc_sessions")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for i in visible {
+                    let selected = self.session_sel == Some(i);
+                    let s = &self.sessions[i];
+                    let text = format!(
+                        "{}\n{} · {}",
+                        s.title(),
+                        s.contents.state(),
+                        fmt::bytes(s.size)
+                    );
+                    if Self::bc_row(ui, &text, selected, 36.0) {
+                        pick = Some(i);
+                    }
+                }
+            });
+        if let Some(i) = pick {
+            self.select_session(i);
+        }
+    }
+
+    /// Слева файлы таблиц текущей записи.
+    fn bc_tables_left(&mut self, ui: &mut egui::Ui) {
+        let files = self.table_files.clone();
+        let active = self.table_path.clone();
+        let mut pick = None;
+        Self::bc_list_header(ui, &format!("Таблицы · {}", files.len()));
+        egui::ScrollArea::vertical()
+            .id_salt("bc_tables_left")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for path in &files {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.display().to_string());
+                    if Self::bc_row(ui, &name, active.as_ref() == Some(path), 24.0) {
+                        pick = Some(path.clone());
+                    }
+                }
+            });
+        if let Some(p) = pick {
+            self.open_table_in(p);
+        }
+    }
+
+    /// Слева каналы чата.
+    fn bc_chat_left(&mut self, ui: &mut egui::Ui) {
+        let pairs = self.chat.as_ref().map(|l| l.channels()).unwrap_or_default();
+        let aliases = self.chat_aliases.clone();
+        let mut current = self.chat_channel.clone();
+        Self::bc_list_header(ui, "Каналы");
+        egui::ScrollArea::vertical()
+            .id_salt("bc_chat_left")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if Self::bc_row(ui, "Все каналы", current == "все", 24.0) {
+                    current = "все".into();
+                }
+                for (kind, id) in &pairs {
+                    let label = chat::channel_label(kind, id, &aliases);
+                    let key = format!("{}|{}", kind, id);
+                    if Self::bc_row(ui, &label, current == key, 24.0) {
+                        current = key;
+                    }
+                }
+            });
+        if current != self.chat_channel {
+            self.chat_channel = current;
+            self.fill_chat_grid();
+        }
+    }
+
+    /// Слева виды событий.
+    fn bc_events_left(&mut self, ui: &mut egui::Ui) {
+        let kinds = [events::Kind::Hit, events::Kind::Chat, events::Kind::Zone];
+        let mut current = self.events_filter;
+        Self::bc_list_header(ui, "Виды событий");
+        if Self::bc_row(ui, "Все", current.is_none(), 24.0) {
+            current = None;
+        }
+        for k in kinds {
+            if Self::bc_row(ui, k.title(), current == Some(k), 24.0) {
+                current = Some(k);
+            }
+        }
+        self.events_filter = current;
     }
 
     /// Нижняя полоса состояния.
