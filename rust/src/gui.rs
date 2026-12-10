@@ -10095,7 +10095,52 @@ impl App {
                 self.say(m);
             }
             ui.add_space(8.0);
-            Self::show_grid(ui, &mut self.chat_grid, "grid_chat");
+            // Таблица слева, карточка выбранной строки справа — как в макете B.
+            ui.horizontal_top(|ui| {
+                let side = 290.0;
+                let grid_w = (ui.available_width() - side - 12.0).max(320.0);
+                ui.vertical(|ui| {
+                    ui.set_width(grid_w);
+                    Self::show_grid(ui, &mut self.chat_grid, "grid_chat");
+                });
+                ui.separator();
+                ui.vertical(|ui| {
+                    ui.set_width(side);
+                    ui.label(RichText::new("Строка").strong().color(HEADING));
+                    ui.add_space(4.0);
+                    let header = self.chat_grid.header.clone();
+                    let row = self
+                        .chat_grid
+                        .selected
+                        .and_then(|i| self.chat_grid.rows.get(i))
+                        .cloned();
+                    match row {
+                        Some(row) => {
+                            egui::Grid::new("chat_row_detail")
+                                .num_columns(2)
+                                .spacing([8.0, 4.0])
+                                .show(ui, |ui| {
+                                    for (h, v) in header.iter().zip(row.iter()) {
+                                        ui.label(
+                                            RichText::new(h).small().strong().color(MUTED),
+                                        );
+                                        ui.add(
+                                            egui::Label::new(RichText::new(v).small()).wrap(),
+                                        );
+                                        ui.end_row();
+                                    }
+                                });
+                        }
+                        None => {
+                            ui.label(
+                                RichText::new("Выберите строку в таблице — здесь её поля.")
+                                    .small()
+                                    .color(MUTED),
+                            );
+                        }
+                    }
+                });
+            });
         });
 
         if self.chat_table {
