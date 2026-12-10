@@ -805,6 +805,8 @@ struct App {
     base_card_tab: usize,
     /// Список записей на «Разборах» таблицей (как в C), а не компактным списком (как в B).
     analysis_list_table: bool,
+    /// Левая колонка списка записей свёрнута — разбору больше ширины.
+    analysis_list_collapsed: bool,
     /// Период вида «Единство по неделям»: неделя или месяц.
     base_unity_period: UnityPeriod,
     /// Выбранный месяц в виде «Единство»: год и номер месяца.
@@ -1289,6 +1291,7 @@ impl App {
             base_character_filter: String::new(),
             base_card_tab: 0,
             analysis_list_table: false,
+            analysis_list_collapsed: false,
             base_unity_period: UnityPeriod::Week,
             base_unity_month: None,
             merge_database_files: Vec::new(),
@@ -5806,97 +5809,55 @@ impl App {
             if let Some(i) = select {
                 self.select_session(i);
             }
-        } else {
-            self.session_picker_ui(ui);
-            Self::card(ui, "Действия", |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("обновить список").clicked() {
-                        self.reload_sessions();
-                        self.say("список записей обновлён");
-                    }
-                    if ui.button("привести к единой структуре").clicked() {
-                        let m = sessions::migrate_all();
-                        self.say(format!("миграция: {}", m.summary()));
-                        for n in &m.notes {
-                            self.say(format!("миграция: {}", n));
-                        }
-                        self.reload_sessions();
-                    }
-                    if ui
-                        .button("пересобрать базу")
-                        .on_hover_text(
-                            "Заново собрать сводные данные из всех сохранённых записей и снимков. \
-                             Записи и каталоги не удаляются.",
-                        )
-                        .clicked()
-                    {
-                        match db::rebuild_from_recordings() {
-                            Ok((m, n)) => {
-                                self.say(format!("база собрана из {} записей: {}", n, m.summary()));
-                                self.database = db::Database::load();
-                            }
-                            Err(e) => self.say(format!("не удалось собрать базу: {}", e)),
-                        }
-                    }
-                    if ui.button("открыть папку записей").clicked() {
-                        match actions::open_folder(&workspace::ensure_dir(&workspace::recordings()))
-                        {
-                            Ok(()) => self.say("открыта папка с записями"),
-                            Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
-                        }
-                    }
-                });
-                ui.label(
-                    RichText::new(
-                        "Пересобираются персонажи, гильдии и наблюдения по сохранённым записям и снимкам. \
-                         Исходные записи, каталоги умений и монстров и исключённые ID сохраняются.",
-                    )
-                    .small()
-                    .color(MUTED),
-                );
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    // Пакетный разбор: прогнать все записи сразу.
-                    let b = egui::Button::new(RichText::new("▶  Разобрать все записи").strong())
-                        .fill(mix(TILE, ACCENT, 0.16))
-                        .stroke(Stroke::new(1.0, CARD_BORDER))
-                        .corner_radius(R_CTRL);
-                    if ui
-                        .add(b)
-                        .on_hover_text(
-                            "Прогнать расшифровку, таблицы и отчёты по всем записям папки",
-                        )
-                        .clicked()
-                    {
-                        self.start_batch();
-                    }
-                    // Экспорт всех таблиц записи в один файл.
-                    if ui
-                        .button("выгрузить все таблицы в один файл")
-                        .on_hover_text("Собрать все таблицы записи в один CSV (Excel откроет)")
-                        .clicked()
-                    {
-                        if let Some(i) = self.session_sel {
-                            let dir = self.sessions[i].dir.clone();
-                            match export::export_all_tables(&dir) {
-                                Ok(path) => {
-                                    self.say(format!("выгружено в один файл: {}", path.display()))
-                                }
-                                Err(e) => self.say(format!("не удалось выгрузить: {}", e)),
-                            }
-                        } else {
-                            self.say("сначала выберите запись");
-                        }
-                    }
-                });
-            });
         }
 
-        // ── Выбор вида разбора ──────────────────────────────────────────
+        // ── Раскладка BC: записи слева, разбор справа ────────────────────
+        // Файлы открываются с Сводки и занимают всю высоту, поэтому для них
+        // остаётся вертикальный поток.
+        if self.analysis_view == AnalysisView::Files {
+            self.analysis_tabs_and_content(ui);
+            return;
+        }
+        ui.horizontal_top(|ui| {
+            if !self.analysis_list_collapsed {
+                ui.vertical(|ui| {
+                    ui.set_width(300.0);
+                    self.session_picker_ui(ui);
+                    self.session_actions_ui(ui);
+                });
+                ui.separator();
+            }
+            let rest = ui.available_width();
+            ui.vertical(|ui| {
+                ui.set_min_width(rest);
+                ui.horizontal(|ui| {
+                    let (icon, hint) = if self.analysis_list_collapsed {
+                        ("☰", "Развернуть список записей")
+                    } else {
+                        ("«", "Свернуть список записей")
+                    };
+                    if ui.small_button(icon).on_hover_text(hint).clicked() {
+                        self.analysis_list_collapsed = !self.analysis_list_collapsed;
+                    }
+                    if let Some(s) = self.session_sel.and_then(|i| self.sessions.get(i)) {
+                        ui.label(RichText::new(s.title()).small().color(MUTED));
+                    }
+                });
+                ui.add_space(4.0);
+                self.analysis_tabs_and_content(ui);
+            });
+        });
+    }
+
+    /// Полоса вкладок и содержимое выбранного разбора.
+    ///
+    /// Вынесено из `analysis_ui`, чтобы один и тот же разбор работал и в
+    /// двухколоночной раскладке, и в полноширинном просмотре файлов.
+    fn analysis_tabs_and_content(&mut self, ui: &mut egui::Ui) {
         let selected = self.session_sel.and_then(|i| self.sessions.get(i)).cloned();
         let Some(session) = selected else {
             Self::card(ui, "Что дальше", |ui| {
-                ui.label("Выберите запись в таблице выше — откроется её сводка «Всё».");
+                ui.label("Выберите запись в списке — откроется её сводка «Всё».");
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new(
@@ -5971,6 +5932,82 @@ impl App {
         if self.analysis_view != AnalysisView::Files {
             self.log_ui(ui);
         }
+    }
+
+    /// Действия над записями: обновление, миграция, пересборка базы,
+    /// пакетный разбор и экспорт таблиц.
+    fn session_actions_ui(&mut self, ui: &mut egui::Ui) {
+        Self::card(ui, "Действия", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("обновить список").clicked() {
+                    self.reload_sessions();
+                    self.say("список записей обновлён");
+                }
+                if ui.button("привести к единой структуре").clicked() {
+                    let m = sessions::migrate_all();
+                    self.say(format!("миграция: {}", m.summary()));
+                    for n in &m.notes {
+                        self.say(format!("миграция: {}", n));
+                    }
+                    self.reload_sessions();
+                }
+                if ui
+                    .button("пересобрать базу")
+                    .on_hover_text(
+                        "Заново собрать сводные данные из всех сохранённых записей и снимков. \
+                         Записи и каталоги не удаляются.",
+                    )
+                    .clicked()
+                {
+                    match db::rebuild_from_recordings() {
+                        Ok((m, n)) => {
+                            self.say(format!("база собрана из {} записей: {}", n, m.summary()));
+                            self.database = db::Database::load();
+                        }
+                        Err(e) => self.say(format!("не удалось собрать базу: {}", e)),
+                    }
+                }
+                if ui.button("открыть папку записей").clicked() {
+                    match actions::open_folder(&workspace::ensure_dir(&workspace::recordings())) {
+                        Ok(()) => self.say("открыта папка с записями"),
+                        Err(e) => self.say(format!("не удалось открыть папку: {}", e)),
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                // Пакетный разбор: прогнать все записи сразу.
+                let b = egui::Button::new(RichText::new("▶  Разобрать все записи").strong())
+                    .fill(mix(TILE, ACCENT, 0.16))
+                    .stroke(Stroke::new(1.0, CARD_BORDER))
+                    .corner_radius(R_CTRL);
+                if ui
+                    .add(b)
+                    .on_hover_text("Прогнать расшифровку, таблицы и отчёты по всем записям папки")
+                    .clicked()
+                {
+                    self.start_batch();
+                }
+                // Экспорт всех таблиц записи в один файл.
+                if ui
+                    .button("выгрузить все таблицы в один файл")
+                    .on_hover_text("Собрать все таблицы записи в один CSV (Excel откроет)")
+                    .clicked()
+                {
+                    if let Some(i) = self.session_sel {
+                        let dir = self.sessions[i].dir.clone();
+                        match export::export_all_tables(&dir) {
+                            Ok(path) => {
+                                self.say(format!("выгружено в один файл: {}", path.display()))
+                            }
+                            Err(e) => self.say(format!("не удалось выгрузить: {}", e)),
+                        }
+                    } else {
+                        self.say("сначала выберите запись");
+                    }
+                }
+            });
+        });
     }
 
     /// Фильтры списка записей: поиск, период, «только расшифрованные», страница.
