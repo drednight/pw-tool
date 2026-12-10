@@ -3744,6 +3744,31 @@ impl eframe::App for App {
                     });
             });
 
+        // Разборы: список записей отдельной левой панелью, как в макете B.
+        // Сворачивается кнопкой в содержимом, чтобы таблицы получили ширину.
+        if self.tab == Tab::Analysis
+            && self.analysis_view != AnalysisView::Files
+            && !self.analysis_list_collapsed
+        {
+            egui::Panel::left("analysis_who")
+                .resizable(true)
+                .default_size(300.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(NAV)
+                        .inner_margin(egui::Margin::symmetric(8, 8)),
+                )
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("analysis_who_scroll")
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            self.session_picker_ui(ui);
+                            self.session_actions_ui(ui);
+                        });
+                });
+        }
+
         egui::Panel::bottom("status")
             .frame(
                 egui::Frame::new()
@@ -5818,35 +5843,21 @@ impl App {
             self.analysis_tabs_and_content(ui);
             return;
         }
-        ui.horizontal_top(|ui| {
-            if !self.analysis_list_collapsed {
-                ui.vertical(|ui| {
-                    ui.set_width(300.0);
-                    self.session_picker_ui(ui);
-                    self.session_actions_ui(ui);
-                });
-                ui.separator();
+        ui.horizontal(|ui| {
+            let (icon, hint) = if self.analysis_list_collapsed {
+                ("☰", "Развернуть список записей")
+            } else {
+                ("«", "Свернуть список записей")
+            };
+            if ui.small_button(icon).on_hover_text(hint).clicked() {
+                self.analysis_list_collapsed = !self.analysis_list_collapsed;
             }
-            let rest = ui.available_width();
-            ui.vertical(|ui| {
-                ui.set_min_width(rest);
-                ui.horizontal(|ui| {
-                    let (icon, hint) = if self.analysis_list_collapsed {
-                        ("☰", "Развернуть список записей")
-                    } else {
-                        ("«", "Свернуть список записей")
-                    };
-                    if ui.small_button(icon).on_hover_text(hint).clicked() {
-                        self.analysis_list_collapsed = !self.analysis_list_collapsed;
-                    }
-                    if let Some(s) = self.session_sel.and_then(|i| self.sessions.get(i)) {
-                        ui.label(RichText::new(s.title()).small().color(MUTED));
-                    }
-                });
-                ui.add_space(4.0);
-                self.analysis_tabs_and_content(ui);
-            });
+            if let Some(s) = self.session_sel.and_then(|i| self.sessions.get(i)) {
+                ui.label(RichText::new(s.title()).small().color(MUTED));
+            }
         });
+        ui.add_space(4.0);
+        self.analysis_tabs_and_content(ui);
     }
 
     /// Полоса вкладок и содержимое выбранного разбора.

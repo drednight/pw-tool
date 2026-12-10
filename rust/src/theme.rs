@@ -178,7 +178,7 @@ pub fn level_color(fraction: f32) -> Color32 {
 
 /// Применить тему к окну: цвета виджетов, шрифты, отступы.
 pub fn install(ctx: &egui::Context) {
-    install_symbol_font(ctx);
+    install_system_fonts(ctx);
 
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG;
@@ -233,45 +233,52 @@ pub fn install(ctx: &egui::Context) {
         // рядах. По умолчанию egui переносит только в вертикальных, и
         // длинная строка в ряду вылезала за карточку.
         s.wrap_mode = Some(egui::TextWrapMode::Wrap);
-        s.spacing.item_spacing = Vec2::new(9.0, 7.0);
-        s.spacing.button_padding = Vec2::new(11.0, 6.0);
+        // Плотность как в макете: строки и элементы чуть теснее, чтобы
+        // широкие таблицы помещались без лишней прокрутки.
+        s.spacing.item_spacing = Vec2::new(8.0, 6.0);
+        s.spacing.button_padding = Vec2::new(10.0, 5.0);
         s.spacing.window_margin = egui::Margin::same(12);
-        s.spacing.interact_size.y = 24.0;
+        s.spacing.interact_size.y = 22.0;
     });
 }
 
 #[cfg(windows)]
-/// Добавить системный шрифт символов как запасной.
+/// Поставить системные шрифты: Segoe UI основным, Consolas для чисел и ID,
+/// Segoe UI Symbol запасным для значков разделов (◈, ▦, ⚔).
 ///
-/// Встроенные шрифты egui не содержат значков разделов (◈, ▦, ⚔) и стрелок —
-/// они выходили квадратами. Segoe UI Symbol есть на любой Windows, поэтому
-/// берём его из системы, а не тащим в сборку.
-fn install_symbol_font(ctx: &egui::Context) {
+/// Раньше здесь был только Symbol-шрифт, и обычный текст рисовался
+/// встроенным шрифтом egui — интерфейс выглядел иначе, чем макет.
+fn install_system_fonts(ctx: &egui::Context) {
     let Ok(windir) = std::env::var("WINDIR") else {
         return;
     };
-    let path = std::path::PathBuf::from(windir)
-        .join("Fonts")
-        .join("seguisym.ttf");
-    let Ok(bytes) = std::fs::read(path) else {
-        return;
-    };
+    let dir = std::path::PathBuf::from(windir).join("Fonts");
     let mut fonts = egui::FontDefinitions::default();
-    let name = "seguisym".to_owned();
-    fonts.font_data.insert(
-        name.clone(),
-        std::sync::Arc::new(egui::FontData::from_owned(bytes)),
-    );
-    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+    let mut add = |file: &str, name: &str, family: egui::FontFamily, front: bool| {
+        let Ok(bytes) = std::fs::read(dir.join(file)) else {
+            return;
+        };
+        fonts.font_data.insert(
+            name.to_owned(),
+            std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+        );
         if let Some(list) = fonts.families.get_mut(&family) {
-            list.push(name.clone());
+            if front {
+                list.insert(0, name.to_owned());
+            } else {
+                list.push(name.to_owned());
+            }
         }
-    }
+    };
+    add("segoeui.ttf", "segoeui", egui::FontFamily::Proportional, true);
+    add("consola.ttf", "consola", egui::FontFamily::Monospace, true);
+    add("seguisym.ttf", "seguisym", egui::FontFamily::Proportional, false);
+    add("seguisym.ttf", "seguisym", egui::FontFamily::Monospace, false);
     ctx.set_fonts(fonts);
 }
 
 #[cfg(not(windows))]
-fn install_symbol_font(_ctx: &egui::Context) {}
+fn install_system_fonts(_ctx: &egui::Context) {}
 
 #[cfg(test)]
 mod tests {
