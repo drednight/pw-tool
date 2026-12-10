@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>PWtool · варианты UI/UX</title>
+<style>
+/* Палитра из rust/src/theme.rs */
+:root{
+  --bg:#14161a; --nav:#1b1e23; --card:#22262c; --tile:#2b2f36; --tile-hover:#363b43;
+  --border:#3a3f47; --border-strong:#525861;
+  --accent:#6aa0f0; --accent2:#60beb4;
+  --good:#5cc896; --warn:#f0ba62; --bad:#f05a60; --info:#82beeb;
+  --violet:#a78bfa; --gold:#facc15; --amber:#fbbf24; --teal:#2dd4bf;
+  --orange:#fb923c; --red:#f87171; --sky:#38bdf8; --pink:#f43f5e;
+  --green:#4ade80; --neutral:#94a3b8;
+  --grid-bg:#181b1f; --grid-head:#2d323a; --zebra:#1f2328; --sel:rgba(80,130,200,.35);
+  --heading:#f0f2f5; --text:#d6dbe2; --muted:#9ea6b0; --faint:#78808a;
+  --r:12px; --r-ctrl:7px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font:13.5px/1.45 "Segoe UI",Inter,system-ui,sans-serif}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+a{color:inherit}
+
+/* ── переключатель вариантов ── */
+.switch{display:flex;align-items:center;gap:14px;padding:10px 16px;background:var(--nav);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:50}
+.switch .brand{font-weight:700;color:var(--heading)}
+.switch .tabs{display:flex;gap:6px}
+.switch .tabs button{padding:6px 12px;border-radius:var(--r-ctrl);border:1px solid var(--border);background:var(--tile);color:var(--muted)}
+.switch .tabs button.on{background:var(--accent);border-color:var(--accent);color:#0a1220;font-weight:600}
+.switch .hint{margin-left:auto;color:var(--faint);font-size:12px}
+.variant{display:none;padding:14px}
+.variant.on{display:block}
+
+/* ── общие каркасы ── */
+.app{height:calc(100vh - 76px);min-height:620px;display:flex;flex-direction:column;border:1px solid var(--border);border-radius:var(--r);overflow:hidden;background:var(--bg)}
+.top{display:flex;align-items:center;gap:12px;padding:9px 14px;background:var(--nav);border-bottom:1px solid var(--border);min-height:44px}
+.logo{display:flex;gap:7px;align-items:center;font-weight:700;color:var(--heading)}
+.logo .mark{color:var(--accent)}
+.sep{width:1px;height:18px;background:var(--border)}
+.crumb{color:var(--muted);font-size:12px}.crumb b{color:var(--text)}
+.top .right{margin-left:auto;display:flex;gap:6px;align-items:center}
+.btn{padding:5px 10px;border-radius:var(--r-ctrl);background:var(--tile);border:1px solid var(--border);color:var(--text);font-size:12px;white-space:nowrap}
+.btn:hover{background:var(--tile-hover)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#0a1220;font-weight:600}
+.btn.ghost{background:transparent}
+.btn.sm{padding:3px 7px;font-size:11px}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+.dot.ok{background:var(--good)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
+
+.body{flex:1;display:flex;min-height:0}
+.nav{width:236px;flex:none;background:var(--nav);border-right:1px solid var(--border);padding:10px 8px;overflow:auto}
+.nav .cap{font-size:10.5px;letter-spacing:.14em;color:var(--faint);font-weight:600;margin:12px 8px 6px}
+.nav a{display:flex;gap:9px;align-items:center;padding:7px 9px;border-radius:var(--r-ctrl);margin-bottom:2px;border-left:3px solid transparent;text-decoration:none;color:var(--text)}
+.nav a:hover{background:var(--tile)}
+.nav a.on{background:var(--tile);border-left-color:var(--accent)}
+.nav a .ic{width:16px;text-align:center;flex:none;color:var(--accent2)}
+.nav a.on .ic{color:var(--accent)}
+.nav a .badge{margin-left:auto;font-size:10px;background:var(--tile);border:1px solid var(--border);border-radius:9px;padding:0 6px;color:var(--muted)}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.content{flex:1;min-height:0;overflow:auto;padding:14px 16px 16px}
+.title-row{display:flex;align-items:baseline;gap:10px;margin-bottom:3px}
+.title-row h1{font-size:21px;color:var(--heading);font-weight:700}
+.title-row .sub{color:var(--muted);font-size:12px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+
+/* плитки сводки */
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0 14px}
+.tile{background:var(--card);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:var(--r);padding:10px 12px}
+.tile .k{font-size:11px;color:var(--muted)}
+.tile .v{font-size:19px;font-weight:700;color:var(--heading);margin-top:2px}
+.tile .s{font-size:11px;color:var(--faint);margin-top:1px}
+.tile.g{border-left-color:var(--good)}.tile.w{border-left-color:var(--warn)}.tile.r{border-left-color:var(--bad)}.tile.t{border-left-color:var(--accent2)}
+
+/* карточки */
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--r);margin-bottom:14px;overflow:hidden}
+.card .hd{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--border)}
+.card .hd .t{font-weight:600;color:var(--heading)}
+.card .hd .right{margin-left:auto;display:flex;gap:6px;align-items:center}
+.card .bd{padding:10px 12px}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--border);padding:0 8px;background:var(--card)}
+.tabs button{padding:8px 11px;font-size:12px;color:var(--muted);border-bottom:2px solid transparent}
+.tabs button.on{color:var(--heading);border-bottom-color:var(--accent)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.chip{font-size:11px;padding:3px 8px;border-radius:20px;background:var(--tile);border:1px solid var(--border);color:var(--muted);white-space:nowrap}
+.chip b{color:var(--text);font-weight:600}
+.chip.accent{border-color:var(--accent);color:var(--accent)}
+.chip.good{border-color:rgba(92,200,150,.5);color:var(--good)}
+.chip.warn{border-color:rgba(240,186,98,.5);color:var(--warn)}
+
+/* ── таблица: прокрутка по обеим осям, закреплённая шапка ── */
+.toolbar{display:flex;gap:6px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--border);background:var(--card);flex-wrap:wrap}
+.toolbar .grow{flex:1}
+.toolbar input[type=search]{background:var(--bg);border:1px solid var(--border);border-radius:var(--r-ctrl);padding:5px 9px;color:var(--text);font:inherit;font-size:12px;min-width:180px}
+.toolbar input[type=search]:focus{outline:none;border-color:var(--accent)}
+.gridwrap{overflow:auto;max-height:440px;background:var(--grid-bg);position:relative}
+table.grid{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%;font-size:12px}
+.grid th{position:sticky;top:0;z-index:3;background:var(--grid-head);color:var(--muted);font-weight:600;font-size:11px;text-align:left;padding:6px 9px;border-right:1px solid var(--border);border-bottom:1px solid var(--border);white-space:nowrap}
+.grid th .sort{color:var(--faint);margin-left:3px;font-size:9px}
+.grid td{padding:5px 9px;border-bottom:1px solid rgba(58,63,71,.45);border-right:1px solid rgba(58,63,71,.3);max-width:230px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:top}
+.grid tbody tr:nth-child(even) td{background:var(--zebra)}
+.grid tbody tr:hover td{background:var(--tile)}
+.grid tbody tr.sel td{background:var(--sel)}
+.grid td.num{text-align:right;font-variant-numeric:tabular-nums}
+.grid td.id{font-family:Consolas,monospace;color:var(--info)}
+.grid td.nick{color:var(--heading);font-weight:600}
+.grid td .tag{display:inline-block;font-size:10px;padding:1px 6px;border-radius:9px;border:1px solid var(--border);color:var(--muted);background:var(--tile);white-space:nowrap}
+.grid td .tag.cls{color:var(--accent2);border-color:rgba(96,190,180,.4)}
+.grid td .tag.guild{color:var(--gold);border-color:rgba(250,204,21,.35)}
+.grid td .tag.none{color:var(--faint)}
+.grid.wrap td{white-space:normal;max-width:320px;word-break:break-word}
+.grid.hide td.detail{padding:0}
+.grid tr.detail td{background:#1c2026;color:var(--muted);font-size:11.5px;white-space:normal;padding:8px 12px;border-bottom:1px solid var(--border)}
+.grid.firstcol th:first-child,.grid.firstcol td:first-child{position:sticky;left:0;z-index:2;background:var(--grid-bg)}
+.grid.firstcol th:first-child{z-index:4;background:var(--grid-head)}
+.grid.firstcol tbody tr:nth-child(even) td:first-child{background:var(--zebra)}
+.grid.firstcol tbody tr:hover td:first-child{background:var(--tile)}
+.gridwrap.compact .grid td{padding:3px 8px}
+.gridwrap.compact .grid th{padding:4px 8px}
+.foot{display:flex;gap:10px;align-items:center;padding:6px 10px;border-top:1px solid var(--border);color:var(--faint);font-size:11px;background:var(--card)}
+.foot .grow{flex:1}
+details.colmenu{position:relative}
+details.colmenu summary{list-style:none;cursor:pointer;padding:5px 10px;border-radius:var(--r-ctrl);background:var(--tile);border:1px solid var(--border);font-size:12px}
+details.colmenu[open] summary{border-color:var(--accent)}
+details.colmenu .pop{position:absolute;right:0;top:calc(100% + 4px);z-index:20;background:var(--nav);border:1px solid var(--border-strong);border-radius:var(--r-ctrl);padding:8px;min-width:190px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+details.colmenu .pop label{display:flex;gap:7px;align-items:center;padding:3px 5px;border-radius:5px;font-size:12px;white-space:nowrap;cursor:pointer}
+details.colmenu .pop label:hover{background:var(--tile)}
+.empty{padding:26px;text-align:center;color:var(--faint)}
+.empty .big{font-size:30px;color:var(--border-strong)}
+.empty b{display:block;color:var(--muted);font-weight:600;margin-top:4px}
+
+/* ── вариант B: мастер-деталь ── */
+.ws{display:flex;flex:1;min-height:0}
+.list{width:270px;flex:none;border-right:1px solid var(--border);background:var(--nav);display:flex;flex-direction:column;min-height:0}
+.list .search{padding:8px;border-bottom:1px solid var(--border)}
+.list .search input{width:100%;background:var(--bg);border:1px solid var(--border);border-radius:var(--r-ctrl);padding:6px 9px;color:var(--text);font:inherit;font-size:12px}
+.list .items{overflow:auto;flex:1;padding:6px}
+.item{padding:7px 8px;border-radius:var(--r-ctrl);cursor:pointer;border:1px solid transparent}
+.item:hover{background:var(--tile)}
+.item.on{background:var(--tile);border-color:var(--border-strong)}
+.item .l1{display:flex;gap:6px;align-items:center;font-size:12.5px;color:var(--heading)}
+.item .l2{display:flex;gap:8px;color:var(--faint);font-size:11px;margin-top:2px}
+.pane{flex:1;min-width:0;display:flex;flex-direction:column}
+.pane .ptabs{display:flex;gap:2px;background:var(--nav);border-bottom:1px solid var(--border);padding:4px 6px;overflow:auto}
+.pane .ptabs .pt{padding:5px 10px;font-size:12px;border-radius:var(--r-ctrl) var(--r-ctrl) 0 0;color:var(--muted);white-space:nowrap;display:flex;gap:7px;align-items:center}
+.pane .ptabs .pt.on{background:var(--bg);color:var(--heading);border:1px solid var(--border);border-bottom-color:var(--bg)}
+.pane .ptabs .pt .x{color:var(--faint);font-size:10px}
+.inspector{width:300px;flex:none;border-left:1px solid var(--border);background:var(--nav);overflow:auto;padding:12px}
+.inspector h3{font-size:13px;color:var(--heading);margin-bottom:8px}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:5px 8px;font-size:12px;margin-bottom:12px}
+.kv .k{color:var(--muted)}.kv .v{color:var(--text);min-width:0;overflow:hidden;text-overflow:ellipsis}
+.badge-icon{width:44px;height:44px;border-radius:10px;border:1px solid var(--border);display:grid;place-items:center;font-size:18px;background:var(--tile);color:var(--gold)}
+.insp-hd{display:flex;gap:10px;align-items:center;margin-bottom:12px}
+.insp-hd .nm{font-weight:700;color:var(--heading)}
+.insp-hd .sub{font-size:11px;color:var(--muted)}
+.mini{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:8px;margin-bottom:10px}
+.mini .t{font-size:11px;color:var(--muted);margin-bottom:5px}
+.mini .row{display:flex;justify-content:space-between;font-size:12px;padding:2px 0}
+.mini .row b{color:var(--heading);font-weight:600}
+
+/* ── вариант C: аналитик ── */
+.filterbar{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--border);background:var(--card);flex-wrap:wrap}
+.filterbar .f{display:flex;gap:5px;align-items:center;font-size:11px;color:var(--muted)}
+.filterbar select,.filterbar input{background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:4px 7px;font:inherit;font-size:12px}
+.workspace{display:flex;flex:1;min-height:0}
+.center{flex:1;min-width:0;display:flex;flex-direction:column}
+.drawer{width:330px;flex:none;border-left:1px solid var(--border);background:var(--nav);overflow:auto;padding:12px}
+.statusbar{display:flex;gap:14px;align-items:center;padding:5px 12px;border-top:1px solid var(--border);background:var(--nav);color:var(--faint);font-size:11px}
+.statusbar .grow{flex:1}
+kbd{font:11px Consolas,monospace;background:var(--tile);border:1px solid var(--border);border-bottom-width:2px;border-radius:4px;padding:0 5px;color:var(--muted)}
+.hintkey{display:inline-flex;gap:5px;align-items:center;color:var(--faint);font-size:11px;margin-right:10px}
+.heat{display:inline-block;width:44px;height:6px;border-radius:3px;background:linear-gradient(90deg,var(--accent) 60%,var(--tile) 60%);vertical-align:middle;margin-right:6px}
+.alert{border:1px solid rgba(240,90,96,.45);background:rgba(240,90,96,.08);color:var(--text);border-radius:8px;padding:8px 10px;font-size:12px;display:flex;gap:8px;align-items:flex-start;margin-bottom:10px}
+.alert .ic{color:var(--bad)}
+.alert.warn{border-color:rgba(240,186,98,.45);background:rgba(240,186,98,.08)}
+.alert.warn .ic{color:var(--warn)}
+</style>
+</head>
+<body>
+
+<header class="switch">
+  <span class="brand">PWtool · варианты интерфейса</span>
+  <div class="tabs">
+    <button data-v="a" class="on">A · Классика</button>
+    <button data-v="b">B · Рабочее место</button>
+    <button data-v="c">C · Аналитик</button>
+  </div>
+  <span class="hint">данные одинаковые во всех вариантах · таблицы прокручиваются, шапка закреплена</span>
+</header>
+
+<!-- ════════════════════ ВАРИАНТ A ════════════════════ -->
+<section class="variant on" id="v-a">
+  <div class="app">
+    <div class="top">
+      <span class="logo"><span class="mark">◆</span> PWtool</span>
+      <span class="sep"></span>
+      <span class="crumb">Разборы / <b>Запись 2026-12-06_20-17-10</b></span>
+      <span class="right">
+        <span class="chip good"><span class="dot ok"></span> расшифровка 100%</span>
+        <button class="btn">Экспорт</button>
+        <button class="btn pri">Разобрать</button>
+      </span>
+    </div>
+    <div class="body">
+      <nav class="nav">
+        <div class="cap">РАБОТА</div>
+        <a href="#"><span class="ic">●</span> Захват</a>
+        <a href="#"><span class="ic">▣</span> Расшифровка</a>
+        <a href="#"><span class="ic">≡</span> Разборы</a>
+        <a class="on" href="#"><span class="ic">▤</span> Таблицы <span class="badge">6</span></a>
+        <div class="cap">ДАННЫЕ</div>
+        <a href="#"><span class="ic">▦</span> База <span class="badge">1547</span></a>
+        <a href="#"><span class="ic">✉</span> Чат <span class="badge">1460</span></a>
+        <a href="#"><span class="ic">⚔</span> Разбор боя</a>
+        <a href="#"><span class="ic">◇</span> Снимки</a>
+        <div class="cap">ПОМОЩЬ</div>
+        <a href="#"><span class="ic">?</span> Настройки</a>
+      </nav>
+      <div class="main">
+        <div class="content">
+          <div class="title-row"><h1>Таблицы записи</h1><span class="sub">2026-12-06_20-17-10 · 68 183 пакета · покрытие 100%</span></div>
+          <div class="tiles">
+            <div class="tile t"><div class="k">Персонажей</div><div class="v">1 547</div><div class="s">1 449 с ником</div></div>
+            <div class="tile g"><div class="k">Клан доказан</div><div class="v">343</div><div class="s">30504 · 4505 · 4815</div></div>
+            <div class="tile w"><div class="k">Гильдий</div><div class="v">134</div><div class="s">в этой записи</div></div>
+            <div class="tile r"><div class="k">Урон по драконам</div><div class="v">9 053 204</div><div class="s">топ: Singulaг</div></div>
+            <div class="tile"><div class="k">Чат</div><div class="v">16 418</div><div class="s">261 автор</div></div>
+          </div>
+
+          <div class="card">
+            <div class="tabs" data-tabs>
+              <button class="on">Персонажи</button>
+              <button>Гильдии</button>
+              <button>Элементы</button>
+              <button>Опкоды</button>
+            </div>
+            <div class="toolbar">
+              <input type="search" placeholder="Поиск по ID, нику, клану…" data-filter>
+              <button class="btn sm">Все</button>
+              <button class="btn sm ghost">С кланом</button>
+              <button class="btn sm ghost">Без класса</button>
+              <span class="grow"></span>
+              <button class="btn sm" data-act="wrap">Перенос строк</button>
+              <button class="btn sm" data-act="dense">Плотно</button>
+              <details class="colmenu" data-colmenu><summary>Колонки ▾</summary><div class="pop"></div></details>
+            </div>
+            <div class="gridwrap" data-gridwrap>
+              <table class="grid" id="tA">
+                <thead><tr>
+                  <th>ID</th><th>Ник</th><th>Класс</th><th>Клан</th><th>ID клана</th><th>Уровень</th><th>Должность</th><th>Доблесть</th><th>Источники</th><th>Сцена</th><th>Цель</th><th>Время</th>
+                </tr></thead>
+                <tbody>
+                  <tr data-detail="Клан Eternals (1613) · мастер Crаg_Hack · иконки: 3_1613, 26_1613, 27_1613"><td class="id">4976</td><td class="nick">ТвояMамка</td><td><span class="tag cls">Паладин</span></td><td><span class="tag guild">Eternals</span></td><td class="num">1613</td><td class="num">105</td><td>Капитан</td><td class="num">43</td><td>4503, 92</td><td class="num">694629</td><td class="id">2069979760</td><td>1796559576</td></tr>
+                  <tr data-detail="Клан Eternals (1613) · класс из 108"><td class="id">31856</td><td class="nick">Рriorа</td><td><span class="tag cls">Лучник</span></td><td><span class="tag guild">Eternals</span></td><td class="num">1613</td><td class="num">105</td><td>Капитан</td><td class="num">212</td><td>4503, 92</td><td class="num">694629</td><td class="id">2071398112</td><td>1796577751</td></tr>
+                  <tr data-detail="Клан Eternals (1613) · карточка 30504: камни 68156 Камень гор, 38155 Камень Цзин Юэ"><td class="id">7584500</td><td class="nick">Angel_Fox</td><td><span class="tag cls">Друид</span></td><td><span class="tag guild">Eternals</span></td><td class="num">1613</td><td class="num">105</td><td>Рядовой</td><td class="num">240</td><td>4503, 30504</td><td class="num">694629</td><td class="id">2083808224</td><td>1796584607</td></tr>
+                  <tr data-detail="Клан Eternals (1613)"><td class="id">2082946116</td><td class="nick">Шaлyнишкa</td><td><span class="tag cls">Убийца</span></td><td><span class="tag guild">Eternals</span></td><td class="num">1613</td><td class="num">105</td><td>Рядовой</td><td class="num">56</td><td>4503, 92</td><td class="num">694629</td><td class="id">2082962288</td><td>1796580490</td></tr>
+                  <tr data-detail="Клан Eternals (1613)"><td class="id">2072399923</td><td class="nick">Deplоre</td><td><span class="tag cls">Убийца</span></td><td><span class="tag guild">Eternals</span></td><td class="num">1613</td><td class="num">105</td><td>Рядовой</td><td class="num">48</td><td>4503, 92</td><td class="num">694629</td><td class="id">0</td><td>1796584317</td></tr>
+                  <tr data-detail="Клан не найден в трафике · класс только из 108"><td class="id">2081622497</td><td class="nick">Singulaг</td><td><span class="tag cls">Убийца</span></td><td><span class="tag none">—</span></td><td class="num">—</td><td class="num">105</td><td></td><td></td><td>92</td><td class="num">694629</td><td class="id">2147242753</td><td>1796581505</td></tr>
+                  <tr data-detail="Клан Aura (93015) · из карточки 30504"><td class="id">2070239120</td><td class="nick">Somehalе</td><td><span class="tag cls">Жнец</span></td><td><span class="tag guild">Aura</span></td><td class="num">93015</td><td class="num">105</td><td>Рядовой</td><td class="num">150</td><td>30504, 4503</td><td class="num">694629</td><td class="id">0</td><td>1796580623</td></tr>
+                  <tr data-detail="Мастер гильдии Murr (6) · ник найден в чате"><td class="id">13218705</td><td class="nick">oтБога</td><td><span class="tag cls">Шаман</span></td><td><span class="tag guild">Murr</span></td><td class="num">6</td><td class="num">105</td><td>Мастер</td><td class="num">20</td><td>4815, 133</td><td class="num">694629</td><td class="id">0</td><td></td></tr>
+                  <tr data-detail="Гильдия не передана ни в одном пакете этой записи"><td class="id">2072657872</td><td class="nick">SаITаMа</td><td><span class="tag none">—</span></td><td><span class="tag none">—</span></td><td class="num">—</td><td></td><td></td><td></td><td>92</td><td class="num">694629</td><td class="id">0</td><td>1796582911</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="foot"><span>9 строк</span><span>·</span><span>8 колонок</span><span class="grow"></span><span>клик по строке раскрывает подробности · прокрутка: колесо и Shift+колесо</span></div>
+          </div>
+
+          <div class="card">
+            <div class="hd"><span class="t">Гильдии с иконками</span><span class="right"><span class="chip">134</span><button class="btn sm">Выгрузить</button></span></div>
+            <div class="gridwrap"><table class="grid">
+              <thead><tr><th>ID</th><th>Название</th><th>Участников</th><th>Единство</th><th>Ранг</th><th>Мастер</th><th>Иконки DDS</th></tr></thead>
+              <tbody>
+                <tr><td class="id">1613</td><td class="nick">Eternals</td><td class="num">190</td><td class="num">29865</td><td class="num">1</td><td class="id">13287682</td><td>26_1613 · 3_1613 · 27_1613</td></tr>
+                <tr><td class="id">93015</td><td class="nick">Aura</td><td class="num">200</td><td class="num">25406</td><td class="num">0</td><td class="id">2070239120</td><td>3_93015</td></tr>
+                <tr><td class="id">6</td><td class="nick">Murr</td><td class="num">189</td><td class="num">20171</td><td class="num">1</td><td class="id">7760769</td><td>3_6 · 24_6 · 25_6 · 26_6 · 27_6 · 28_6</td></tr>
+                <tr><td class="id">42446</td><td class="nick">КopниOзеp</td><td class="num">199</td><td class="num">43327</td><td class="num">1</td><td class="id">12084774</td><td>2_42446</td></tr>
+                <tr><td class="id">51285</td><td class="nick">Order</td><td class="num">200</td><td class="num">29486</td><td class="num">1</td><td class="id">2083156641</td><td>3_51285</td></tr>
+              </tbody>
+            </table></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ════════════════════ ВАРИАНТ B ════════════════════ -->
+<section class="variant" id="v-b">
+  <div class="app">
+    <div class="top">
+      <span class="logo"><span class="mark">◆</span> PWtool</span>
+      <span class="sep"></span>
+      <span class="crumb">Рабочее место · <b>2026-12-06_20-17-10</b></span>
+      <span class="right">
+        <button class="btn ghost">⌘K</button>
+        <span class="chip good"><span class="dot ok"></span> онлайн-база</span>
+      </span>
+    </div>
+    <div class="ws">
+      <aside class="list">
+        <div class="search"><input placeholder="Фильтр записей и разборов…"></div>
+        <div class="items">
+          <div class="item on"><div class="l1">◆ 2026-12-06_20-17-10</div><div class="l2"><span>68 183 пакета</span><span>100%</span></div></div>
+          <div class="item"><div class="l1">◇ 2026-12-05_20-17-37</div><div class="l2"><span>54 902 пакета</span><span>100%</span></div></div>
+          <div class="item"><div class="l1">◇ 2026-12-04_14-13-26</div><div class="l2"><span>41 118 пакетов</span><span>99%</span></div></div>
+          <div class="item"><div class="l1">◇ 2026-12-03_16-18-06</div><div class="l2"><span>28 744 пакета</span><span>98%</span></div></div>
+          <div class="item"><div class="l1">◇ 2026-12-02_20-04-58</div><div class="l2"><span>12 301 пакет</span><span>97%</span></div></div>
+        </div>
+      </aside>
+      <div class="pane">
+        <div class="ptabs">
+          <span class="pt on">Персонажи <span class="x">✕</span></span>
+          <span class="pt">Гильдии <span class="x">✕</span></span>
+          <span class="pt">Чат <span class="x">✕</span></span>
+          <span class="pt">Урон по драконам <span class="x">✕</span></span>
+        </div>
+        <div class="toolbar">
+          <input type="search" placeholder="Поиск: ID, ник, клан…" data-filter>
+          <span class="chip accent"><b>все</b> 1 547</span>
+          <span class="chip"><b>с кланом</b> 343</span>
+          <span class="chip"><b>с классом</b> 1 191</span>
+          <span class="grow"></span>
+          <button class="btn sm" data-act="dense">Плотно</button>
+          <details class="colmenu" data-colmenu><summary>Колонки ▾</summary><div class="pop"></div></details>
+        </div>
+        <div class="gridwrap" data-gridwrap>
+          <table class="grid" id="tB">
+            <thead><tr><th>ID</th><th>Ник</th><th>Класс</th><th>Клан</th><th>ID клана</th><th>Источники</th><th>Время</th></tr></thead>
+            <tbody>
+              <tr class="sel" data-detail="Выбран: карточка справа. 30504 пришёл в записи 2026-12-04."><td class="id">7584500</td><td class="nick">Angel_Fox</td><td><span class="tag cls">Друид</span></td><td><span class="tag guild">Eternals</span></td><td class="num">1613</td><td>4503, 30504</td><td>1796584607</td></tr>
+              <tr data-detail="Гильдия из карточки 30504"><td class="id">2070239120</td><td class="nick">Somehalе</td><td><span class="tag cls">Жнец</span></td><td><span class="tag guild">Aura</span></td><td class="num">93015</td><td>30504, 4503</td><td>1796580623</td></tr>
+              <tr data-detail="Только 92: внешность и ID, класса и клана нет"><td class="id">2081622497</td><td class="nick">Singulaг</td><td><span class="tag none">—</span></td><td><span class="tag none">—</span></td><td class="num">—</td><td>92</td><td>1796581505</td></tr>
+              <tr data-detail="Клан Eternals (1613)"><td class="id">2082946116</td><td class="nick">Шaлyнишкa</td><td><span class="tag cls">Убийца</span></td><td><span class="tag guild">Eternals</span></td><td class="num">1613</td><td>4503, 92</td><td>1796580490</td></tr>
+              <tr data-detail="Мастер Murr (6)"><td class="id">13218705</td><td class="nick">oтБога</td><td><span class="tag cls">Шаман</span></td><td><span class="tag guild">Murr</span></td><td class="num">6</td><td>4815, 133</td><td></td></tr>
+              <tr data-detail="Гильдия не передана"><td class="id">2072657872</td><td class="nick">SаITаMа</td><td><span class="tag none">—</span></td><td><span class="tag none">—</span></td><td class="num">—</td><td>92</td><td>1796582911</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="foot"><span>6 из 1 547</span><span class="grow"></span><span>клик: выбрать · двойной клик: раскрыть · Esc: снять</span></div>
+      </div>
+      <aside class="inspector">
+        <div class="insp-hd">
+          <div class="badge-icon">◈</div>
+          <div><div class="nm">Angel_Fox</div><div class="sub">ID 7584500 · Eternals (1613)</div></div>
+        </div>
+        <div class="kv">
+          <span class="k">Класс</span><span class="v">Друид (108)</span>
+          <span class="k">Уровень</span><span class="v">105</span>
+          <span class="k">Должность</span><span class="v">Рядовой</span>
+          <span class="k">Доблесть</span><span class="v">240</span>
+          <span class="k">Клан</span><span class="v">Eternals · 1613</span>
+          <span class="k">Иконка</span><span class="v">26_1613 · 3_1613 · 27_1613</span>
+          <span class="k">Источники</span><span class="v">4503, 30504</span>
+        </div>
+        <div class="mini">
+          <div class="t">Камни в экипировке (30504)</div>
+          <div class="row"><span>68156</span><b>Камень гор</b></div>
+          <div class="row"><span>38155</span><b>Камень Цзин Юэ</b></div>
+          <div class="row"><span>68153</span><b>Солнечный камень</b></div>
+        </div>
+        <div class="mini">
+          <div class="t">Вложенные предметы</div>
+          <div class="row"><span>11879 · Пер-ка копий</span><b>400</b></div>
+          <div class="row"><span>11876 · П-ка маг. сфер</span><b>8</b></div>
+          <div class="row"><span>10272 · Неб.кн. инт</span><b>10</b></div>
+        </div>
+        <div class="mini">
+          <div class="t">Урон по драконам</div>
+          <div class="row"><span>Дракон бездны</span><b>8 698 064</b></div>
+          <div class="row"><span>Древний дракон</span><b>4 371 850</b></div>
+          <div class="row"><span>Дракон бездны</span><b>3 900 000</b></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<!-- ════════════════════ ВАРИАНТ C ════════════════════ -->
+<section class="variant" id="v-c">
+  <div class="app">
+    <div class="top">
+      <span class="logo"><span class="mark">◆</span> PWtool</span>
+      <span class="sep"></span>
+      <span class="crumb"><b>Аналитик</b> · 2026-12-06_20-17-10</span>
+      <span class="right">
+        <span class="hintkey"><kbd>F</kbd> фильтр</span>
+        <span class="hintkey"><kbd>K</kbd> команды</span>
+        <button class="btn">SQL</button>
+        <button class="btn pri">Выгрузить</button>
+      </span>
+    </div>
+    <div class="filterbar">
+      <span class="f">Пакет <select><option>все</option><option>92</option><option>108</option><option>30504</option><option>4817</option></select></span>
+      <span class="f">Клан <select><option>любой</option><option>Eternals</option><option>Aura</option><option>нет</option></select></span>
+      <span class="f">Класс <select><option>любой</option><option>Убийца</option><option>Друид</option><option>Жрец</option></select></span>
+      <span class="f">Время <input type="search" value="МСК 20:17–22:21" style="width:120px"></span>
+      <span class="grow" style="flex:1"></span>
+      <span class="chip good">фильтр: 1 547 → 343</span>
+      <button class="btn sm ghost">Сбросить</button>
+    </div>
+    <div class="workspace">
+      <div class="center">
+        <div class="gridwrap" data-gridwrap style="max-height:none;flex:1">
+          <table class="grid firstcol" id="tC">
+            <thead><tr><th>ID</th><th>Ник</th><th>Класс</th><th>Клан</th><th>ID клана</th><th>Ур.</th><th>Долж.</th><th>Доблесть</th><th>Пакеты</th><th>Урон</th><th>Последний раз</th></tr></thead>
+            <tbody>
+              <tr class="sel" data-detail="Карточка справа. Сортировка по урону, только подтверждённые кланы."><td class="id">2083048016</td><td class="nick">Liridas</td><td><span class="tag cls">Убийца</span></td><td><span class="tag guild">Eternals</span></td><td class="num">1613</td><td class="num">105</td><td>Рядовой</td><td class="num">12</td><td>92, 30504</td><td class="num"><span class="heat"></span>8 698 064</td><td>20:23</td></tr>
+              <tr data-detail="Клан Eternals (1613)"><td class="id">7223184</td><td class="nick">арзеус'sr</td><td><span class="tag cls">Воин</span></td><td><span class="tag guild">Eternals</span></td><td class="num">1613</td><td class="num">105</td><td>Рядовой</td><td class="num">26</td><td>92</td><td class="num"><span class="heat"></span>8 300 000</td><td>20:23</td></tr>
+              <tr data-detail="Клан не найден в трафике"><td class="id">2081622497</td><td class="nick">Singulaг</td><td><span class="tag cls">Убийца</span></td><td><span class="tag none">—</span></td><td class="num">—</td><td class="num">105</td><td></td><td></td><td>92</td><td class="num"><span class="heat"></span>9 053 204</td><td>20:25</td></tr>
+              <tr data-detail="Клан Eternals (1613)"><td class="id">3418578</td><td class="nick">fаncy</td><td><span class="tag cls">Убийца</span></td><td><span class="tag guild">Eternals</span></td><td class="num">1613</td><td class="num">105</td><td>Рядовой</td><td class="num">22</td><td>92</td><td class="num"><span class="heat"></span>7 771 489</td><td>20:25</td></tr>
+              <tr data-detail="Клан Eternals (1613)"><td class="id">2072399923</td><td class="nick">Deplоre</td><td><span class="tag cls">Убийца</span></td><td><span class="tag guild">Eternals</span></td><td class="num">1613</td><td class="num">105</td><td>Рядовой</td><td class="num">48</td><td>92, 4503</td><td class="num"><span class="heat"></span>7 529 476</td><td>20:25</td></tr>
+              <tr data-detail="Клан Eternals (1613)"><td class="id">2082946116</td><td class="nick">Шaлyнишкa</td><td><span class="tag cls">Убийца</span></td><td><span class="tag guild">Eternals</span></td><td class="num">1613</td><td class="num">105</td><td>Рядовой</td><td class="num">56</td><td>92, 4503</td><td class="num"><span class="heat"></span>7 485 987</td><td>20:25</td></tr>
+              <tr data-detail="Клан Aura (93015)"><td class="id">2070239120</td><td class="nick">Somehalе</td><td><span class="tag cls">Жнец</span></td><td><span class="tag guild">Aura</span></td><td class="num">93015</td><td class="num">105</td><td>Рядовой</td><td class="num">150</td><td>30504</td><td class="num"><span class="heat"></span>6 120 300</td><td>20:24</td></tr>
+              <tr data-detail="Гильдия не передана"><td class="id">2146871600</td><td class="nick">головa</td><td><span class="tag none">—</span></td><td><span class="tag none">—</span></td><td class="num">—</td><td class="num">105</td><td></td><td></td><td>92</td><td class="num"><span class="heat"></span>7 837 044</td><td>20:25</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="statusbar">
+          <span>8 строк · 3 боя · 0 ошибок</span>
+          <span class="grow"></span>
+          <span>сортировка: урон ↓</span>
+          <span>клан доказан: 6/8</span>
+          <span>класс: 6/8</span>
+        </div>
+      </div>
+      <aside class="drawer">
+        <div class="insp-hd">
+          <div class="badge-icon">◈</div>
+          <div><div class="nm">Liridas</div><div class="sub">2083048016 · Eternals (1613)</div></div>
+        </div>
+        <div class="alert warn"><span class="ic">!</span><span>Гильдия и класс взяты из разных пакетов: 30504 и 92. При расхождении источников приоритет у 108, затем 30504.</span></div>
+        <div class="kv">
+          <span class="k">Класс</span><span class="v">Убийца</span>
+          <span class="k">Уровень</span><span class="v">105</span>
+          <span class="k">Клан</span><span class="v">Eternals · 1613</span>
+          <span class="k">Доблесть</span><span class="v">12</span>
+          <span class="k">Пакеты</span><span class="v">92, 30504</span>
+        </div>
+        <div class="mini">
+          <div class="t">Урон по драконам</div>
+          <div class="row"><span>Дракон бездны</span><b>4 326 214</b></div>
+          <div class="row"><span>Древний дракон</span><b>4 371 850</b></div>
+          <div class="row"><span>Дракон бездны</span><b>0</b></div>
+        </div>
+        <div class="mini">
+          <div class="t">Источники полей</div>
+          <div class="row"><span>ID</span><b>92, 30504</b></div>
+          <div class="row"><span>Ник</span><b>92</b></div>
+          <div class="row"><span>Класс</span><b>108</b></div>
+          <div class="row"><span>Клан</span><b>30504</b></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<script>
+// переключатель вариантов
+document.querySelectorAll('.switch .tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.switch .tabs button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.variant').forEach(v => v.classList.remove('on'));
+  document.getElementById('v-' + b.dataset.v).classList.add('on');
+});
+
+// общие действия с таблицами
+document.querySelectorAll('[data-act]').forEach(btn => btn.onclick = () => {
+  const variant = btn.closest('.variant');
+  const wrap = variant.querySelector('[data-gridwrap]');
+  if (btn.dataset.act === 'wrap') {
+    wrap.querySelector('table').classList.toggle('wrap');
+    btn.classList.toggle('pri');
+  }
+  if (btn.dataset.act === 'dense') {
+    wrap.classList.toggle('compact');
+    btn.classList.toggle('pri');
+  }
+});
+
+// меню колонок: галочки по заголовкам
+document.querySelectorAll('[data-colmenu]').forEach(menu => {
+  const variant = menu.closest('.variant');
+  const table = variant.querySelector('table.grid');
+  const pop = menu.querySelector('.pop');
+  const style = document.createElement('style');
+  document.head.appendChild(style);
+  const hidden = new Set();
+  const rebuild = () => {
+    style.textContent = [...hidden].map(i =>
+      `#${table.id} th:nth-child(${i}), #${table.id} td:nth-child(${i}){display:none}`
+    ).join('\n');
+  };
+  [...table.querySelectorAll('thead th')].forEach((th, i) => {
+    const label = document.createElement('label');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.checked = true;
+    cb.onchange = () => {
+      if (cb.checked) hidden.delete(i + 1); else hidden.add(i + 1);
+      rebuild();
+    };
+    label.appendChild(cb); label.appendChild(document.createTextNode(th.textContent.trim()));
+    pop.appendChild(label);
+  });
+});
+
+// поиск по таблице
+document.querySelectorAll('[data-filter]').forEach(input => input.oninput = () => {
+  const variant = input.closest('.variant');
+  const q = input.value.toLowerCase();
+  variant.querySelectorAll('table.grid tbody tr').forEach(tr => {
+    if (tr.classList.contains('detail')) return;
+    tr.style.display = tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+  });
+});
+
+// раскрытие строк
+document.querySelectorAll('table.grid').forEach(table => {
+  table.querySelectorAll('tbody tr').forEach(tr => {
+    if (!tr.dataset.detail) return;
+    tr.style.cursor = 'pointer';
+    tr.onclick = ev => {
+      if (ev.target.closest('input,select,button')) return;
+      const next = tr.nextElementSibling;
+      if (next && next.classList.contains('detail')) { next.remove(); return; }
+      const cols = table.querySelectorAll('thead th').length;
+      const row = document.createElement('tr');
+      row.className = 'detail';
+      const cell = document.createElement('td');
+      cell.colSpan = cols;
+      cell.textContent = tr.dataset.detail;
+      row.appendChild(cell);
+      tr.after(row);
+    };
+  });
+});
+
+// табы-заглушки
+document.querySelectorAll('[data-tabs] button').forEach(b => b.onclick = () => {
+  b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+});
+</script>
+</body>
+</html>
