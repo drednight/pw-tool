@@ -803,6 +803,8 @@ struct App {
     base_character_filter: String,
     /// Вкладка карточки выбранного объекта: личность, клан, предметы, урон, чат.
     base_card_tab: usize,
+    /// Список записей на «Разборах» таблицей (как в C), а не компактным списком (как в B).
+    analysis_list_table: bool,
     /// Период вида «Единство по неделям»: неделя или месяц.
     base_unity_period: UnityPeriod,
     /// Выбранный месяц в виде «Единство»: год и номер месяца.
@@ -1286,6 +1288,7 @@ impl App {
             base_character: None,
             base_character_filter: String::new(),
             base_card_tab: 0,
+            analysis_list_table: false,
             base_unity_period: UnityPeriod::Week,
             base_unity_month: None,
             merge_database_files: Vec::new(),
@@ -5804,8 +5807,7 @@ impl App {
                 self.select_session(i);
             }
         } else {
-            self.session_filters_ui(ui);
-            self.session_table_ui(ui);
+            self.session_picker_ui(ui);
             Self::card(ui, "Действия", |ui| {
                 ui.horizontal(|ui| {
                     if ui.button("обновить список").clicked() {
@@ -6057,6 +6059,131 @@ impl App {
     }
 
     /// Таблица записей: одна строка на запись, с числами только по расшифрованному.
+    /// Выбор записи: компактный список (вариант B) или полная таблица (вариант C).
+    ///
+    /// Компактный список — это обычный вертикальный список кликабельных строк:
+    /// название записи, состояние и размер. Для разбора одной сессии он удобнее
+    /// широкой таблицы, а таблица остаётся одним переключателем.
+    fn session_picker_ui(&mut self, ui: &mut egui::Ui) {
+        let mut table = self.analysis_list_table;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Записи").strong().color(HEADING));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.selectable_label(table, "▤ таблица").clicked() {
+                    table = true;
+                }
+                if ui.selectable_label(!table, "☰ список").clicked() {
+                    table = false;
+                }
+            });
+        });
+        ui.add_space(4.0);
+        self.analysis_list_table = table;
+        if table {
+            self.session_filters_ui(ui);
+            self.session_table_ui(ui);
+            return;
+        }
+
+        let query = self.session_filter.trim().to_lowercase();
+        let from = self.session_from.trim().to_string();
+        let to = self.session_to.trim().to_string();
+        let visible: Vec<usize> = self
+            .sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| {
+                if self.session_only_decoded && !s.contents.is_decoded() {
+                    return false;
+                }
+                let day = s.name.get(..10).unwrap_or("");
+                if !from.is_empty() && day < from.as_str() {
+                    return false;
+                }
+                if !to.is_empty() && day > to.as_str() {
+                    return false;
+                }
+                query.is_empty()
+                    || format!("{} {}", s.title(), s.dir.display())
+                        .to_lowercase()
+                        .contains(&query)
+            })
+            .map(|(i, _)| i)
+            .collect();
+
+        let mut pick = None;
+        Self::card(ui, &format!("Записи · {}", visible.len()), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.session_filter)
+                        .hint_text("дата, время или путь")
+                        .desired_width(170.0),
+                );
+                ui.checkbox(&mut self.session_only_decoded, "только расшифрованные");
+                if ui.small_button("обновить").clicked() {
+                    self.reload_sessions();
+                    self.say("список записей обновлён");
+                }
+            });
+            ui.add_space(4.0);
+            if visible.is_empty() {
+                Self::empty_state(
+                    ui,
+                    "◉",
+                    "Записей нет",
+                    if self.session_only_decoded {
+                        "Снимите фильтр «только расшифрованные» или обновите список."
+                    } else {
+                        "Сделайте запись на вкладке «Захват» или разберите .pcap на «Расшифровке»."
+                    },
+                );
+                return;
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("sessions_compact")
+                .max_height(300.0)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for i in visible {
+                        let selected = self.session_sel == Some(i);
+                        let s = &self.sessions[i];
+                        let text = format!(
+                            "{}\n{} · {}",
+                            s.title(),
+                            s.contents.state(),
+                            fmt::bytes(s.size)
+                        );
+                        let button = egui::Button::new(
+                            RichText::new(text).small().color(if selected {
+                                HEADING
+                            } else {
+                                TEXT
+                            }),
+                        )
+                        .fill(if selected {
+                            mix(TILE, ACCENT, 0.22)
+                        } else {
+                            CARD
+                        })
+                        .stroke(Stroke::new(
+                            1.0,
+                            if selected { ACCENT } else { CARD_BORDER },
+                        ))
+                        .corner_radius(R_CTRL);
+                        if ui
+                            .add_sized([ui.available_width(), 38.0], button)
+                            .clicked()
+                        {
+                            pick = Some(i);
+                        }
+                    }
+                });
+        });
+        if let Some(i) = pick {
+            self.select_session(i);
+        }
+    }
+
     fn session_table_ui(&mut self, ui: &mut egui::Ui) {
         // Какие записи проходят фильтр.
         let query = self.session_filter.trim().to_lowercase();
