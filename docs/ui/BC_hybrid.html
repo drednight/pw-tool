@@ -32,7 +32,7 @@
 <body>
 <header class="pager">
   <span class="brand">PWtool · BC · Гибрид (основа C)</span>
-  <button data-p="capture" class="on">Захват</button><button data-p="decode">Расшифровка</button><button data-p="summary">Сводка</button><button data-p="files">Файлы</button><button data-p="tables">Таблицы</button><button data-p="chat">Чат</button><button data-p="history">История гильдии</button><button data-p="events">События</button><button data-p="anomalies">Стоит посмотреть</button><button data-p="compare">Сравнение</button><button data-p="search">Поиск</button><button data-p="base">База</button><button data-p="settings">Настройки</button>
+  <button data-p="capture" class="on">Захват</button><button data-p="decode">Расшифровка</button><button data-p="summary">Сводка</button><button data-p="tables">Таблицы</button><button data-p="chat">Чат</button><button data-p="history">История гильдии</button><button data-p="events">События</button><button data-p="anomalies">Стоит посмотреть</button><button data-p="compare">Сравнение</button><button data-p="search">Поиск</button><button data-p="base">База</button><button data-p="settings">Настройки</button>
   <span class="hint">☰ сворачивает список слева</span>
 </header>
 <section class="page on" id="capture">
@@ -138,6 +138,17 @@
             <button class="btn" style="justify-content:flex-start;text-align:left">◇ История гильдии</button>
             <button class="btn" style="justify-content:flex-start;text-align:left">◷ События · 9 120</button>
             <button class="btn" style="justify-content:flex-start;text-align:left">! Стоит посмотреть · 4</button>
+          </div>
+        </div>
+        <div class="card"><div class="hd"><span class="t">Файлы записи</span><span class="right"><span class="chip">13 файлов</span><button class="btn sm">Открыть папку</button></span></div>
+          <div class="bd">
+            <div class="filelist">
+              <div class="file"><span>▣</span><span class="nm">s2c.bin</span><span class="sz">16 528 217 Б</span><button class="btn sm ghost">просмотр</button></div>
+              <div class="file"><span>▣</span><span class="nm">c2s.bin</span><span class="sz">223 845 Б</span><button class="btn sm ghost">просмотр</button></div>
+              <div class="file"><span>▤</span><span class="nm">чат_весь.csv</span><span class="sz">16 418 строк</span><button class="btn sm ghost">просмотр</button></div>
+              <div class="file"><span>▤</span><span class="nm">таблицы\</span><span class="sz">6 файлов</span><button class="btn sm ghost">просмотр</button></div>
+              <div class="file"><span>▤</span><span class="nm">dump\</span><span class="sz">13 файлов</span><button class="btn sm ghost">просмотр</button></div>
+            </div>
           </div>
         </div>
         <div class="card"><div class="hd"><span class="t">Покрытие по потокам</span></div>
@@ -505,11 +516,30 @@
         <div class="foot"><span>5 из 1 547</span><span class="grow"></span><span>истина в pwtool.db · CSV — выгрузка</span></div>
       </div>
     </div>
-    <aside class="inspector">
+    <aside class="inspector" data-ctabs>
       <h3>Карточка персонажа</h3>
       <div class="insp-hd"><div class="badge-icon">◈</div><div><div class="nm">Angel_Fox</div><div class="sub">ID 7584500 · Eternals (1613)</div></div></div>
-      <div class="kv"><span class="k">Класс</span><span class="v">Друид</span><span class="k">Уровень</span><span class="v">105</span><span class="k">Должность</span><span class="v">Рядовой</span><span class="k">Доблесть</span><span class="v">240</span><span class="k">Прошлые ники</span><span class="v">—</span><span class="k">Записей</span><span class="v">5</span></div>
-      <div class="mini"><div class="t">Камни (30504)</div><div class="row"><span>68156</span><b>Камень гор</b></div><div class="row"><span>38155</span><b>Камень Цзин Юэ</b></div></div>
+      <div class="tabs" style="margin-bottom:8px">
+        <button class="on" data-ctab="0">личность</button><button data-ctab="1">клан</button><button data-ctab="2">предметы</button><button data-ctab="3">урон</button><button data-ctab="4">чат</button>
+      </div>
+      <div data-cpanel="0">
+        <div class="kv"><span class="k">Класс</span><span class="v">Друид</span><span class="k">Уровень</span><span class="v">105</span><span class="k">Должность</span><span class="v">Рядовой</span><span class="k">Доблесть</span><span class="v">240</span><span class="k">Прошлые ники</span><span class="v">—</span><span class="k">Записей</span><span class="v">5</span></div>
+        <div class="mini"><div class="t">Источники</div><div class="row"><span>ID</span><b>92, 30504</b></div><div class="row"><span>Ник</span><b>4503</b></div><div class="row"><span>Класс</span><b>108</b></div><div class="row"><span>Клан</span><b>30504</b></div></div>
+      </div>
+      <div data-cpanel="1" style="display:none">
+        <div class="kv"><span class="k">Гильдия</span><span class="v">Eternals</span><span class="k">ID клана</span><span class="v">1613</span><span class="k">Иконки</span><span class="v">26_1613 · 3_1613 · 27_1613</span></div>
+        <div class="mini"><div class="t">Откуда</div><div class="row"><span>30504</span><b>хвост −4</b></div><div class="row"><span>4817</span><b>+ID клана</b></div><div class="row"><span>4503</span><b>по мастеру</b></div></div>
+      </div>
+      <div data-cpanel="2" style="display:none">
+        <div class="mini"><div class="t">Камни в экипировке (30504)</div><div class="row"><span>68156</span><b>Камень гор</b></div><div class="row"><span>38155</span><b>Камень Цзин Юэ</b></div><div class="row"><span>68153</span><b>Солнечный камень</b></div></div>
+        <div class="mini"><div class="t">Вложенные предметы</div><div class="row"><span>11879 · Пер-ка копий</span><b>400</b></div><div class="row"><span>11876 · П-ка маг. сфер</span><b>8</b></div><div class="row"><span>10272 · Неб.кн. инт</span><b>10</b></div></div>
+      </div>
+      <div data-cpanel="3" style="display:none">
+        <div class="mini"><div class="t">Урон по драконам</div><div class="row"><span>Дракон бездны</span><b>8 698 064</b></div><div class="row"><span>Древний дракон</span><b>4 371 850</b></div><div class="row"><span>Дракон бездны</span><b>3 900 000</b></div></div>
+      </div>
+      <div data-cpanel="4" style="display:none">
+        <div class="mini"><div class="t">Чат</div><div class="row"><span>Реплик</span><b>0</b></div><div class="row"><span>Каналы</span><b>—</b></div></div>
+      </div>
     </aside>
   </div>
 </div>
@@ -602,6 +632,12 @@ document.querySelectorAll('.pager button[data-p]').forEach(b => b.onclick = () =
   document.querySelectorAll('.pager button[data-p]').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('.page').forEach(p => p.classList.remove('on'));
   document.getElementById(b.dataset.p).classList.add('on');
+});
+document.querySelectorAll('[data-ctabs]').forEach(box => {
+  box.querySelectorAll('[data-ctab]').forEach(b => b.onclick = () => {
+    box.querySelectorAll('[data-ctab]').forEach(x => x.classList.toggle('on', x === b));
+    box.querySelectorAll('[data-cpanel]').forEach(p => p.style.display = (p.dataset.cpanel === b.dataset.ctab) ? '' : 'none');
+  });
 });
 document.querySelectorAll('[data-toggle-list]').forEach(btn => btn.onclick = () => {
   const page = btn.closest('.page'); const list = page.querySelector('.list');

@@ -801,6 +801,8 @@ struct App {
     base_character: Option<u32>,
     /// Фильтр перечня персонажей слева: имя или ID.
     base_character_filter: String,
+    /// Вкладка карточки выбранного объекта: личность, клан, предметы, урон, чат.
+    base_card_tab: usize,
     /// Период вида «Единство по неделям»: неделя или месяц.
     base_unity_period: UnityPeriod,
     /// Выбранный месяц в виде «Единство»: год и номер месяца.
@@ -1283,6 +1285,7 @@ impl App {
             base_searched: false,
             base_character: None,
             base_character_filter: String::new(),
+            base_card_tab: 0,
             base_unity_period: UnityPeriod::Week,
             base_unity_month: None,
             merge_database_files: Vec::new(),
@@ -5246,6 +5249,65 @@ impl App {
                 }
             });
         });
+        Self::card(ui, "Пути и данные", |ui| {
+            let places: [(&str, PathBuf); 5] = [
+                ("Настройки", workspace::settings_dir()),
+                ("Таблицы", workspace::tables_dir()),
+                ("Отчёты", workspace::reports_dir()),
+                ("Записи", workspace::recordings()),
+                ("База", db::ensure_dir()),
+            ];
+            egui::Grid::new("settings_paths")
+                .num_columns(3)
+                .spacing([12.0, 4.0])
+                .show(ui, |ui| {
+                    for (name, path) in &places {
+                        ui.label(RichText::new(*name).small().strong().color(MUTED));
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(path.display().to_string())
+                                    .small()
+                                    .color(FAINT),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(path.display().to_string());
+                        if ui.small_button("открыть").clicked() {
+                            match actions::open_folder(path) {
+                                Ok(()) => self.say(format!("открыта папка «{}»", name)),
+                                Err(e) => self.say(format!("не удалось открыть: {}", e)),
+                            }
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+        Self::card(ui, "О программе", |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "PWtool {} · перехват и расшифровка Perfect World, таблицы, \
+                     история гильдии, разбор боя.",
+                    env!("CARGO_PKG_VERSION")
+                ))
+                .small(),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(format!(
+                    "Корень проекта: {}",
+                    workspace::root_text()
+                ))
+                .small()
+                .color(MUTED),
+            );
+            ui.add_space(4.0);
+            if ui.small_button("открыть корень проекта").clicked() {
+                match actions::open_folder(&workspace::root()) {
+                    Ok(()) => self.say("открыт корень проекта"),
+                    Err(e) => self.say(format!("не удалось открыть: {}", e)),
+                }
+            }
+        });
     }
 
     /// Единый захват: пишет трафик и сразу расшифровывает.
@@ -5856,7 +5918,8 @@ impl App {
             &[
                 AnalysisView::All,
                 AnalysisView::Summary,
-                AnalysisView::Files,
+                // Файлы убраны из полосы вкладок: они открываются кнопкой
+                // «Все файлы» на Сводке и остаются отдельной панелью.
                 AnalysisView::Tables,
                 AnalysisView::Damage,
                 AnalysisView::Chat,
@@ -10918,6 +10981,7 @@ impl App {
                 &base_header,
                 &base_rows,
             );
+            let mut card_tab = self.base_card_tab;
             let App {
                 base_grid,
                 base_store,
@@ -10994,19 +11058,57 @@ impl App {
                             .and_then(|b| b.observations_of(&entity, &key).ok())
                             .unwrap_or_default();
                         ui.add_space(10.0);
-                        Self::card(ui, "История объекта", |ui| {
+                        Self::card(ui, "Карточка объекта", |ui| {
+                            // Вкладки режут наблюдения по смыслу поля: широкий
+                            // список в одной колонке иначе теряется.
+                            ui.horizontal_wrapped(|ui| {
+                                for (i, name) in ["личность", "клан", "предметы", "урон", "чат"]
+                                    .iter()
+                                    .enumerate()
+                                {
+                                    let on = card_tab == i;
+                                    let b = egui::Button::new(
+                                        RichText::new(*name)
+                                            .small()
+                                            .color(if on { HEADING } else { MUTED }),
+                                    )
+                                    .fill(if on { TILE } else { CARD })
+                                    .corner_radius(R_CTRL);
+                                    if ui.add(b).clicked() {
+                                        card_tab = i;
+                                    }
+                                }
+                            });
+                            ui.add_space(6.0);
+                            let needles: &[&str] = match card_tab {
+                                1 => &["клан", "гильд", "faction", "guild"],
+                                2 => &["предмет", "item", "экип", "equip"],
+                                3 => &["урон", "damage", "удар"],
+                                4 => &["чат", "chat"],
+                                _ => &[],
+                            };
+                            let shown: Vec<_> = hist
+                                .iter()
+                                .filter(|r| {
+                                    needles.is_empty()
+                                        || needles.iter().any(|n| {
+                                            r.observation.field.to_lowercase().contains(n)
+                                        })
+                                })
+                                .collect();
                             ui.label(
                                 RichText::new(format!(
-                                    "{}:{} — наблюдений: {}",
+                                    "{}:{} — наблюдений: {} (показано {})",
                                     entity,
                                     key,
-                                    hist.len()
+                                    hist.len(),
+                                    shown.len()
                                 ))
                                 .small()
                                 .color(MUTED),
                             );
                             ui.add_space(6.0);
-                            if hist.is_empty() {
+                            if shown.is_empty() {
                                 ui.label(
                                     RichText::new("По этому объекту наблюдений нет.")
                                         .small()
@@ -11034,7 +11136,7 @@ impl App {
                                                     );
                                                 }
                                                 ui.end_row();
-                                                for r in hist.iter().take(500) {
+                                                for r in shown.iter().take(500) {
                                                     ui.label(
                                                         RichText::new(&r.observation.field)
                                                             .small()
@@ -11066,9 +11168,9 @@ impl App {
                                                 }
                                             });
                                     });
-                                if hist.len() > 500 {
+                                if shown.len() > 500 {
                                     ui.label(
-                                        RichText::new(format!("…и ещё {}", hist.len() - 500))
+                                        RichText::new(format!("…и ещё {}", shown.len() - 500))
                                             .small()
                                             .color(FAINT),
                                     );
@@ -11080,6 +11182,7 @@ impl App {
             });
             self.base_character = selected_character;
             self.base_character_filter = character_filter;
+            self.base_card_tab = card_tab;
         }
     }
 
