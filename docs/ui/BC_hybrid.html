@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>PWtool · BC · Гибрид</title>
+<link rel="stylesheet" href="ui.css">
+
+<style>
+.gicon{width:18px;height:18px;border-radius:5px;display:inline-grid;place-items:center;font-size:10px;font-weight:700;color:#0a1220;background:var(--g,#facc15);flex:none;margin-right:6px;border:1px solid rgba(255,255,255,.18)}
+.list{transition:width .15s ease}
+.list.collapsed{width:0;padding:0;border:0;overflow:hidden}
+.setwrap{flex:1;min-height:0;overflow:auto;padding:16px}
+.setmain{max-width:900px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+.setsearch{display:flex;gap:8px;align-items:center}
+.setsearch input{flex:1;background:var(--bg);border:1px solid var(--border);border-radius:9px;padding:9px 12px;color:var(--text);font:inherit;font-size:13px}
+.setsearch input:focus{outline:none;border-color:var(--accent)}
+.setcard{background:var(--card);border:1px solid var(--border);border-radius:var(--r);overflow:hidden}
+.sethd{display:flex;align-items:center;padding:10px 14px;border-bottom:1px solid var(--border)}
+.sethd .t{font-weight:700;color:var(--heading)}
+.sethd button{margin-left:auto}
+.setrow{display:flex;gap:16px;align-items:center;padding:11px 14px;border-bottom:1px solid rgba(58,63,71,.45)}
+.setrow:last-child{border-bottom:0}
+.setrow:hover{background:rgba(43,47,54,.35)}
+.srl{min-width:0;flex:1}
+.srl b{display:block;color:var(--text);font-weight:600;font-size:13px}
+.srl span{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}
+.setrow select,.setrow input[type=text],.setrow input:not([type]){background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:6px 8px;font-size:12.5px;min-width:180px}
+.switch{display:flex;gap:7px;align-items:center;color:var(--muted);font-size:12px;white-space:nowrap}
+</style>
+
+</head>
+<body>
+<header class="pager">
+  <span class="brand">PWtool · BC · Гибрид (основа C)</span>
+  <button data-p="capture" class="on">Захват</button><button data-p="decode">Расшифровка</button><button data-p="summary">Сводка</button><button data-p="files">Файлы</button><button data-p="tables">Таблицы</button><button data-p="chat">Чат</button><button data-p="history">История гильдии</button><button data-p="events">События</button><button data-p="anomalies">Стоит посмотреть</button><button data-p="compare">Сравнение</button><button data-p="search">Поиск</button><button data-p="base">База</button><button data-p="settings">Настройки</button>
+  <span class="hint">☰ сворачивает список слева</span>
+</header>
+<section class="page on" id="capture">
+<div class="app">
+  <div class="top"><span class="logo"><span class="mark">◆</span> PWtool</span><span class="sep"></span><span class="crumb"><b>Захват</b> · живые счётчики</span>
+    <span class="right"><span class="hintkey"><kbd>S</kbd> старт</span><span class="chip good"><span class="dot ok"></span> готов</span></span></div>
+  <div class="filterbar">
+    <span class="f">Адаптер <select><option>все</option><option>Ethernet</option><option>Karing (TUN)</option></select></span>
+    <span class="f">Порт <input value="29000" style="width:74px"></span>
+    <span class="f">Режим <select><option>живой захват</option><option>только запись</option></select></span>
+    <span class="grow"></span>
+    <span class="chip">in 0</span><span class="chip">handshakes 0</span><span class="chip">decoded 0</span>
+  </div>
+  <div class="workspace">
+    <div class="center">
+      <div class="toolbar"><button class="btn pri">● Начать запись</button><button class="btn" disabled>■ Остановить</button><span class="grow"></span><span class="faint" style="font-size:11px">папка: PWtool\Записи\2026-12-10_12-30-00</span></div>
+      <div class="gridwrap" style="max-height:none;flex:1">
+        <div class="log" style="margin:10px;max-height:none">
+          <div><span class="t">12:30:00</span><span class="in">ожидание пакетов… выбери адаптер и нажми «Начать запись»</span></div>
+          <div><span class="t">12:30:00</span>брандмауэр: правило на входящие кадры есть</div>
+          <div><span class="t">12:30:00</span>права администратора: да</div>
+          <div><span class="t">12:30:01</span>адаптеров активно: 4 (все)</div>
+        </div>
+      </div>
+      <div class="statusbar"><span>● не записывает</span><span>0 пакетов</span><span>0 ключей</span><span class="grow"></span><span>порт 29000</span><span>все адаптеры</span></div>
+    </div>
+    <aside class="drawer">
+      <h3>Окружение</h3>
+      <div class="mini"><div class="t">Проверка</div>
+        <div class="row"><span>pwcap</span><b style="color:var(--good)">готов</b></div>
+        <div class="row"><span>Права</span><b style="color:var(--good)">админ</b></div>
+        <div class="row"><span>Брандмауэр</span><b style="color:var(--good)">правило есть</b></div>
+      </div>
+      <div class="mini"><div class="t">Ключи</div><div class="row"><span>keys.txt</span><b>12 строк</b></div><div class="row"><span>Сервер</span><b>92.38.244.101</b></div></div>
+      <div class="alert warn"><span class="ic">!</span><span>Запись продолжается в трее (Ctrl+Alt+P).</span></div>
+    </aside>
+  </div>
+</div>
+</section><section class="page" id="decode">
+<div class="app">
+  <div class="top"><span class="logo"><span class="mark">◆</span> PWtool</span><span class="sep"></span><span class="crumb"><b>Расшифровка</b> · пакетная</span>
+    <span class="right"><button class="btn">Импорт ключей</button><button class="btn pri">Расшифровать всё</button></span></div>
+  <div class="filterbar">
+    <span class="f">Ключ <select><option>из keys.txt</option><option>восстановить</option></select></span>
+    <span class="f">Сервер <select><option>92.38.244.101:29000</option></select></span>
+    <span class="f">Формат <select><option>pcap</option><option>pcapng</option></select></span>
+    <span class="grow"></span><span class="chip good">3 файла</span>
+  </div>
+  <div class="workspace">
+    <div class="center">
+      <div class="gridwrap" style="max-height:none;flex:1">
+        <table class="grid firstcol" id="tDec">
+          <thead><tr><th>Файл</th><th>Размер</th><th>Соединений</th><th>Ключ</th><th>Оценка</th><th>Статус</th></tr></thead>
+          <tbody>
+            <tr class="sel" data-detail="Оценка 99/100: настоящие данные, потерь нет."><td>запись.pcap</td><td class="num">17 118 132</td><td class="num">1</td><td>есть</td><td class="num">99</td><td><span class="tag good">расшифровано</span></td></tr>
+            <tr data-detail="Оценка 96/100."><td>2026-12-04_14-13-26.pcap</td><td class="num">9 812 430</td><td class="num">1</td><td>есть</td><td class="num">96</td><td><span class="tag good">расшифровано</span></td></tr>
+            <tr data-detail="Рукопожатие не поймано: нужен recover или запись с экрана входа."><td>2026-12-03_16-18-06.pcap</td><td class="num">7 024 991</td><td class="num">2</td><td>восстановлен</td><td class="num">71</td><td><span class="tag bad">частично</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="statusbar"><span>3 файла</span><span>2 расшифровано</span><span>1 частично</span><span class="grow"></span><span>s2c 33 МБ · c2s 0,4 МБ</span></div>
+    </div>
+    <aside class="drawer">
+      <h3>Выбранный файл</h3>
+      <div class="mini"><div class="t">запись.pcap</div>
+        <div class="row"><span>s2c.bin</span><b>16 528 217 Б</b></div>
+        <div class="row"><span>c2s.bin</span><b>223 845 Б</b></div>
+        <div class="row"><span>Качество</span><b style="color:var(--good)">99 / 100</b></div>
+      </div>
+      <div class="mini"><div class="t">Ключ</div><div class="row"><span>kc</span><b>c4ce…f541</b></div><div class="row"><span>ks</span><b>cd98…e550</b></div><div class="row"><span>cs/ss</span><b>2083896353 / 580107224</b></div></div>
+    </aside>
+  </div>
+</div>
+</section><section class="page" id="summary">
+<div class="app">
+  <div class="top"><span class="logo"><span class="mark">◆</span> PWtool</span><span class="sep"></span>
+    <span class="crumb">Разборы / <b>Cводка</b></span>
+    <span class="right"><span class="chip good"><span class="dot ok"></span> 100%</span><button class="btn">Экспорт</button><button class="btn pri">Разобрать</button></span></div>
+  <div class="ws">
+    <aside class="list">
+      <div class="search"><input placeholder="Фильтр записей…"></div>
+      <div class="items">
+        <div class="item on"><div class="l1">◆ 2026-12-06_20-17-10</div><div class="l2"><span>68 183 пакета</span><span>100%</span></div></div>
+        <div class="item"><div class="l1">◇ 2026-12-05_20-17-37</div><div class="l2"><span>54 902 пакета</span><span>100%</span></div></div>
+        <div class="item"><div class="l1">◇ 2026-12-04_14-13-26</div><div class="l2"><span>41 118 пакетов</span><span>99%</span></div></div>
+      </div>
+    </aside>
+    <div class="pane">
+      <div class="ptabs"><button class="btn sm ghost" data-toggle-list title="Свернуть/развернуть список">☰</button><span class="pt on">Сводка <span class="x">✕</span></span><span class="pt">Таблицы <span class="x">✕</span></span><span class="pt">Чат <span class="x">✕</span></span></div>
+      <div class="pbody" style="padding:14px 16px">
+        <div class="title-row"><h1>Сводка</h1><span class="sub">2026-12-06_20-17-10 · 16 528 217 байт</span></div>
+        <div class="tiles">
+          <div class="tile g"><div class="k">Покрытие</div><div class="v">100%</div><div class="s">0 байт потерь</div></div>
+          <div class="tile t"><div class="k">Пакетов</div><div class="v">68 183</div><div class="s">147 типов</div></div>
+          <div class="tile w"><div class="k">Персонажей</div><div class="v">1 547</div><div class="s">343 с кланом</div></div>
+          <div class="tile r"><div class="k">Событий боя</div><div class="v">2 946</div><div class="s">урон 34</div></div>
+        </div>
+        <div class="card"><div class="hd"><span class="t">Разделы разбора</span><span class="right"><span class="chip">6 таблиц</span></span></div>
+          <div class="bd" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px">
+            <button class="btn" style="justify-content:flex-start;text-align:left">▤ Таблицы · 6</button>
+            <button class="btn" style="justify-content:flex-start;text-align:left">✉ Чат · 16 418</button>
+            <button class="btn" style="justify-content:flex-start;text-align:left">⚔ Разбор боя · 3 боя</button>
+            <button class="btn" style="justify-content:flex-start;text-align:left">◇ История гильдии</button>
+            <button class="btn" style="justify-content:flex-start;text-align:left">◷ События · 9 120</button>
+            <button class="btn" style="justify-content:flex-start;text-align:left">! Стоит посмотреть · 4</button>
+          </div>
+        </div>
+        <div class="card"><div class="hd"><span class="t">Покрытие по потокам</span></div>
+          <div class="bd">
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px"><span>s2c main</span><span class="muted">16 528 217 / 16 528 217</span></div>
+            <div class="progress"><i style="width:100%"></i></div>
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin:10px 0 4px"><span>c2s main</span><span class="muted">223 845 / 223 845</span></div>
+            <div class="progress"><i style="width:100%"></i></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <aside class="inspector">
+      <h3>Запись</h3>
+      <div class="mini"><div class="t">Файл</div>
+        <div class="row"><span>pcap</span><b>17,3 МБ</b></div>
+        <div class="row"><span>Начало</span><b>2026-12-06 20:17</b></div>
+        <div class="row"><span>Соединений</span><b>1</b></div>
+        <div class="row"><span>Ключей</span><b>1</b></div>
+      </div>
+      <div class="mini"><div class="t">Гильдия</div>
+        <div class="row"><span>Своя</span><b>Eternals · 1613</b></div>
+        <div class="row"><span>Иконка</span><b>3_1613 и др.</b></div>
+      </div>
+    </aside>
+  </div>
+</div>
+</section><section class="page" id="files">
+<div class="app">
+  <div class="top"><span class="logo"><span class="mark">◆</span> PWtool</span><span class="sep"></span><span class="crumb">Разборы / <b>Файлы</b></span>
+    <span class="right"><button class="btn">Открыть папку</button><button class="btn">Экспорт</button></span></div>
+  <div class="filterbar">
+    <span class="f">Тип <select><option>все</option><option>bin</option><option>csv</option><option>md</option></select></span>
+    <span class="f">Фильтр <input placeholder="имя файла…" style="width:160px"></span>
+    <span class="grow"></span><span class="chip">13 файлов</span>
+  </div>
+  <div class="workspace">
+    <div class="center">
+      <div class="gridwrap" style="max-height:none;flex:1">
+        <table class="grid firstcol" id="tFiles">
+          <thead><tr><th>Файл</th><th>Размер</th><th>Строк</th><th>Что внутри</th><th>Изменён</th></tr></thead>
+          <tbody>
+            <tr class="sel" data-detail="Расшифрованный поток сервер→клиент."><td>s2c.bin</td><td class="num">16 528 217</td><td class="num">68 183</td><td>GNET s2c</td><td>20:17</td></tr>
+            <tr data-detail="Поток клиент→сервер."><td>c2s.bin</td><td class="num">223 845</td><td class="num">8 794</td><td>GNET c2s</td><td>22:31</td></tr>
+            <tr data-detail="Реплики и системные сообщения."><td>чат_весь.csv</td><td class="num">1 953 402</td><td class="num">16 418</td><td>чат</td><td>22:31</td></tr>
+            <tr data-detail="clan, entities, guilds, role_faction, guilds_local, classes."><td>таблицы\</td><td class="num">6 файлов</td><td></td><td>CSV из потока</td><td>22:31</td></tr>
+            <tr data-detail="Сырьё без потерь."><td>dump\</td><td class="num">13 файлов</td><td></td><td>сырьё</td><td>22:31</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="statusbar"><span>5 из 13</span><span class="grow"></span><span>клик по строке: подробности</span></div>
+    </div>
+    <aside class="drawer">
+      <h3>Просмотр</h3>
+      <div class="mini"><div class="t">s2c.bin · начало</div><div class="log" style="max-height:110px">09 2c 79 81 00 00 00 00<br>7b 60 e1 30 00 0a 99 65<br>…</div></div>
+      <div class="mini"><div class="t">Действия</div><div class="row"><span>Открыть</span><b>просмотр</b></div><div class="row"><span>Экспорт</span><b>hex / текст</b></div></div>
+    </aside>
+  </div>
+</div>
+</section><section class="page" id="tables">
+<div class="app">
+  <div class="top"><span class="logo"><span class="mark">◆</span> PWtool</span><span class="sep"></span><span class="crumb">Разборы / <b>Таблицы</b></span>
+    <span class="right"><button class="btn">Экспорт всех</button></span></div>
+  <div class="ws">
+    <aside class="list">
+      <div class="search"><input placeholder="Фильтр таблиц…"></div>
+      <div class="items">
+        <div class="item on"><div class="l1">clan.csv</div><div class="l2"><span>190 строк</span></div></div>
+        <div class="item"><div class="l1">entities.csv</div><div class="l2"><span>1 224 строки</span></div></div>
+        <div class="item"><div class="l1">guilds.csv</div><div class="l2"><span>134 строки</span></div></div>
+        <div class="item"><div class="l1">role_faction.csv</div><div class="l2"><span>1 строка</span></div></div>
+        <div class="item"><div class="l1">classes.csv</div><div class="l2"><span>982 строки</span></div></div>
+      </div>
+    </aside>
+    <div class="pane">
+      <div class="ptabs"><button class="btn sm ghost" data-toggle-list title="Свернуть/развернуть список">☰</button><span class="pt on">clan.csv <span class="x">✕</span></span><span class="pt">entities.csv <span class="x">✕</span></span></div>
+      <div class="pbody">
+        <div class="toolbar">
+          <input type="search" placeholder="Поиск по ID, нику, клану…" data-filter>
+          <button class="btn sm">Все</button><button class="btn sm ghost">Капитан</button><button class="btn sm ghost">Маршал</button>
+          <span class="grow"></span>
+          <button class="btn sm" data-act="wrap">Перенос строк</button>
+          <button class="btn sm" data-act="dense">Плотно</button>
+          <details class="colmenu" data-colmenu><summary>Колонки ▾</summary><div class="pop"></div></details>
+        </div>
+        <div class="gridwrap" data-gridwrap>
+          <table class="grid" id="tClan">
+            <thead><tr><th>id</th><th>Никнейм</th><th>Титул</th><th>Уровень</th><th>Класс</th><th>Должность</th><th>Доблесть</th><th>Смещение</th></tr></thead>
+            <tbody>
+              <tr data-detail="Происхождение: пакет 4503, смещение 0x3711F, запись 1."><td class="id">2081206485</td><td class="nick">Ardashir</td><td>Тина</td><td class="num">105</td><td><span class="tag cls">Мистик</span></td><td>Рядовой</td><td class="num">250</td><td class="faint">0x3711F</td></tr>
+              <tr data-detail="Происхождение: пакет 4503, запись 2."><td class="id">2075598656</td><td class="nick">Веlial</td><td>Саня</td><td class="num">105</td><td><span class="tag cls">Страж</span></td><td>Рядовой</td><td class="num">250</td><td class="faint">0x3716D</td></tr>
+              <tr data-detail="Происхождение: пакет 4503, запись 3."><td class="id">2084843008</td><td class="nick">bokoru</td><td>Саша</td><td class="num">105</td><td><span class="tag cls">Мистик</span></td><td>Рядовой</td><td class="num">250</td><td class="faint">0x371BB</td></tr>
+              <tr data-detail="Происхождение: пакет 4503, запись 4."><td class="id">13320677</td><td class="nick">Sway</td><td>Карина</td><td class="num">105</td><td><span class="tag cls">Друид</span></td><td>Майор</td><td class="num">240</td><td class="faint">0x37A56</td></tr>
+              <tr data-detail="Происхождение: пакет 4503, запись 5."><td class="id">13287682</td><td class="nick">Crаg_Hack</td><td>Игоръ</td><td class="num">105</td><td><span class="tag cls">Маг</span></td><td>Мастер</td><td class="num">42</td><td class="faint">0x37B1E</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="foot"><span>5 из 190</span><span class="grow"></span><span>клик: подробности · Shift+колесо: горизонтально</span></div>
+      </div>
+    </div>
+    <aside class="inspector">
+      <h3>Настройка таблицы</h3>
+      <div class="mini"><div class="t">Вид</div>
+        <div class="row"><span>Плотность</span><b>обычная</b></div>
+        <div class="row"><span>Перенос</span><b>выкл</b></div>
+        <div class="row"><span>Зебра</span><b>вкл</b></div>
+      </div>
+      <div class="mini"><div class="t">Происхождение выбранной строки</div>
+        <div class="row"><span>Пакет</span><b>4503</b></div>
+        <div class="row"><span>Смещение</span><b>0x3711F</b></div>
+        <div class="row"><span>Поток</span><b>s2c</b></div>
+      </div>
+    </aside>
+  </div>
+</div>
+</section><section class="page" id="chat">
+<div class="app">
+  <div class="top"><span class="logo"><span class="mark">◆</span> PWtool</span><span class="sep"></span><span class="crumb">Разборы / <b>Чат</b></span>
+    <span class="right"><button class="btn">Выгрузить CSV</button></span></div>
+  <div class="ws">
+    <aside class="list">
+      <div class="search"><input placeholder="Фильтр канала…"></div>
+      <div class="items">
+        <div class="item on"><div class="l1">Все каналы</div><div class="l2"><span>16 418</span></div></div>
+        <div class="item"><div class="l1">Мировой</div><div class="l2"><span>канал 1</span><span>1 455</span></div></div>
+        <div class="item"><div class="l1">Система</div><div class="l2"><span>канал 11</span><span>14 029</span></div></div>
+        <div class="item"><div class="l1">Канал 12</div><div class="l2"><span>5</span></div></div>
+        <div class="item"><div class="l1">Короткие реплики</div><div class="l2"><span>924</span></div></div>
+      </div>
+    </aside>
+    <div class="pane">
+      <div class="ptabs"><button class="btn sm ghost" data-toggle-list title="Свернуть/развернуть список">☰</button><span class="pt on">Чат <span class="x">✕</span></span></div>
+      <div class="pbody">
+        <div class="toolbar"><input type="search" placeholder="Поиск по нику или тексту…" data-filter><span class="grow"></span><button class="btn sm" data-act="dense">Плотно</button></div>
+        <div class="gridwrap" data-gridwrap style="max-height:none">
+          <table class="grid" id="tChat">
+            <thead><tr><th>Время</th><th>Тип</th><th>Канал</th><th>ID автора</th><th>Автор</th><th>Текст</th></tr></thead>
+            <tbody>
+              <tr data-detail="Пакет 133, смещение 25230, набор смайлов 0."><td>20:17:26.667</td><td>реплика</td><td class="num">1</td><td class="id">2069946672</td><td class="nick">GeroStraz</td><td>Вар и дд в ми с пб</td></tr>
+              <tr data-detail="Пакет 133, смещение 256254."><td>20:17:49.463</td><td>реплика</td><td class="num">1</td><td class="id">2069946672</td><td class="nick">GeroStraz</td><td>мист + дд в ми</td></tr>
+              <tr data-detail="Пакет 80, системное сообщение: иконка состояния 92 (перенос урона)."><td>20:17:57.659</td><td>система</td><td class="num">11</td><td class="faint">—</td><td class="faint">—</td><td>{IDICON:92} перенос урона</td></tr>
+              <tr data-detail="Пакет 133, канал 12, набор смайлов 6."><td>20:18:02.114</td><td>реплика</td><td class="num">12</td><td class="id">2070524471</td><td class="nick">Крусс</td><td>кто в кх?</td></tr>
+              <tr data-detail="Пакет 4803: ник подставлен по ID автора из таблиц записи."><td>20:18:05.980</td><td>короткая</td><td class="num">0</td><td class="id">2080431075</td><td class="nick">ВloodyMen</td><td>+1</td></tr>
+              <tr data-detail="Пакет 133, смещение 5791605, ник Shomchik, ID 154684736 (Eternals)."><td>20:20:45.902</td><td>реплика</td><td class="num">1</td><td class="id">154684736</td><td class="nick">Shomchik</td><td>кто в рейд на дракона?</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="foot"><span>6 из 16 418</span><span class="grow"></span><span>время МСК · ID автора доказан в 133 и 4803</span></div>
+      </div>
+    </div>
+    <aside class="inspector">
+      <h3>Сообщение</h3>
+      <div class="insp-hd"><div class="badge-icon">✉</div><div><div class="nm">Shomchik</div><div class="sub">ID 154684736 · Eternals (1613)</div></div></div>
+      <div class="kv"><span class="k">Тип</span><span class="v">133 реплика</span><span class="k">Канал</span><span class="v">1 мировой</span><span class="k">Набор</span><span class="v">0</span><span class="k">Время</span><span class="v">20:20:45.902</span><span class="k">Смещение</span><span class="v">5791605</span></div>
+      <div class="mini"><div class="t">Связи</div><div class="row"><span>Персонаж</span><b>Shomchik · 154684736</b></div><div class="row"><span>Клан</span><b>Eternals · 1613</b></div></div>
+    </aside>
+  </div>
+</div>
+</section><section class="page" id="history">
+<div class="app">
+  <div class="top"><span class="logo"><span class="mark">◆</span> PWtool</span><span class="sep"></span><span class="crumb">Разборы / <b>История гильдии</b></span>
+    <span class="right"><button class="btn">Экспорт</button></span></div>
+  <div class="ws">
+    <aside class="list">
+      <div class="search"><input placeholder="Фильтр гильдий…"></div>
+      <div class="items">
+        <div class="item on"><div class="l1"><span class="gicon" style="--g:#facc15">E</span>Eternals</div><div class="l2"><span>ID 1613</span><span>190 участников</span></div></div>
+        <div class="item"><div class="l1"><span class="gicon" style="--g:#38bdf8">A</span>Aura</div><div class="l2"><span>ID 93015</span><span>200 участников</span></div></div>
+        <div class="item"><div class="l1"><span class="gicon" style="--g:#f43f5e">M</span>Murr</div><div class="l2"><span>ID 6</span><span>189 участников</span></div></div>
+      </div>
+    </aside>
+    <div class="pane">
+      <div class="ptabs"><button class="btn sm ghost" data-toggle-list title="Свернуть/развернуть список">☰</button><span class="pt on">История <span class="x">✕</span></span></div>
+      <div class="pbody">
+        <div class="toolbar"><span class="chip accent"><b>Eternals</b> 1613</span><span class="chip">190 участников</span><span class="chip">единство 29 865</span><span class="grow"></span><button class="btn sm">Только вступл./выходы</button></div>
+        <div class="gridwrap" style="max-height:none">
+          <table class="grid" id="tHist">
+            <thead><tr><th>Время</th><th>Событие</th><th>Персонаж</th><th>Позиция</th><th>Кто</th></tr></thead>
+            <tbody>
+              <tr><td>12-03 14:23</td><td><span class="tag good">вступил</span></td><td class="nick">Sway</td><td>Майор</td><td class="id">13320677</td></tr>
+              <tr><td>12-04 14:13</td><td><span class="tag">повышен</span></td><td class="nick">Рpriorа</td><td>Капитан</td><td class="id">31856</td></tr>
+              <tr><td>12-05 20:17</td><td><span class="tag bad">вышел</span></td><td class="nick">Positive_</td><td>Рядовой</td><td class="id">75936</td></tr>
+              <tr><td>12-06 20:17</td><td><span class="tag good">вступил</span></td><td class="nick">Шaлyнишкa</td><td>Рядовой</td><td class="id">2082946116</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <aside class="inspector">
+      <h3>Гильдия</h3>
+      <div class="insp-hd"><div class="badge-icon">◈</div><div><div class="nm">Eternals</div><div class="sub">ID 1613 · ранг 1</div></div></div>
+      <div class="kv"><span class="k">Мастер</span><span class="v">Crаg_Hack (13287682)</span><span class="k">Участников</span><span class="v">190</span><span class="k">Рейтинг</span><span class="v">29 865</span><span class="k">Иконки</span><span class="v">3_1613 · 26_1613 · 27_1613</span></div>
+      <div class="mini"><div class="t">Дисциплина</div><div class="row"><span>Мастер</span><b>1</b></div><div class="row"><span>Маршалы</span><b>2</b></div><div class="row"><span>Майоры</span><b>4</b></div><div class="row"><span>Капитаны</span><b>9</b></div><div class="row"><span>Рядовые</span><b>174</b></div></div>
+    </aside>
+  </div>
+</div>
+</section><section class="page" id="events">
+<div class="app">
+  <div class="top"><span class="logo"><span class="mark">◆</span> PWtool</span><span class="sep"></span><span class="crumb">Разборы / <b>События</b></span>
+    <span class="right"><span class="chip">9 120</span><button class="btn">Экспорт</button></span></div>
+  <div class="ws">
+    <aside class="list">
+      <div class="search"><input placeholder="Фильтр вида…"></div>
+      <div class="items">
+        <div class="item on"><div class="l1">Все события</div><div class="l2"><span>9 120</span></div></div>
+        <div class="item"><div class="l1">Удары</div><div class="l2"><span>2 946</span></div></div>
+        <div class="item"><div class="l1">Чат</div><div class="l2"><span>16 418</span></div></div>
+        <div class="item"><div class="l1">Гильдия</div><div class="l2"><span>2</span></div></div>
+        <div class="item"><div class="l1">Потери</div><div class="l2"><span>0</span></div></div>
+      </div>
+    </aside>
+    <div class="pane">
+      <div class="ptabs"><button class="btn sm ghost" data-toggle-list title="Свернуть/развернуть список">☰</button><span class="pt on">События <span class="x">✕</span></span></div>
+      <div class="pbody">
+        <div class="toolbar"><input type="search" placeholder="Поиск…" data-filter><span class="grow"></span><span class="chip">все виды</span></div>
+        <div class="feed">
+          <div class="ev"><span class="tm">20:17:26</span><span class="kind"><span class="tag cls">чат</span></span><span class="tx"><b>GeroStraz:</b> Вар и дд в ми с пб</span></div>
+          <div class="ev"><span class="tm">20:17:57</span><span class="kind"><span class="tag">система</span></span><span class="tx">{IDICON:92} перенос урона</span></div>
+          <div class="ev"><span class="tm">20:23:18</span><span class="kind"><span class="tag bad">урон</span></span><span class="tx">Дракон бездны: 1 860 ударов, 177 438 800 урона</span></div>
+          <div class="ev"><span class="tm">20:23:27</span><span class="kind"><span class="tag good">победа</span></span><span class="tx">Защитники победили дракона</span></div>
+          <div class="ev"><span class="tm">20:24:10</span><span class="kind"><span class="tag guild">гильдия</span></span><span class="tx">CBЯTOЙ → Crаg_Hack · Eternals · код 103</span></div>
+          <div class="ev"><span class="tm">22:10:50</span><span class="kind"><span class="tag bad">урон</span></span><span class="tx">Древний дракон: 1 814 ударов, 176 117 380 урона</span></div>
+        </div>
+      </div>
+    </div>
+    <aside class="inspector">
+      <h3>Событие</h3>
+      <div class="mini"><div class="t">Гильдейское событие (4505)</div>
+        <div class="row"><span>Персонаж</span><b>CBЯTOЙ</b></div>
+        <div class="row"><span>Второй</span><b>Crаg_Hack</b></div>
+        <div class="row"><span>Гильдия</span><b>Eternals · 1613</b></div>
+        <div class="row"><span>Код</span><b>103</b></div>
+        <div class="row"><span>Тип</span><b>16</b></div>
+      </div>
+      <div class="mini"><div class="t">Последствие</div><div class="row"><span>Игрок</span><b>CBЯTOЙ</b></div><div class="row"><span>Клан</span><b>Eternals</b></div></div>
+    </aside>
+  </div>
+</div>
+</section><section class="page" id="anomalies">
+<div class="app">
+  <div class="top"><span class="logo"><span class="mark">◆</span> PWtool</span><span class="sep"></span><span class="crumb">Разборы / <b>Стоит посмотреть</b></span>
+    <span class="right"><span class="chip warn">4 находки</span></span></div>
+  <div class="ws">
+    <aside class="list">
+      <div class="search"><input placeholder="Фильтр…"></div>
+      <div class="items">
+        <div class="item on"><div class="l1">Все</div><div class="l2"><span>4</span></div></div>
+        <div class="item"><div class="l1">Повторы</div><div class="l2"><span>2</span></div></div>
+        <div class="item"><div class="l1">Всплески</div><div class="l2"><span>1</span></div></div>
+        <div class="item"><div class="l1">Неизвестные</div><div class="l2"><span>1</span></div></div>
+      </div>
+    </aside>
+    <div class="pane">
+      <div class="ptabs"><button class="btn sm ghost" data-toggle-list title="Свернуть/развернуть список">☰</button><span class="pt on">Стоит посмотреть <span class="x">✕</span></span></div>
+      <div class="pbody" style="padding:14px 16px">
+        <div class="card"><div class="hd"><span class="t" style="color:var(--warn)">⚠ Повтор одного пакета</span><span class="right"><span class="chip">тип 92 · 248 раз</span></span></div>
+          <div class="bd muted">Один и тот же пакет 92 повторяется подряд — сервер дублирует состояние кадра.</div></div>
+        <div class="card"><div class="hd"><span class="t" style="color:var(--bad)">✖ Неизвестный тип 4523</span><span class="right"><span class="chip">4 пакета</span></span></div>
+          <div class="bd muted">Тело не разобрано, сохранено в dump для дальнейшего разбора.</div></div>
+        <div class="card"><div class="hd"><span class="t" style="color:var(--info)">ℹ Всплеск трафика</span><span class="right"><span class="chip">20:23:17</span></span></div>
+          <div class="bd muted">Всплеск перед боем с драконом бездны: 74 КБ за секунду.</div></div>
+        <div class="card"><div class="hd"><span class="t" style="color:var(--good)">✔ Потерь нет</span><span class="right"><span class="chip">0 байт</span></span></div>
+          <div class="bd muted">Все пакеты разобраны, дыр в потоке нет.</div></div>
+      </div>
+    </div>
+    <aside class="inspector">
+      <h3>Совет</h3>
+      <div class="mini"><div class="t">Что делать</div><div style="font-size:12px;color:var(--muted)">Повторы обычно безопасны. Неизвестные типы стоит сохранять: по ним можно добавить разбор в таблицы.</div></div>
+    </aside>
+  </div>
+</div>
+</section><section class="page" id="compare">
+<div class="app">
+  <div class="top"><span class="logo"><span class="mark">◆</span> PWtool</span><span class="sep"></span><span class="crumb">Разборы / <b>Сравнение</b></span>
+    <span class="right"><button class="btn pri">Сравнить</button></span></div>
+  <div class="filterbar">
+    <span class="f">A <select><option>2026-12-04_14-13-26</option></select></span>
+    <span class="f">B <select><option>2026-12-06_20-17-10</option></select></span>
+    <span class="f">Таблица <select><option>все</option><option>clan</option><option>guilds</option></select></span>
+    <span class="grow"></span><span class="chip good">совпало 12</span><span class="chip warn">изменилось 3</span>
+  </div>
+  <div class="workspace">
+    <div class="center">
+      <div class="gridwrap" style="max-height:none;flex:1">
+        <table class="grid" id="tCmp">
+          <thead><tr><th>Ключ</th><th>A · 2026-12-04</th><th>B · 2026-12-06</th><th>Статус</th></tr></thead>
+          <tbody>
+            <tr data-detail="Стало больше пакетов."><td>Пакетов GNET</td><td class="num">41 118</td><td class="num">68 183</td><td><span class="tag bad">изменилось</span></td></tr>
+            <tr data-detail="Число типов не изменилось."><td>Типов пакетов</td><td class="num">147</td><td class="num">147</td><td><span class="tag good">совпало</span></td></tr>
+            <tr data-detail="Гильдий стало больше."><td>Гильдий (4815)</td><td class="num">120</td><td class="num">134</td><td><span class="tag bad">изменилось</span></td></tr>
+            <tr data-detail="30504 есть только в A."><td>30504</td><td class="num">37</td><td class="num">0</td><td><span class="tag">только A</span></td></tr>
+            <tr data-detail="Чат одинаков."><td>Чат 133</td><td class="num">946</td><td class="num">946</td><td><span class="tag good">совпало</span></td></tr>
+            <tr data-detail="Тип 4290 исчез."><td>Тип 4290</td><td class="num">3</td><td class="num">0</td><td><span class="tag">только A</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="statusbar"><span>6 строк</span><span class="grow"></span><span>A ↔ B</span></div>
+    </div>
+    <aside class="drawer">
+      <h3>Итог</h3>
+      <div class="mini"><div class="t">Что изменилось</div><div class="row"><span>Новые типы</span><b>30504, 4505</b></div><div class="row"><span>Пропали</span><b>4290</b></div><div class="row"><span>Строк в таблицах</span><b>+186</b></div></div>
+      <div class="alert"><span class="ic">!</span><span>В B нет карточек 30504: гильдии там только из состава и мастеров.</span></div>
+    </aside>
+  </div>
+</div>
+</section><section class="page" id="search">
+<div class="app">
+  <div class="top"><span class="logo"><span class="mark">◆</span> PWtool</span><span class="sep"></span><span class="crumb">Разборы / <b>Поиск</b></span>
+    <span class="right"><button class="btn">Индекс</button></span></div>
+  <div class="filterbar">
+    <span class="f">Область <select><option>все записи</option><option>только 2026-12-06</option><option>таблицы</option><option>отчёты</option></select></span>
+    <span class="f">Строка <input value="Eternals" style="width:180px"></span>
+    <span class="grow"></span><button class="btn pri">Найти</button>
+  </div>
+  <div class="workspace">
+    <div class="center">
+      <div class="gridwrap" style="max-height:none;flex:1">
+        <table class="grid firstcol" id="tSearch">
+          <thead><tr><th>Где</th><th>Тип/файл</th><th>Строка</th></tr></thead>
+          <tbody>
+            <tr data-detail="clan.csv, запись 1."><td>2026-12-06</td><td>4503</td><td>2081206485;Ardashir;Тина;105;Мистик;Рядовой;250</td></tr>
+            <tr data-detail="guilds.csv."><td>2026-12-06</td><td>4815</td><td>694629;1613;<b>Eternals</b>;190;29865;1;13287682</td></tr>
+            <tr data-detail="Отчёт по драконам."><td>2026-12-06</td><td>отчёт</td><td>Liridas · <b>Eternals</b> (guild ID 1613)</td></tr>
+            <tr data-detail="Чат, автор из Eternals."><td>2026-12-06</td><td>чат</td><td>[Eternals] Crаg_Hack: сбор в 8 у дракона</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="statusbar"><span>57 совпадений</span><span>9 записей</span><span class="grow"></span><span>регистр не важен</span></div>
+    </div>
+    <aside class="drawer"><h3>Поиск</h3><div class="mini"><div class="t">Область</div><div class="row"><span>Таблицы</span><b>есть</b></div><div class="row"><span>Отчёты</span><b>есть</b></div><div class="row"><span>Текст чата</span><b>есть</b></div></div><div class="mini"><div class="t">Совпадений</div><div class="row"><span>Всего</span><b>57</b></div><div class="row"><span>В записях</span><b>9</b></div></div></aside>
+  </div>
+</div>
+</section><section class="page" id="base">
+<div class="app">
+  <div class="top"><span class="logo"><span class="mark">◆</span> PWtool</span><span class="sep"></span><span class="crumb">Данные / <b>База</b></span>
+    <span class="right"><span class="chip good"><span class="dot ok"></span> pwtool.db</span><button class="btn">Пересобрать</button></span></div>
+  <div class="ws">
+    <aside class="list">
+      <div class="search"><input placeholder="Фильтр разделов…"></div>
+      <div class="items">
+        <div class="item on"><div class="l1">Персонажи</div><div class="l2"><span>1 547</span></div></div>
+        <div class="item"><div class="l1">Гильдии</div><div class="l2"><span>233</span></div></div>
+        <div class="item"><div class="l1">События гильдий</div><div class="l2"><span>2</span></div></div>
+        <div class="item"><div class="l1">Дипломатия</div><div class="l2"><span>52</span></div></div>
+        <div class="item"><div class="l1">Монстры</div><div class="l2"><span>45 120</span></div></div>
+        <div class="item"><div class="l1">Наблюдения</div><div class="l2"><span>621 884</span></div></div>
+      </div>
+    </aside>
+    <div class="pane">
+      <div class="ptabs"><button class="btn sm ghost" data-toggle-list title="Свернуть/развернуть список">☰</button><span class="pt on">Персонажи <span class="x">✕</span></span><span class="pt">Гильдии <span class="x">✕</span></span><span class="pt">События <span class="x">✕</span></span></div>
+      <div class="pbody">
+        <div class="toolbar"><input type="search" placeholder="Поиск в базе…" data-filter><span class="chip">1 547</span><span class="chip good">ID клана 343</span><span class="grow"></span><button class="btn sm" data-act="dense">Плотно</button><details class="colmenu" data-colmenu><summary>Колонки ▾</summary><div class="pop"></div></details></div>
+        <div class="gridwrap" data-gridwrap style="max-height:none">
+          <table class="grid" id="tBase">
+            <thead><tr><th>ID</th><th>Ник</th><th>Класс</th><th>Клан</th><th>ID клана</th><th>Прошлые ники</th><th>Записей</th></tr></thead>
+            <tbody>
+              <tr class="sel" data-detail="Источники: 4503, 30504, 92. Иконки клана: 3_1613, 26_1613, 27_1613."><td class="id">7584500</td><td class="nick">Angel_Fox</td><td><span class="tag cls">Друид</span></td><td><span class="tag guild">Eternals</span></td><td class="num">1613</td><td></td><td class="num">5</td></tr>
+              <tr data-detail="Nickname менялся: DOBY → DOLBY. Класс 90"><td class="id">1229861</td><td class="nick">DOLВY</td><td><span class="tag cls">Маг</span></td><td><span class="tag guild">Eternals</span></td><td class="num">1613</td><td>DOBY</td><td class="num">5</td></tr>
+              <tr data-detail="Клан определён по 30504."><td class="id">2070239120</td><td class="nick">Somehalе</td><td><span class="tag cls">Жнец</span></td><td><span class="tag guild">Aura</span></td><td class="num">93015</td><td>Sоmehale</td><td class="num">5</td></tr>
+              <tr data-detail="Только внешность: класса и клана в трафике нет."><td class="id">2081622497</td><td class="nick">Singulaг</td><td><span class="tag none">—</span></td><td><span class="tag none">—</span></td><td class="num">—</td><td></td><td class="num">2</td></tr>
+              <tr data-detail="Мастер Murr (6)."><td class="id">13218705</td><td class="nick">oтБога</td><td><span class="tag cls">Шаман</span></td><td><span class="tag guild">Murr</span></td><td class="num">6</td><td></td><td class="num">2</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="foot"><span>5 из 1 547</span><span class="grow"></span><span>истина в pwtool.db · CSV — выгрузка</span></div>
+      </div>
+    </div>
+    <aside class="inspector">
+      <h3>Карточка персонажа</h3>
+      <div class="insp-hd"><div class="badge-icon">◈</div><div><div class="nm">Angel_Fox</div><div class="sub">ID 7584500 · Eternals (1613)</div></div></div>
+      <div class="kv"><span class="k">Класс</span><span class="v">Друид</span><span class="k">Уровень</span><span class="v">105</span><span class="k">Должность</span><span class="v">Рядовой</span><span class="k">Доблесть</span><span class="v">240</span><span class="k">Прошлые ники</span><span class="v">—</span><span class="k">Записей</span><span class="v">5</span></div>
+      <div class="mini"><div class="t">Камни (30504)</div><div class="row"><span>68156</span><b>Камень гор</b></div><div class="row"><span>38155</span><b>Камень Цзин Юэ</b></div></div>
+    </aside>
+  </div>
+</div>
+</section><section class="page" id="settings">
+<div class="app">
+  <div class="top"><span class="logo"><span class="mark">◆</span> PWtool</span><span class="sep"></span>
+    <span class="crumb">Система / <b>Настройки</b></span>
+    <span class="right"><span class="chip good"><span class="dot ok"></span> сохранено</span></span></div>
+  <div class="setwrap">
+    <div class="setmain">
+      <div class="setsearch">
+        <input placeholder="Найти настройку: таблица, трей, ключ, путь…">
+        <label class="chip"><input type="checkbox"> только изменённые</label>
+        <span class="chip">5 разделов · 13 настроек</span>
+      </div>
+
+      <div class="setcard">
+        <div class="sethd"><span class="t">Окно и трей</span><button class="btn sm ghost">сбросить раздел</button></div>
+        <div class="setrow">
+          <div class="srl"><b>Закрытие окна</b><span>Крестик сворачивает в трей, запись и расшифровка продолжаются.</span></div>
+          <select><option>Свернуть в трей</option><option>Завершить программу</option></select>
+        </div>
+        <div class="setrow">
+          <div class="srl"><b>Горячая клавиша возврата</b><span>Если занята, используется Ctrl+Shift+P. Фактическая комбинация видна здесь.</span></div>
+          <input value="Ctrl+Alt+P">
+        </div>
+      </div>
+
+      <div class="setcard">
+        <div class="sethd"><span class="t">Таблицы</span><button class="btn sm ghost">сбросить раздел</button></div>
+        <div class="setrow">
+          <div class="srl"><b>Плотность по умолчанию</b><span>Высота строк и поля в таблицах.</span></div>
+          <select><option>Обычная</option><option>Плотная</option></select>
+        </div>
+        <div class="setrow">
+          <div class="srl"><b>Перенос длинных значений</b><span>Иначе ячейка обрезается многоточием, полное значение — по клику на строку.</span></div>
+          <label class="switch"><input type="checkbox"> включён</label>
+        </div>
+        <div class="setrow">
+          <div class="srl"><b>Зебра строк</b><span>Чередование фона для чтения широких таблиц.</span></div>
+          <label class="switch"><input type="checkbox" checked> включена</label>
+        </div>
+        <div class="setrow">
+          <div class="srl"><b>Раскладка колонок</b><span>Порядок, ширина и видимость сохраняются отдельно для каждой таблицы.</span></div>
+          <button class="btn">Сбросить раскладки…</button>
+        </div>
+      </div>
+
+      <div class="setcard">
+        <div class="sethd"><span class="t">Захват и ключи</span><button class="btn sm ghost">сбросить раздел</button></div>
+        <div class="setrow">
+          <div class="srl"><b>Порт игры</b><span>По умолчанию 29000 (GNET).</span></div>
+          <input value="29000">
+        </div>
+        <div class="setrow">
+          <div class="srl"><b>Ключи</b><span>keys.txt перечитывается на лету, старые записи объединяются.</span></div>
+          <button class="btn">Импортировать keys.txt…</button>
+        </div>
+      </div>
+
+      <div class="setcard">
+        <div class="sethd"><span class="t">Пути</span><button class="btn sm ghost">сбросить раздел</button></div>
+        <div class="setrow">
+          <div class="srl"><b>Корень проекта</b><span>Здесь лежат PWtool, записи, база и настройки.</span></div>
+          <input value="C:\Projects\Клан-доблесть\PW-Tool">
+        </div>
+        <div class="setrow">
+          <div class="srl"><b>Клиент игры</b><span>Нужен для разбора interfaces.pck, configs.pck и elements.data.</span></div>
+          <input value="C:\VK Play\Perfect World\element">
+        </div>
+      </div>
+
+      <div class="setcard">
+        <div class="sethd"><span class="t">О программе</span></div>
+        <div class="setrow">
+          <div class="srl"><b>PWtool</b><span>Перехват и расшифровка Perfect World, таблицы, история гильдии, разбор боя.</span></div>
+          <span class="chip">pwtool.exe</span>
+        </div>
+        <div class="setrow">
+          <div class="srl"><b>Настройки хранятся в</b><span>settings.ini · table_layout.ini · client_path.txt</span></div>
+          <button class="btn">Открыть папку…</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</section>
+<script>
+document.querySelectorAll('.pager button[data-p]').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.pager button[data-p]').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('on'));
+  document.getElementById(b.dataset.p).classList.add('on');
+});
+document.querySelectorAll('[data-toggle-list]').forEach(btn => btn.onclick = () => {
+  const page = btn.closest('.page'); const list = page.querySelector('.list');
+  if (list) list.classList.toggle('collapsed');
+});
+document.querySelectorAll('[data-act]').forEach(btn => btn.onclick = () => {
+  const page = btn.closest('.page'); const wrap = page.querySelector('[data-gridwrap]');
+  if (!wrap) return;
+  if (btn.dataset.act === 'wrap') { wrap.querySelector('table').classList.toggle('wrap'); btn.classList.toggle('pri'); }
+  if (btn.dataset.act === 'dense') { wrap.classList.toggle('compact'); btn.classList.toggle('pri'); }
+});
+document.querySelectorAll('[data-colmenu]').forEach(menu => {
+  const page = menu.closest('.page'); const table = page.querySelector('table.grid'); const pop = menu.querySelector('.pop');
+  const style = document.createElement('style'); document.head.appendChild(style);
+  const hidden = new Set();
+  const rebuild = () => { style.textContent = [...hidden].map(i => `#${table.id} th:nth-child(${i}), #${table.id} td:nth-child(${i}){display:none}`).join('\n'); };
+  [...table.querySelectorAll('thead th')].forEach((th, i) => {
+    const label = document.createElement('label');
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true;
+    cb.onchange = () => { if (cb.checked) hidden.delete(i + 1); else hidden.add(i + 1); rebuild(); };
+    label.appendChild(cb); label.appendChild(document.createTextNode(th.textContent.trim())); pop.appendChild(label);
+  });
+});
+document.querySelectorAll('[data-filter]').forEach(input => input.oninput = () => {
+  const page = input.closest('.page'); const q = input.value.toLowerCase();
+  page.querySelectorAll('table.grid tbody tr').forEach(tr => {
+    if (tr.classList.contains('detail')) return;
+    tr.style.display = tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+  });
+});
+document.querySelectorAll('table.grid').forEach(table => {
+  table.querySelectorAll('tbody tr').forEach(tr => {
+    if (!tr.dataset.detail) return;
+    tr.style.cursor = 'pointer';
+    tr.onclick = ev => {
+      if (ev.target.closest('input,select,button')) return;
+      const next = tr.nextElementSibling;
+      if (next && next.classList.contains('detail')) { next.remove(); return; }
+      const cols = table.querySelectorAll('thead th').length;
+      const row = document.createElement('tr'); row.className = 'detail';
+      const cell = document.createElement('td'); cell.colSpan = cols; cell.textContent = tr.dataset.detail;
+      row.appendChild(cell); tr.after(row);
+    };
+  });
+});
+</script>
+</body>
+</html>
